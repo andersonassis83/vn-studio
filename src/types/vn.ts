@@ -20,6 +20,34 @@ export interface VNChoice {
   previewEffectText?: string; // Optional hint like "[+2 Coragem]"
 }
 
+export type VNWeatherEffect = 'none' | 'rain' | 'snow' | 'fog' | 'embers' | 'vignette';
+
+export type StagePosition = 'far-left' | 'left' | 'center' | 'right' | 'far-right';
+
+export interface VNCharacterOnStage {
+  id: string;
+  characterId: string; // references PRESET_CHARACTERS id or custom
+  name: string;
+  characterImage?: string;
+  position: StagePosition;
+  expression?: 'neutral' | 'happy' | 'serious' | 'shocked' | 'sad' | 'blush';
+  isFlipped?: boolean; // Horizontal flip
+  scale?: number; // 0.8 - 1.25
+  opacity?: number;
+}
+
+export interface VNStageLayer {
+  id: string;
+  name: string;
+  type: 'image' | 'gif' | 'video' | 'particles';
+  url: string;
+  opacity: number; // 0 to 1
+  blendMode?: 'normal' | 'screen' | 'overlay' | 'multiply' | 'soft-light';
+  zIndex?: number;
+  enabled: boolean;
+  loop?: boolean;
+}
+
 export interface VNDialogue {
   id: string;
   speaker: string;
@@ -28,16 +56,22 @@ export interface VNDialogue {
   characterImage?: string; // Custom avatar URL or fallback token
   expression?: 'neutral' | 'happy' | 'serious' | 'shocked' | 'sad' | 'blush';
   position?: 'left' | 'center' | 'right';
+  activeCharacterId?: string; // Highlights this character on stage (others are slightly dimmed)
   sfx?: 'click' | 'choice' | 'dramatic' | 'chime' | 'warning' | 'page_turn' | 'typewriter' | 'gate_creak' | 'door_creak' | 'thunder' | 'footsteps' | 'none';
   customSfxUrl?: string;
   textSpeedMultiplier?: number;
+  cameraEffect?: 'none' | 'shake' | 'zoom' | 'flash';
 }
 
 export interface VNScene {
   id: string;
   title: string;
   background: string; // preset ID ('mansion', 'cafe', etc.) or image URL or data URI
+  backgroundType?: 'image' | 'video' | 'gif';
   bgmTheme?: string; // preset theme ID ('theme_mystery', 'theme_cafe', etc.) or audio URL
+  weatherEffect?: VNWeatherEffect; // rain, snow, fog, embers, vignette
+  charactersOnStage?: VNCharacterOnStage[]; // Multiple characters interacting on stage
+  customLayers?: VNStageLayer[]; // Custom PNG/GIF/Video layers with alpha transparency
   dialogues: VNDialogue[];
   choices: VNChoice[];
   nextSceneId?: string; // Used if choices is empty and scene flows directly to another

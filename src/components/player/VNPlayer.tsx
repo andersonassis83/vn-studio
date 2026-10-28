@@ -45,7 +45,15 @@ import {
   Sparkles,
   BarChart3,
   FastForward,
+  Tv,
+  Maximize2,
+  Minimize2,
+  CloudRain,
+  Users,
 } from 'lucide-react';
+import { WeatherLayer } from './WeatherLayer';
+import { StageLayerRenderer } from './StageLayerRenderer';
+import { StageCharacters } from './StageCharacters';
 
 interface VNPlayerProps {
   project: VNProject;
@@ -80,6 +88,7 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
   const [floatingNotification, setFloatingNotification] = useState<string | null>(null);
   const [unlockedEndings, setUnlockedEndings] = useState<string[]>([]);
   const [isMuted, setIsMuted] = useState<boolean>(audioEngine.getIsMuted());
+  const [stageAspectMode, setStageAspectMode] = useState<'fluid' | 'cinema'>('fluid');
 
   // Settings
   const [settings, setSettings] = useState({
@@ -701,177 +710,206 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
 
   // Active Play View (Gameplay)
   const sceneBg = getSceneBackground(currentScene?.background);
-  const avatarUrl = getCharacterAvatar(currentDialogue);
 
   return (
-    <div className="relative w-full h-screen overflow-hidden bg-slate-950 flex flex-col justify-between select-none">
-      {/* Background Graphic Layer */}
-      <div className="absolute inset-0 z-0">
-        <img
-          src={sceneBg}
-          alt={currentScene?.title || 'Cenário'}
-          referrerPolicy="no-referrer"
-          className="w-full h-full object-cover transition-all duration-700 filter brightness-90"
-          onError={(e) => {
-            (e.target as HTMLImageElement).src = ASSET_MANSION;
-          }}
-        />
-        <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/20 to-transparent pointer-events-none" />
-      </div>
-
-      {/* Floating Variable Change Notification */}
-      {floatingNotification && (
-        <div className="absolute top-20 left-1/2 -translate-x-1/2 z-50 animate-bounce bg-slate-900/95 border border-amber-500/50 text-amber-300 px-5 py-2.5 rounded-full shadow-2xl text-xs font-semibold tracking-wide backdrop-blur-md flex items-center gap-2">
-          <Sparkles className="w-4 h-4 text-amber-400" />
-          <span>{floatingNotification}</span>
-        </div>
-      )}
-
-      {/* Top HUD Bar */}
-      {!isUiHidden && (
-        <div className="relative z-20 flex items-center justify-between px-6 py-4 bg-gradient-to-b from-slate-950/90 to-transparent">
-          {/* Scene Title */}
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => setViewMode('TITLE')}
-              className="p-1.5 text-slate-400 hover:text-white bg-slate-900/80 hover:bg-slate-800 rounded-lg border border-slate-700/60 transition-colors"
-              title="Voltar ao Menu"
-            >
-              <ArrowLeft className="w-4 h-4" />
-            </button>
-            <div className="flex flex-col">
-              <span className="text-xs text-amber-400 font-semibold tracking-wider uppercase">
-                {project.title}
-              </span>
-              <h3 className="text-sm font-semibold text-white truncate max-w-xs sm:max-w-md">
-                {currentScene?.title}
-              </h3>
-            </div>
-          </div>
-
-          {/* Quick HUD Controls */}
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => setShowAttributesSheet((p) => !p)}
-              className={`p-2 rounded-lg text-xs font-medium border transition-colors flex items-center gap-1.5 ${
-                showAttributesSheet
-                  ? 'bg-amber-500/20 text-amber-300 border-amber-500/50'
-                  : 'bg-slate-900/80 text-slate-300 border-slate-700/60 hover:text-white'
-              }`}
-              title="Atributos e Variáveis do Jogador"
-            >
-              <BarChart3 className="w-4 h-4" />
-              <span className="hidden sm:inline">Atributos</span>
-            </button>
-
-            <button
-              onClick={handleQuickSave}
-              className="p-2 rounded-lg text-xs font-medium bg-slate-900/80 text-slate-300 border border-slate-700/60 hover:text-white transition-colors flex items-center gap-1"
-              title="Salvar Rápido (Slot 1)"
-            >
-              <Save className="w-4 h-4" />
-              <span className="hidden sm:inline">Salvar</span>
-            </button>
-
-            <button
-              onClick={handleQuickLoad}
-              className="p-2 rounded-lg text-xs font-medium bg-slate-900/80 text-slate-300 border border-slate-700/60 hover:text-white transition-colors flex items-center gap-1"
-              title="Carregar Rápido (Slot 1)"
-            >
-              <RotateCcw className="w-4 h-4" />
-              <span className="hidden sm:inline">Carregar</span>
-            </button>
-
-            <button
-              onClick={() => setShowBacklog(true)}
-              className="p-2 rounded-lg text-xs font-medium bg-slate-900/80 text-slate-300 border border-slate-700/60 hover:text-white transition-colors flex items-center gap-1"
-              title="Histórico de Diálogos (L)"
-            >
-              <History className="w-4 h-4" />
-              <span className="hidden md:inline">Histórico</span>
-            </button>
-
-            <button
-              onClick={() => setIsAutoPlay((p) => !p)}
-              className={`p-2 rounded-lg text-xs font-medium border transition-colors flex items-center gap-1 ${
-                isAutoPlay
-                  ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/60'
-                  : 'bg-slate-900/80 text-slate-300 border-slate-700/60 hover:text-white'
-              }`}
-              title="Avanço Automático (A)"
-            >
-              <Play className="w-4 h-4" />
-              <span className="hidden md:inline">Auto</span>
-            </button>
-
-            <button
-              onClick={() => setIsFastForward((p) => !p)}
-              className={`p-2 rounded-lg text-xs font-medium border transition-colors flex items-center gap-1 ${
-                isFastForward
-                  ? 'bg-amber-500/20 text-amber-300 border-amber-500/60'
-                  : 'bg-slate-900/80 text-slate-300 border-slate-700/60 hover:text-white'
-              }`}
-              title="Pular Texto (Skip)"
-            >
-              <FastForward className="w-4 h-4" />
-              <span className="hidden md:inline">Pular</span>
-            </button>
-
-            <button
-              onClick={toggleMute}
-              className="p-2 rounded-lg bg-slate-900/80 text-slate-300 border border-slate-700/60 hover:text-white transition-colors"
-              title="Ligar/Desligar Som"
-            >
-              {isMuted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4 text-emerald-400" />}
-            </button>
-
-            <button
-              onClick={() => setIsUiHidden(true)}
-              className="p-2 rounded-lg bg-slate-900/80 text-slate-300 border border-slate-700/60 hover:text-white transition-colors"
-              title="Ocultar Interface (H)"
-            >
-              <EyeOff className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Button to restore UI when hidden */}
-      {isUiHidden && (
-        <button
-          onClick={() => setIsUiHidden(false)}
-          className="absolute top-4 right-4 z-50 p-2.5 rounded-full bg-slate-950/80 text-white border border-slate-700 shadow-xl hover:bg-slate-900 transition-colors flex items-center gap-1.5 text-xs font-semibold"
-        >
-          <Eye className="w-4 h-4" />
-          <span>Restaurar Interface</span>
-        </button>
-      )}
-
-      {/* Middle Stage: Character Sprites */}
-      <div className="relative flex-1 flex items-end justify-center pointer-events-none z-10 overflow-hidden">
-        {avatarUrl && !isUiHidden && (
-          <div
-            className={`transition-all duration-300 ease-out transform ${
-              currentDialogue?.position === 'left'
-                ? 'mr-auto ml-12 sm:ml-24'
-                : currentDialogue?.position === 'right'
-                ? 'ml-auto mr-12 sm:mr-24'
-                : 'mx-auto'
-            } max-h-[82vh] max-w-sm sm:max-w-md flex items-end drop-shadow-[0_15px_30px_rgba(0,0,0,0.8)]`}
-          >
-            <img
-              src={avatarUrl}
-              alt={currentDialogue?.speaker || 'Personagem'}
-              referrerPolicy="no-referrer"
-              className="h-full w-auto object-contain max-h-[75vh]"
+    <div className="relative w-full h-screen overflow-hidden bg-slate-950 flex items-center justify-center select-none">
+      {/* Responsive Stage Container (Fluid or 16:9 Cinema Mode) */}
+      <div
+        className={`relative w-full h-full overflow-hidden flex flex-col justify-between transition-all duration-500 ${
+          stageAspectMode === 'cinema'
+            ? 'max-w-6xl max-h-[92vh] aspect-[16/9] rounded-2xl border border-slate-800 shadow-[0_0_60px_rgba(0,0,0,0.9)] my-auto'
+            : 'max-w-none max-h-none rounded-none border-0'
+        }`}
+      >
+        {/* Layer 0: Background Base Graphic (Image / GIF / Video) */}
+        <div className="absolute inset-0 z-0 overflow-hidden">
+          {currentScene?.backgroundType === 'video' ? (
+            <video
+              src={sceneBg}
+              autoPlay
+              loop
+              muted
+              playsInline
+              className="w-full h-full object-cover transition-all duration-700 filter brightness-90"
               onError={(e) => {
-                // If custom image failed, hide or switch to generic
+                // Graceful fallback to default image if video fails
                 (e.target as HTMLElement).style.display = 'none';
               }}
             />
+          ) : (
+            <img
+              src={sceneBg}
+              alt={currentScene?.title || 'Cenário'}
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover transition-all duration-700 filter brightness-90"
+              onError={(e) => {
+                (e.target as HTMLImageElement).src = ASSET_MANSION;
+              }}
+            />
+          )}
+          {/* Subtle atmosphere gradient scrim */}
+          <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/25 to-slate-950/40 pointer-events-none" />
+        </div>
+
+        {/* Layer 1: Weather & Atmospheric Effects with Alpha Channels */}
+        <WeatherLayer effect={currentScene?.weatherEffect} />
+
+        {/* Layer 2: Custom Alpha Layers (PNG, GIF, Video WebM) */}
+        <StageLayerRenderer layers={currentScene?.customLayers} />
+
+        {/* Layer 3: Multiple Characters on Stage with Active Speaker Highlighting */}
+        {!isUiHidden && (
+          <StageCharacters
+            charactersOnStage={currentScene?.charactersOnStage}
+            currentDialogue={currentDialogue}
+            cameraEffect={currentDialogue?.cameraEffect}
+          />
+        )}
+
+        {/* Floating Variable Change Notification */}
+        {floatingNotification && (
+          <div className="absolute top-20 left-1/2 -translate-x-1/2 z-50 animate-bounce bg-slate-900/95 border border-amber-500/50 text-amber-300 px-5 py-2.5 rounded-full shadow-2xl text-xs font-semibold tracking-wide backdrop-blur-md flex items-center gap-2">
+            <Sparkles className="w-4 h-4 text-amber-400" />
+            <span>{floatingNotification}</span>
           </div>
         )}
-      </div>
+
+        {/* Top HUD Bar */}
+        {!isUiHidden && (
+          <div className="relative z-30 flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 bg-gradient-to-b from-slate-950/95 via-slate-950/70 to-transparent">
+            {/* Scene Title & Navigation */}
+            <div className="flex items-center gap-2 sm:gap-3">
+              <button
+                onClick={() => setViewMode('TITLE')}
+                className="p-2 text-slate-400 hover:text-white bg-slate-900/80 hover:bg-slate-800 rounded-xl border border-slate-700/60 transition-colors"
+                title="Voltar ao Menu"
+              >
+                <ArrowLeft className="w-4 h-4" />
+              </button>
+              <div className="flex flex-col">
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] sm:text-xs text-amber-400 font-semibold tracking-wider uppercase">
+                    {project.title}
+                  </span>
+                  {currentScene?.weatherEffect && currentScene.weatherEffect !== 'none' && (
+                    <span className="hidden sm:inline-flex items-center gap-1 text-[10px] text-sky-300 bg-sky-950/60 border border-sky-800/40 px-1.5 py-0.2 rounded font-mono capitalize">
+                      <CloudRain className="w-3 h-3 text-sky-400" />
+                      <span>{currentScene.weatherEffect}</span>
+                    </span>
+                  )}
+                </div>
+                <h3 className="text-xs sm:text-sm font-semibold text-white truncate max-w-[140px] sm:max-w-xs md:max-w-md">
+                  {currentScene?.title}
+                </h3>
+              </div>
+            </div>
+
+            {/* Quick HUD Controls */}
+            <div className="flex items-center gap-1 sm:gap-2">
+              {/* Aspect Ratio Toggle (Fluid vs 16:9 Cinema) */}
+              <button
+                onClick={() => setStageAspectMode((p) => (p === 'fluid' ? 'cinema' : 'fluid'))}
+                className="p-2 rounded-xl text-xs font-medium bg-slate-900/80 text-slate-300 border border-slate-700/60 hover:text-white transition-colors"
+                title={stageAspectMode === 'fluid' ? 'Ativar Modo Cinema 16:9' : 'Ativar Modo Tela Cheia'}
+              >
+                {stageAspectMode === 'fluid' ? <Tv className="w-4 h-4 text-amber-400" /> : <Maximize2 className="w-4 h-4 text-sky-400" />}
+              </button>
+
+              <button
+                onClick={() => setShowAttributesSheet((p) => !p)}
+                className={`p-2 rounded-xl text-xs font-medium border transition-colors flex items-center gap-1.5 ${
+                  showAttributesSheet
+                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/50'
+                    : 'bg-slate-900/80 text-slate-300 border-slate-700/60 hover:text-white'
+                }`}
+                title="Atributos e Variáveis do Jogador"
+              >
+                <BarChart3 className="w-4 h-4" />
+                <span className="hidden sm:inline">Atributos</span>
+              </button>
+
+              <button
+                onClick={handleQuickSave}
+                className="p-2 rounded-xl text-xs font-medium bg-slate-900/80 text-slate-300 border border-slate-700/60 hover:text-white transition-colors flex items-center gap-1"
+                title="Salvar Rápido (Slot 1)"
+              >
+                <Save className="w-4 h-4" />
+                <span className="hidden md:inline">Salvar</span>
+              </button>
+
+              <button
+                onClick={handleQuickLoad}
+                className="p-2 rounded-xl text-xs font-medium bg-slate-900/80 text-slate-300 border border-slate-700/60 hover:text-white transition-colors flex items-center gap-1"
+                title="Carregar Rápido (Slot 1)"
+              >
+                <RotateCcw className="w-4 h-4" />
+                <span className="hidden md:inline">Carregar</span>
+              </button>
+
+              <button
+                onClick={() => setShowBacklog(true)}
+                className="p-2 rounded-xl text-xs font-medium bg-slate-900/80 text-slate-300 border border-slate-700/60 hover:text-white transition-colors flex items-center gap-1"
+                title="Histórico de Diálogos (L)"
+              >
+                <History className="w-4 h-4" />
+                <span className="hidden md:inline">Histórico</span>
+              </button>
+
+              <button
+                onClick={() => setIsAutoPlay((p) => !p)}
+                className={`p-2 rounded-xl text-xs font-medium border transition-colors flex items-center gap-1 ${
+                  isAutoPlay
+                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/60'
+                    : 'bg-slate-900/80 text-slate-300 border-slate-700/60 hover:text-white'
+                }`}
+                title="Avanço Automático (A)"
+              >
+                <Play className="w-4 h-4" />
+                <span className="hidden lg:inline">Auto</span>
+              </button>
+
+              <button
+                onClick={() => setIsFastForward((p) => !p)}
+                className={`p-2 rounded-xl text-xs font-medium border transition-colors flex items-center gap-1 ${
+                  isFastForward
+                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/60'
+                    : 'bg-slate-900/80 text-slate-300 border-slate-700/60 hover:text-white'
+                }`}
+                title="Pular Texto (Skip)"
+              >
+                <FastForward className="w-4 h-4" />
+                <span className="hidden lg:inline">Pular</span>
+              </button>
+
+              <button
+                onClick={toggleMute}
+                className="p-2 rounded-xl bg-slate-900/80 text-slate-300 border border-slate-700/60 hover:text-white transition-colors"
+                title="Ligar/Desligar Som"
+              >
+                {isMuted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4 text-emerald-400" />}
+              </button>
+
+              <button
+                onClick={() => setIsUiHidden(true)}
+                className="p-2 rounded-xl bg-slate-900/80 text-slate-300 border border-slate-700/60 hover:text-white transition-colors"
+                title="Ocultar Interface (H)"
+              >
+                <EyeOff className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Button to restore UI when hidden */}
+        {isUiHidden && (
+          <button
+            onClick={() => setIsUiHidden(false)}
+            className="absolute top-4 right-4 z-50 p-2.5 rounded-full bg-slate-950/80 text-white border border-slate-700 shadow-xl hover:bg-slate-900 transition-colors flex items-center gap-1.5 text-xs font-semibold"
+          >
+            <Eye className="w-4 h-4" />
+            <span>Restaurar Interface</span>
+          </button>
+        )}
 
       {/* Bottom Area: Choices and Dialogue Box */}
       {!isUiHidden && (
@@ -965,6 +1003,7 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
           </div>
         </div>
       )}
+      </div>
 
       {/* Attributes Sheet Drawer */}
       {showAttributesSheet && (

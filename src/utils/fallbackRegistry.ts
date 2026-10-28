@@ -3,7 +3,19 @@
  * Guarantees zero runtime crashes when importing custom or AI-generated JSONs.
  */
 
-import { VNProject, VNValidationReport, VNScene, VNDialogue, VNChoice, VNEnding, VNVariable } from '../types/vn';
+import {
+  VNProject,
+  VNValidationReport,
+  VNScene,
+  VNDialogue,
+  VNChoice,
+  VNEnding,
+  VNVariable,
+  VNCharacterOnStage,
+  StagePosition,
+  VNStageLayer,
+  VNWeatherEffect,
+} from '../types/vn';
 
 // High-fidelity image assets generated for VN Studio
 export const ASSET_MANSION = '/src/assets/images/vn_mystery_mansion_1793207565747.jpg';
@@ -277,7 +289,9 @@ export function validateAndRepairVNProject(raw: unknown): VNValidationReport {
                 characterImage,
                 expression: (dObj.expression as VNDialogue['expression']) || 'neutral',
                 position: (dObj.position as VNDialogue['position']) || 'center',
+                activeCharacterId: typeof dObj.activeCharacterId === 'string' ? dObj.activeCharacterId : undefined,
                 sfx: (dObj.sfx as VNDialogue['sfx']) || 'none',
+                cameraEffect: (dObj.cameraEffect as VNDialogue['cameraEffect']) || 'none',
               });
             }
           });
@@ -290,6 +304,7 @@ export function validateAndRepairVNProject(raw: unknown): VNValidationReport {
             expression: 'neutral',
             position: 'center',
             sfx: 'none',
+            cameraEffect: 'none',
           });
           fallbacksApplied.push({
             field: `scenes[${sId}].dialogues`,
@@ -318,11 +333,63 @@ export function validateAndRepairVNProject(raw: unknown): VNValidationReport {
           });
         }
 
+        // Multi-characters on stage validation
+        const charactersOnStage: VNCharacterOnStage[] = [];
+        if (Array.isArray(sObj.charactersOnStage)) {
+          sObj.charactersOnStage.forEach((charItem: unknown, cIdx: number) => {
+            if (typeof charItem === 'object' && charItem !== null) {
+              const cObj = charItem as Record<string, unknown>;
+              const cId = typeof cObj.characterId === 'string' ? cObj.characterId : `char_${cIdx}`;
+              let cImg = typeof cObj.characterImage === 'string' ? cObj.characterImage : undefined;
+              if (!cImg && cId) {
+                const preset = PRESET_CHARACTERS.find((p) => p.id === cId);
+                if (preset) cImg = preset.avatar;
+              }
+              charactersOnStage.push({
+                id: typeof cObj.id === 'string' ? cObj.id : `stage_char_${cIdx}`,
+                characterId: cId,
+                name: typeof cObj.name === 'string' ? cObj.name : 'Personagem',
+                characterImage: cImg,
+                position: (cObj.position as StagePosition) || 'center',
+                expression: (cObj.expression as VNCharacterOnStage['expression']) || 'neutral',
+                isFlipped: Boolean(cObj.isFlipped),
+                scale: typeof cObj.scale === 'number' ? cObj.scale : 1,
+                opacity: typeof cObj.opacity === 'number' ? cObj.opacity : 1,
+              });
+            }
+          });
+        }
+
+        // Custom alpha layers validation
+        const customLayers: VNStageLayer[] = [];
+        if (Array.isArray(sObj.customLayers)) {
+          sObj.customLayers.forEach((layerItem: unknown, lIdx: number) => {
+            if (typeof layerItem === 'object' && layerItem !== null) {
+              const lObj = layerItem as Record<string, unknown>;
+              customLayers.push({
+                id: typeof lObj.id === 'string' ? lObj.id : `layer_${lIdx}`,
+                name: typeof lObj.name === 'string' ? lObj.name : `Camada ${lIdx + 1}`,
+                type: (lObj.type as VNStageLayer['type']) || 'image',
+                url: typeof lObj.url === 'string' ? lObj.url : '',
+                opacity: typeof lObj.opacity === 'number' ? lObj.opacity : 0.8,
+                blendMode: (lObj.blendMode as VNStageLayer['blendMode']) || 'normal',
+                zIndex: typeof lObj.zIndex === 'number' ? lObj.zIndex : 12,
+                enabled: lObj.enabled !== false,
+                loop: lObj.loop !== false,
+              });
+            }
+          });
+        }
+
         scenes.push({
           id: sId,
           title: typeof sObj.title === 'string' && sObj.title.trim() ? sObj.title : `Cena ${sIdx + 1}`,
           background: bg,
+          backgroundType: (sObj.backgroundType as VNScene['backgroundType']) || 'image',
           bgmTheme: typeof sObj.bgmTheme === 'string' ? sObj.bgmTheme : 'theme_mystery',
+          weatherEffect: (sObj.weatherEffect as VNWeatherEffect) || 'none',
+          charactersOnStage,
+          customLayers,
           dialogues,
           choices,
           nextSceneId: typeof sObj.nextSceneId === 'string' ? sObj.nextSceneId : undefined,

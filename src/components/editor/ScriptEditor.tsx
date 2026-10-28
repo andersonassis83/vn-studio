@@ -25,7 +25,12 @@ import {
   Search,
   ArrowRight,
   ShieldCheck,
+  Users,
+  CloudRain,
+  Layers,
+  Film,
 } from 'lucide-react';
+import { VNCharacterOnStage, VNStageLayer, VNWeatherEffect, StagePosition } from '../../types/vn';
 
 interface ScriptEditorProps {
   project: VNProject;
@@ -196,6 +201,77 @@ export const ScriptEditor: React.FC<ScriptEditorProps> = ({ project, onChange })
       ...prev,
       choices: prev.choices.filter((_, i) => i !== index),
     }));
+  };
+
+  // Stage Multi-Character Management
+  const handleAddCharacterToStage = () => {
+    const defaultPreset = PRESET_CHARACTERS[0];
+    const newChar: VNCharacterOnStage = {
+      id: `char_stage_${Date.now()}`,
+      characterId: defaultPreset.id,
+      name: defaultPreset.name,
+      characterImage: defaultPreset.avatar,
+      position: (currentScene.charactersOnStage?.length ?? 0) === 0 ? 'center' : (currentScene.charactersOnStage?.length ?? 0) === 1 ? 'left' : 'right',
+      expression: 'neutral',
+      isFlipped: false,
+    };
+    updateCurrentScene((prev) => ({
+      ...prev,
+      charactersOnStage: [...(prev.charactersOnStage || []), newChar],
+    }));
+    audioEngine.playSfx('click');
+  };
+
+  const handleUpdateStageCharacter = (index: number, fields: Partial<VNCharacterOnStage>) => {
+    updateCurrentScene((prev) => {
+      const copy = [...(prev.charactersOnStage || [])];
+      copy[index] = { ...copy[index], ...fields };
+      return { ...prev, charactersOnStage: copy };
+    });
+  };
+
+  const handleDeleteStageCharacter = (index: number) => {
+    updateCurrentScene((prev) => ({
+      ...prev,
+      charactersOnStage: (prev.charactersOnStage || []).filter((_, i) => i !== index),
+    }));
+    audioEngine.playSfx('click');
+  };
+
+  // Custom Layer Management (PNG, GIF, Video)
+  const handleAddCustomLayer = () => {
+    const newLayer: VNStageLayer = {
+      id: `layer_${Date.now()}`,
+      name: `Camada ${(currentScene.customLayers?.length || 0) + 1}`,
+      type: 'image',
+      url: '',
+      opacity: 0.85,
+      blendMode: 'normal',
+      zIndex: 15,
+      enabled: true,
+      loop: true,
+    };
+    updateCurrentScene((prev) => ({
+      ...prev,
+      customLayers: [...(prev.customLayers || []), newLayer],
+    }));
+    audioEngine.playSfx('click');
+  };
+
+  const handleUpdateCustomLayer = (index: number, fields: Partial<VNStageLayer>) => {
+    updateCurrentScene((prev) => {
+      const copy = [...(prev.customLayers || [])];
+      copy[index] = { ...copy[index], ...fields };
+      return { ...prev, customLayers: copy };
+    });
+  };
+
+  const handleDeleteCustomLayer = (index: number) => {
+    updateCurrentScene((prev) => ({
+      ...prev,
+      customLayers: (prev.customLayers || []).filter((_, i) => i !== index),
+    }));
+    audioEngine.playSfx('click');
   };
 
   // Filtered scenes list
@@ -407,6 +483,322 @@ export const ScriptEditor: React.FC<ScriptEditorProps> = ({ project, onChange })
                 </div>
               </div>
 
+              {/* Weather & Atmosphere Layer Selection */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-800/60">
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1 flex items-center gap-1.5">
+                    <CloudRain className="w-3.5 h-3.5 text-sky-400" />
+                    <span>Efeito Atmosférico / Clima (Canal Alpha)</span>
+                  </label>
+                  <select
+                    value={currentScene.weatherEffect || 'none'}
+                    onChange={(e) =>
+                      updateCurrentScene((p) => ({
+                        ...p,
+                        weatherEffect: e.target.value as VNWeatherEffect,
+                      }))
+                    }
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
+                  >
+                    <option value="none">Nenhum (Clima Estável)</option>
+                    <option value="rain">Chuva Animada com Partículas (60 FPS)</option>
+                    <option value="snow">Neve Suave em Flocos Flutuantes</option>
+                    <option value="fog">Névoa / Fumaça Volumétrica</option>
+                    <option value="embers">Fagulhas / Brasas Ascendentes</option>
+                    <option value="vignette">Vinheta Escura de Cinema</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1 flex items-center gap-1.5">
+                    <Film className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Tipo do Cenário Base</span>
+                  </label>
+                  <select
+                    value={currentScene.backgroundType || 'image'}
+                    onChange={(e) =>
+                      updateCurrentScene((p) => ({
+                        ...p,
+                        backgroundType: e.target.value as 'image' | 'video' | 'gif',
+                      }))
+                    }
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
+                  >
+                    <option value="image">Imagem Estática (JPG/PNG)</option>
+                    <option value="video">Vídeo em Loop (MP4/WebM com áudio mudo)</option>
+                    <option value="gif">GIF Animado em Loop</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* Multi-Character Staging (Interação de mais de um personagem na cena) */}
+              <div className="pt-3 border-t border-slate-800/60 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h5 className="text-xs font-semibold text-white flex items-center gap-1.5">
+                      <Users className="w-3.5 h-3.5 text-amber-400" />
+                      <span>Personagens no Palco (Interação Simultânea)</span>
+                    </h5>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Adicione múltiplos personagens ao palco. O falante ativo receberá destaque automático enquanto os demais são suavizados.
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleAddCharacterToStage}
+                    className="px-2.5 py-1 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs rounded-lg transition-colors flex items-center gap-1"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Adicionar ao Palco</span>
+                  </button>
+                </div>
+
+                {(!currentScene.charactersOnStage || currentScene.charactersOnStage.length === 0) ? (
+                  <div className="p-3 bg-slate-950/40 rounded-xl border border-slate-800 text-center text-xs text-slate-500">
+                    Nenhum personagem fixado no palco. O personagem da fala ativa será exibido individualmente por padrão.
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {currentScene.charactersOnStage.map((char, cIdx) => (
+                      <div
+                        key={char.id || cIdx}
+                        className="p-3 bg-slate-950/80 rounded-xl border border-slate-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs"
+                      >
+                        <div className="flex items-center gap-3">
+                          <div className="w-10 h-10 rounded-lg overflow-hidden bg-slate-900 border border-slate-700 shrink-0">
+                            <img
+                              src={char.characterImage || PRESET_CHARACTERS[0].avatar}
+                              alt={char.name}
+                              className="w-full h-full object-cover"
+                            />
+                          </div>
+
+                          <div>
+                            <select
+                              value={char.characterId}
+                              onChange={(e) => {
+                                const found = PRESET_CHARACTERS.find((p) => p.id === e.target.value);
+                                handleUpdateStageCharacter(cIdx, {
+                                  characterId: e.target.value,
+                                  name: found?.name || e.target.value,
+                                  characterImage: found?.avatar || char.characterImage,
+                                });
+                              }}
+                              className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white font-medium"
+                            >
+                              {PRESET_CHARACTERS.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <div>
+                            <label className="text-[10px] text-slate-400 block">Posição</label>
+                            <select
+                              value={char.position}
+                              onChange={(e) =>
+                                handleUpdateStageCharacter(cIdx, {
+                                  position: e.target.value as StagePosition,
+                                })
+                              }
+                              className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-[11px] text-amber-300"
+                            >
+                              <option value="far-left">Extrema Esquerda</option>
+                              <option value="left">Esquerda</option>
+                              <option value="center">Centro</option>
+                              <option value="right">Direita</option>
+                              <option value="far-right">Extrema Direita</option>
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="text-[10px] text-slate-400 block">Expressão</label>
+                            <select
+                              value={char.expression || 'neutral'}
+                              onChange={(e) =>
+                                handleUpdateStageCharacter(cIdx, {
+                                  expression: e.target.value as VNCharacterOnStage['expression'],
+                                })
+                              }
+                              className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-[11px] text-white"
+                            >
+                              <option value="neutral">Neutro</option>
+                              <option value="happy">Feliz</option>
+                              <option value="serious">Sério</option>
+                              <option value="shocked">Surpreso</option>
+                              <option value="sad">Triste</option>
+                            </select>
+                          </div>
+
+                          <label className="flex items-center gap-1 text-[11px] text-slate-300 pt-3 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(char.isFlipped)}
+                              onChange={(e) =>
+                                handleUpdateStageCharacter(cIdx, { isFlipped: e.target.checked })
+                              }
+                              className="rounded border-slate-700 text-amber-500"
+                            />
+                            <span>Espelhar (Inverter)</span>
+                          </label>
+
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteStageCharacter(cIdx)}
+                            className="p-1.5 text-slate-500 hover:text-rose-400 rounded-lg hover:bg-slate-800 transition-colors ml-auto pt-3"
+                            title="Remover do palco"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Custom Alpha Layers (PNG, GIF, Video MP4/WebM) */}
+              <div className="pt-3 border-t border-slate-800/60 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h5 className="text-xs font-semibold text-white flex items-center gap-1.5">
+                      <Layers className="w-3.5 h-3.5 text-amber-400" />
+                      <span>Camadas com Canal Alpha (PNG, GIF, Vídeo WebM)</span>
+                    </h5>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Sobreponha animações transparentes, vinhetas, partículas ou adereços de primeiro plano.
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleAddCustomLayer}
+                    className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs rounded-lg transition-colors border border-slate-700 flex items-center gap-1"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Adicionar Camada</span>
+                  </button>
+                </div>
+
+                {(!currentScene.customLayers || currentScene.customLayers.length === 0) ? (
+                  <div className="p-3 bg-slate-950/40 rounded-xl border border-slate-800 text-center text-xs text-slate-500">
+                    Nenhuma camada alpha customizada ativa nesta cena.
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {currentScene.customLayers.map((layer, lIdx) => (
+                      <div
+                        key={layer.id || lIdx}
+                        className="p-3 bg-slate-950/80 rounded-xl border border-slate-800 space-y-2 text-xs"
+                      >
+                        <div className="flex items-center justify-between">
+                          <input
+                            type="text"
+                            value={layer.name}
+                            onChange={(e) => handleUpdateCustomLayer(lIdx, { name: e.target.value })}
+                            className="bg-slate-900 border border-slate-700 rounded px-2 py-0.5 text-xs text-amber-300 font-medium"
+                          />
+
+                          <div className="flex items-center gap-2">
+                            <label className="flex items-center gap-1.5 text-slate-300 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={layer.enabled}
+                                onChange={(e) =>
+                                  handleUpdateCustomLayer(lIdx, { enabled: e.target.checked })
+                                }
+                                className="rounded border-slate-700 text-amber-500"
+                              />
+                              <span className="text-[11px]">Ativa</span>
+                            </label>
+
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteCustomLayer(lIdx)}
+                              className="p-1 text-slate-500 hover:text-rose-400 rounded hover:bg-slate-800"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          <div>
+                            <label className="text-[10px] text-slate-400 block mb-0.5">Tipo de Mídia</label>
+                            <select
+                              value={layer.type}
+                              onChange={(e) =>
+                                handleUpdateCustomLayer(lIdx, {
+                                  type: e.target.value as VNStageLayer['type'],
+                                })
+                              }
+                              className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white"
+                            >
+                              <option value="image">PNG Transparente</option>
+                              <option value="gif">GIF Animado</option>
+                              <option value="video">Vídeo Loop (WebM/MP4)</option>
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="text-[10px] text-slate-400 block mb-0.5">Modo de Mesclagem</label>
+                            <select
+                              value={layer.blendMode || 'normal'}
+                              onChange={(e) =>
+                                handleUpdateCustomLayer(lIdx, {
+                                  blendMode: e.target.value as VNStageLayer['blendMode'],
+                                })
+                              }
+                              className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white"
+                            >
+                              <option value="normal">Normal</option>
+                              <option value="screen">Screen (Luz / Brilho)</option>
+                              <option value="overlay">Overlay</option>
+                              <option value="multiply">Multiply (Sombra)</option>
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="text-[10px] text-slate-400 block mb-0.5">
+                              Opacidade ({Math.round(layer.opacity * 100)}%)
+                            </label>
+                            <input
+                              type="range"
+                              min="0"
+                              max="1"
+                              step="0.05"
+                              value={layer.opacity}
+                              onChange={(e) =>
+                                handleUpdateCustomLayer(lIdx, { opacity: Number(e.target.value) })
+                              }
+                              className="w-full accent-amber-500"
+                            />
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="text-[10px] text-slate-400 block mb-0.5">
+                            URL do Arquivo (PNG, GIF ou Vídeo WebM com Alpha)
+                          </label>
+                          <input
+                            type="text"
+                            value={layer.url}
+                            onChange={(e) => handleUpdateCustomLayer(lIdx, { url: e.target.value })}
+                            placeholder="https://... ou data:..."
+                            className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1 text-xs text-white font-mono"
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               {/* If isEnding is true, link to Ending */}
               {currentScene.isEnding && (
                 <div className="p-3 bg-purple-950/30 border border-purple-800/40 rounded-xl">
@@ -491,8 +883,8 @@ export const ScriptEditor: React.FC<ScriptEditorProps> = ({ project, onChange })
                       </div>
                     </div>
 
-                    {/* Character Sprite & SFX Selectors */}
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                    {/* Character Sprite, SFX & Camera Effects */}
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
                       <div>
                         <label className="block text-[10px] text-slate-400 mb-0.5">Avatar / Sprite</label>
                         <select
@@ -530,19 +922,40 @@ export const ScriptEditor: React.FC<ScriptEditorProps> = ({ project, onChange })
                       </div>
 
                       <div>
-                        <label className="block text-[10px] text-slate-400 mb-0.5">Posição</label>
+                        <label className="block text-[10px] text-slate-400 mb-0.5">Efeito de Câmera</label>
                         <select
-                          value={dialogue.position || 'center'}
+                          value={dialogue.cameraEffect || 'none'}
                           onChange={(e) =>
                             handleUpdateDialogue(dIdx, {
-                              position: e.target.value as VNDialogue['position'],
+                              cameraEffect: e.target.value as VNDialogue['cameraEffect'],
+                            })
+                          }
+                          className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2 py-1 text-[11px] text-amber-300"
+                        >
+                          <option value="none">Estável</option>
+                          <option value="shake">Tremor de Tela (Shake)</option>
+                          <option value="zoom">Zoom Dramático</option>
+                          <option value="flash">Clarão / Flash</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-[10px] text-slate-400 mb-0.5">Destaque no Palco</label>
+                        <select
+                          value={dialogue.activeCharacterId || ''}
+                          onChange={(e) =>
+                            handleUpdateDialogue(dIdx, {
+                              activeCharacterId: e.target.value || undefined,
                             })
                           }
                           className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2 py-1 text-[11px] text-white"
                         >
-                          <option value="center">Centro</option>
-                          <option value="left">Esquerda</option>
-                          <option value="right">Direita</option>
+                          <option value="">Auto (Pelo Falante)</option>
+                          {(currentScene.charactersOnStage || []).map((c) => (
+                            <option key={c.id} value={c.characterId || c.id}>
+                              {c.name} ({c.position})
+                            </option>
+                          ))}
                         </select>
                       </div>
 
@@ -558,8 +971,8 @@ export const ScriptEditor: React.FC<ScriptEditorProps> = ({ project, onChange })
                           className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2 py-1 text-[11px] text-white"
                         >
                           <option value="none">Sem Efeito</option>
-                          <option value="gate_creak">Ranger de Portão de Ferro (0.7s)</option>
-                          <option value="door_creak">Porta de Carvalho Rangendo (0.7s)</option>
+                          <option value="gate_creak">Ranger de Portão (0.7s)</option>
+                          <option value="door_creak">Porta Rangendo (0.7s)</option>
                           <option value="thunder">Trovão Distante</option>
                           <option value="footsteps">Passos no Cascalho</option>
                           <option value="dramatic">Boom Dramático</option>
