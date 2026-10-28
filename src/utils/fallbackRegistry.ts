@@ -1,0 +1,634 @@
+/**
+ * Fallback Media Registry & Intelligent JSON Validator for VN Studio
+ * Guarantees zero runtime crashes when importing custom or AI-generated JSONs.
+ */
+
+import { VNProject, VNValidationReport, VNScene, VNDialogue, VNChoice, VNEnding, VNVariable } from '../types/vn';
+
+// High-fidelity image assets generated for VN Studio
+export const ASSET_MANSION = '/src/assets/images/vn_mystery_mansion_1793207565747.jpg';
+export const ASSET_CAFE = '/src/assets/images/vn_cafe_evening_1793207566384.jpg';
+export const ASSET_DETECTIVE = '/src/assets/images/vn_character_detective_1793207566680.jpg';
+export const ASSET_HELENA = '/src/assets/images/vn_character_helena_1793207567285.jpg';
+
+// Preset Background Library
+export interface PresetBackground {
+  id: string;
+  name: string;
+  url: string;
+  description: string;
+  category: 'misterio' | 'cotidiano' | 'fantasia' | 'scifi' | 'ambiente';
+}
+
+export const PRESET_BACKGROUNDS: PresetBackground[] = [
+  {
+    id: 'mansion',
+    name: 'Mansão Vitoriana Crepúsculo',
+    url: ASSET_MANSION,
+    description: 'Mansão gótica com janelas iluminadas e névoa noturna',
+    category: 'misterio',
+  },
+  {
+    id: 'cafe',
+    name: 'Café Aconchegante Pôr do Sol',
+    url: ASSET_CAFE,
+    description: 'Interior de cafeteria rústica com luz dourada e mesas de madeira',
+    category: 'cotidiano',
+  },
+  {
+    id: 'classroom',
+    name: 'Sala de Aula Clássica',
+    url: 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720"><defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="%231e293b"/><stop offset="100%" stop-color="%230f172a"/></linearGradient><linearGradient id="window" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="%2338bdf8" stop-opacity="0.3"/><stop offset="100%" stop-color="%23818cf8" stop-opacity="0.1"/></linearGradient></defs><rect width="1280" height="720" fill="url(%23bg)"/><rect x="80" y="80" width="300" height="400" rx="8" fill="url(%23window)" stroke="%2364748b" stroke-width="6"/><line x1="80" y1="280" x2="380" y2="280" stroke="%2364748b" stroke-width="4"/><line x1="230" y1="80" x2="230" y2="480" stroke="%2364748b" stroke-width="4"/><rect x="440" y="100" width="760" height="340" rx="4" fill="%23064e3b" stroke="%2378350f" stroke-width="12"/><text x="500" y="240" fill="%23a7f3d0" font-family="sans-serif" font-size="28" opacity="0.8">Sala 3B · Quadro Negro</text><rect x="0" y="520" width="1280" height="200" fill="%23475569"/><rect x="420" y="500" width="440" height="20" fill="%2392400e"/></svg>',
+    description: 'Sala de aula japonesa estilizada com janelas e quadro negro',
+    category: 'cotidiano',
+  },
+  {
+    id: 'library',
+    name: 'Biblioteca Antiga e Arquivos',
+    url: 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720"><defs><linearGradient id="lib" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="%2326160c"/><stop offset="100%" stop-color="%230c0806"/></linearGradient></defs><rect width="1280" height="720" fill="url(%23lib)"/><rect x="60" y="60" width="220" height="580" fill="%233e2114" stroke="%2356301d" stroke-width="6"/><rect x="340" y="60" width="220" height="580" fill="%233e2114" stroke="%2356301d" stroke-width="6"/><rect x="620" y="60" width="580" height="380" fill="%232b170c"/><circle cx="910" cy="200" r="100" fill="%23f59e0b" fill-opacity="0.1"/><text x="680" y="250" fill="%23fbbf24" font-family="serif" font-size="32" opacity="0.6">Arquivos Confidenciais</text><rect x="0" y="620" width="1280" height="100" fill="%231a0e08"/></svg>',
+    description: 'Estantes de madeira nobre e volumes históricos',
+    category: 'misterio',
+  },
+  {
+    id: 'cyberpunk_street',
+    name: 'Distrito Neon Noturno',
+    url: 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720"><defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="%2309090b"/><stop offset="100%" stop-color="%2318181b"/></linearGradient></defs><rect width="1280" height="720" fill="url(%23sky)"/><rect x="80" y="140" width="180" height="500" fill="%231e1b4b" stroke="%236366f1" stroke-width="2"/><rect x="300" y="80" width="240" height="560" fill="%23030712" stroke="%2306b6d4" stroke-width="2"/><text x="340" y="260" fill="%2306b6d4" font-family="monospace" font-size="28" font-weight="bold">NEO-SECTOR 7</text><circle cx="950" cy="240" r="180" fill="%23ec4899" fill-opacity="0.15"/><rect x="0" y="600" width="1280" height="120" fill="%23020617"/></svg>',
+    description: 'Arranha-céus com letreiros holográficos e asfalto molhado',
+    category: 'scifi',
+  },
+  {
+    id: 'forest',
+    name: 'Floresta Nebulosa Encantada',
+    url: 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720"><defs><linearGradient id="for" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="%23064e3b"/><stop offset="100%" stop-color="%23022c22"/></linearGradient></defs><rect width="1280" height="720" fill="url(%23for)"/><circle cx="640" cy="180" r="140" fill="%23ecfdf5" fill-opacity="0.2"/><path d="M 0,720 L 160,340 L 320,720 Z" fill="%23022c22" opacity="0.9"/><path d="M 280,720 L 460,280 L 640,720 Z" fill="%23034e3f" opacity="0.8"/><path d="M 600,720 L 780,240 L 960,720 Z" fill="%23065f46" opacity="0.9"/><path d="M 900,720 L 1100,320 L 1280,720 Z" fill="%23022c22" opacity="0.9"/></svg>',
+    description: 'Trilha mística entre árvores ancestrais e névoa mágica',
+    category: 'fantasia',
+  },
+];
+
+// Preset Character Sprites & Fallbacks
+export interface PresetCharacter {
+  id: string;
+  name: string;
+  role: string;
+  avatar: string;
+  color: string;
+}
+
+export const PRESET_CHARACTERS: PresetCharacter[] = [
+  {
+    id: 'detective',
+    name: 'Detetive Arthur',
+    role: 'Investigador Principal',
+    avatar: ASSET_DETECTIVE,
+    color: '#38bdf8',
+  },
+  {
+    id: 'helena',
+    name: 'Helena Ribeiro',
+    role: 'Estudante & Companheira',
+    avatar: ASSET_HELENA,
+    color: '#fb7185',
+  },
+  {
+    id: 'misterioso',
+    name: 'Figura Encapuzada',
+    role: 'Testemunha / Antagonista',
+    avatar: 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="400" height="500" viewBox="0 0 400 500"><rect width="400" height="500" rx="16" fill="%230f172a"/><path d="M 200,80 C 130,80 120,190 120,240 C 120,310 130,340 100,480 L 300,480 C 270,340 280,310 280,240 C 280,190 270,80 200,80 Z" fill="%23334155"/><circle cx="165" cy="200" r="10" fill="%23f59e0b"/><circle cx="235" cy="200" r="10" fill="%23f59e0b"/></svg>',
+    color: '#f59e0b',
+  },
+  {
+    id: 'narrador',
+    name: 'Narrador',
+    role: 'Voz da História',
+    avatar: 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="400" height="500" viewBox="0 0 400 500"><rect width="400" height="500" rx="16" fill="%231e293b"/><circle cx="200" cy="180" r="60" fill="%23475569"/><path d="M 100,420 C 100,320 140,280 200,280 C 260,280 300,320 300,420 Z" fill="%23475569"/><text x="200" y="470" fill="%2394a3b8" font-family="sans-serif" font-size="20" text-anchor="middle">Narrativa</text></svg>',
+    color: '#94a3b8',
+  },
+];
+
+// Audio Presets
+export const BGM_THEMES = [
+  { id: 'theme_mystery', name: 'Mistério & Tensão', mood: 'Gótico, suspense, eco suave' },
+  { id: 'theme_cafe', name: 'Café & Nostalgia', mood: 'Lo-fi relaxante, acordes quentes' },
+  { id: 'theme_dramatic', name: 'Confronto Dramático', mood: 'Pulso de tensão, perigo iminente' },
+  { id: 'theme_peaceful', name: 'Tranquilo & Lúdico', mood: 'Sinos suaves, harmonia calma' },
+  { id: 'theme_adventure', name: 'Jornada & Ação', mood: 'Ritmo ascendente, esperança' },
+];
+
+/**
+ * Intelligent JSON Validator and Auto-Repairer for Visual Novel Projects.
+ * Scans scenes, choices, variables, and title screens. Injects default fallbacks
+ * wherever assets or connections are missing.
+ */
+export function validateAndRepairVNProject(raw: unknown): VNValidationReport {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const fallbacksApplied: VNValidationReport['fallbacksApplied'] = [];
+
+  if (!raw || typeof raw !== 'object') {
+    return {
+      valid: false,
+      errors: ['O arquivo fornecido não é um objeto JSON válido.'],
+      warnings: [],
+      fallbacksApplied: [],
+      fixedProject: createMinimalFallbackProject('Projeto Recuperado'),
+    };
+  }
+
+  const obj = raw as Record<string, unknown>;
+
+  // 1. Basic Metadata validation & repair
+  const id = typeof obj.id === 'string' && obj.id.trim() ? obj.id : `vn_${Date.now()}`;
+  const title = typeof obj.title === 'string' && obj.title.trim() ? obj.title : 'Minha Visual Novel';
+  const description = typeof obj.description === 'string' ? obj.description : 'História interativa criada no VN Studio.';
+  const author = typeof obj.author === 'string' ? obj.author : 'Criador Anônimo';
+  const version = typeof obj.version === 'string' ? obj.version : '1.0.0';
+  const createdAt = typeof obj.createdAt === 'number' ? obj.createdAt : Date.now();
+  const updatedAt = Date.now();
+
+  // 2. Title screen validation & fallback
+  const rawTitleScreen = (obj.titleScreen as Record<string, unknown>) || {};
+  let titleScreenBg = typeof rawTitleScreen.background === 'string' && rawTitleScreen.background.trim()
+    ? rawTitleScreen.background
+    : '';
+
+  if (!titleScreenBg) {
+    titleScreenBg = ASSET_MANSION;
+    fallbacksApplied.push({
+      field: 'titleScreen.background',
+      item: 'Tela Inicial',
+      reason: 'Plano de fundo não especificado ou vazio no JSON.',
+      appliedFallback: 'Mansão Vitoriana Crepúsculo (Imagem Padrão)',
+    });
+  }
+
+  let titleScreenBgm = typeof rawTitleScreen.bgmTheme === 'string' && rawTitleScreen.bgmTheme.trim()
+    ? rawTitleScreen.bgmTheme
+    : 'theme_mystery';
+
+  if (!titleScreenBgm) {
+    titleScreenBgm = 'theme_mystery';
+    fallbacksApplied.push({
+      field: 'titleScreen.bgmTheme',
+      item: 'Tela Inicial',
+      reason: 'Tema musical da tela inicial ausente.',
+      appliedFallback: 'theme_mystery (Sintetizador Web Audio)',
+    });
+  }
+
+  const titleScreen = {
+    title: typeof rawTitleScreen.title === 'string' && rawTitleScreen.title.trim() ? rawTitleScreen.title : title,
+    subtitle: typeof rawTitleScreen.subtitle === 'string' ? rawTitleScreen.subtitle : 'Uma experiência interativa criada no VN Studio',
+    background: titleScreenBg,
+    bgmTheme: titleScreenBgm,
+    startButtonText: typeof rawTitleScreen.startButtonText === 'string' ? rawTitleScreen.startButtonText : 'Iniciar História',
+    continueButtonText: typeof rawTitleScreen.continueButtonText === 'string' ? rawTitleScreen.continueButtonText : 'Continuar Jogo',
+    showEndingsGallery: rawTitleScreen.showEndingsGallery !== false,
+    showSettings: rawTitleScreen.showSettings !== false,
+    themeColor: typeof rawTitleScreen.themeColor === 'string' ? rawTitleScreen.themeColor : '#f59e0b',
+  };
+
+  // 3. Settings validation
+  const rawSettings = (obj.settings as Record<string, unknown>) || {};
+  const settings = {
+    textSpeed: typeof rawSettings.textSpeed === 'number' ? rawSettings.textSpeed : 25,
+    autoSpeed: typeof rawSettings.autoSpeed === 'number' ? rawSettings.autoSpeed : 1800,
+    soundEnabled: rawSettings.soundEnabled !== false,
+    bgmVolume: typeof rawSettings.bgmVolume === 'number' ? rawSettings.bgmVolume : 0.4,
+    sfxVolume: typeof rawSettings.sfxVolume === 'number' ? rawSettings.sfxVolume : 0.5,
+  };
+
+  // 4. Variables validation
+  const variables: VNVariable[] = [];
+  const variableKeys = new Set<string>();
+
+  if (Array.isArray(obj.variables)) {
+    obj.variables.forEach((v: unknown, idx: number) => {
+      if (typeof v === 'object' && v !== null) {
+        const vObj = v as Record<string, unknown>;
+        const key = typeof vObj.key === 'string' && vObj.key.trim() ? vObj.key.toLowerCase().replace(/[^a-z0-9_]/g, '_') : `var_${idx}`;
+        if (!variableKeys.has(key)) {
+          variableKeys.add(key);
+          variables.push({
+            id: typeof vObj.id === 'string' ? vObj.id : `var_${key}`,
+            key,
+            name: typeof vObj.name === 'string' && vObj.name.trim() ? vObj.name : `Atributo ${key}`,
+            initialValue: typeof vObj.initialValue === 'number' ? vObj.initialValue : 0,
+            min: typeof vObj.min === 'number' ? vObj.min : -100,
+            max: typeof vObj.max === 'number' ? vObj.max : 100,
+            description: typeof vObj.description === 'string' ? vObj.description : '',
+            visibleToPlayer: vObj.visibleToPlayer !== false,
+            category: (vObj.category as VNVariable['category']) || 'stat',
+            color: typeof vObj.color === 'string' ? vObj.color : '#38bdf8',
+          });
+        }
+      }
+    });
+  }
+
+  // 5. Scenes validation
+  const scenes: VNScene[] = [];
+  const sceneIds = new Set<string>();
+
+  if (Array.isArray(obj.scenes) && obj.scenes.length > 0) {
+    obj.scenes.forEach((s: unknown, sIdx: number) => {
+      if (typeof s === 'object' && s !== null) {
+        const sObj = s as Record<string, unknown>;
+        const sId = typeof sObj.id === 'string' && sObj.id.trim() ? sObj.id : `cena_${sIdx + 1}`;
+        sceneIds.add(sId);
+
+        // Fallback for background
+        let bg = typeof sObj.background === 'string' && sObj.background.trim() ? sObj.background : '';
+        if (!bg) {
+          bg = sIdx % 2 === 0 ? ASSET_MANSION : ASSET_CAFE;
+          fallbacksApplied.push({
+            field: `scenes[${sId}].background`,
+            item: `Cena "${sId}"`,
+            reason: 'Cena não possuía imagem de fundo.',
+            appliedFallback: 'Injetado cenário padrão de alta resolução',
+          });
+        }
+
+        // Dialogues validation
+        const dialogues: VNDialogue[] = [];
+        if (Array.isArray(sObj.dialogues) && sObj.dialogues.length > 0) {
+          sObj.dialogues.forEach((d: unknown, dIdx: number) => {
+            if (typeof d === 'object' && d !== null) {
+              const dObj = d as Record<string, unknown>;
+              let speaker = typeof dObj.speaker === 'string' && dObj.speaker.trim() ? dObj.speaker : 'Narrador';
+              const text = typeof dObj.text === 'string' && dObj.text.trim() ? dObj.text : '...';
+
+              let characterImage = typeof dObj.characterImage === 'string' ? dObj.characterImage : undefined;
+              let characterId = typeof dObj.characterId === 'string' ? dObj.characterId : undefined;
+
+              // Auto-assign character portrait fallback if characterId known
+              if (speaker.toLowerCase().includes('arthur') || speaker.toLowerCase().includes('detetive')) {
+                characterId = 'detective';
+                characterImage = characterImage || ASSET_DETECTIVE;
+              } else if (speaker.toLowerCase().includes('helena') || speaker.toLowerCase().includes('garota')) {
+                characterId = 'helena';
+                characterImage = characterImage || ASSET_HELENA;
+              }
+
+              dialogues.push({
+                id: typeof dObj.id === 'string' ? dObj.id : `dial_${sId}_${dIdx}`,
+                speaker,
+                text,
+                characterId,
+                characterImage,
+                expression: (dObj.expression as VNDialogue['expression']) || 'neutral',
+                position: (dObj.position as VNDialogue['position']) || 'center',
+                sfx: (dObj.sfx as VNDialogue['sfx']) || 'none',
+              });
+            }
+          });
+        } else {
+          // If scene has no dialogues, inject fallback dialogue
+          dialogues.push({
+            id: `dial_${sId}_fallback`,
+            speaker: 'Narrador',
+            text: `[Cena ${sId}] O ambiente permanece silencioso enquanto os eventos se desenrolam.`,
+            expression: 'neutral',
+            position: 'center',
+            sfx: 'none',
+          });
+          fallbacksApplied.push({
+            field: `scenes[${sId}].dialogues`,
+            item: `Cena "${sId}"`,
+            reason: 'Nenhuma linha de diálogo encontrada na cena.',
+            appliedFallback: 'Adicionado monólogo narrativo default.',
+          });
+        }
+
+        // Choices validation
+        const choices: VNChoice[] = [];
+        if (Array.isArray(sObj.choices)) {
+          sObj.choices.forEach((c: unknown, cIdx: number) => {
+            if (typeof c === 'object' && c !== null) {
+              const cObj = c as Record<string, unknown>;
+              const targetSceneId = typeof cObj.targetSceneId === 'string' ? cObj.targetSceneId : '';
+              choices.push({
+                id: typeof cObj.id === 'string' ? cObj.id : `choice_${sId}_${cIdx}`,
+                text: typeof cObj.text === 'string' && cObj.text.trim() ? cObj.text : `Opção ${cIdx + 1}`,
+                targetSceneId,
+                variableEffects: (cObj.variableEffects as Record<string, number>) || {},
+                condition: cObj.condition as VNChoice['condition'],
+                previewEffectText: typeof cObj.previewEffectText === 'string' ? cObj.previewEffectText : undefined,
+              });
+            }
+          });
+        }
+
+        scenes.push({
+          id: sId,
+          title: typeof sObj.title === 'string' && sObj.title.trim() ? sObj.title : `Cena ${sIdx + 1}`,
+          background: bg,
+          bgmTheme: typeof sObj.bgmTheme === 'string' ? sObj.bgmTheme : 'theme_mystery',
+          dialogues,
+          choices,
+          nextSceneId: typeof sObj.nextSceneId === 'string' ? sObj.nextSceneId : undefined,
+          isEnding: Boolean(sObj.isEnding),
+          endingId: typeof sObj.endingId === 'string' ? sObj.endingId : undefined,
+        });
+      }
+    });
+  }
+
+  // If no scenes were found at all, create an introductory scene
+  if (scenes.length === 0) {
+    warnings.push('O arquivo JSON não possuía cenas definidas. Foi criada uma cena inicial padrão.');
+    scenes.push({
+      id: 'inicio',
+      title: 'Prólogo: O Ponto de Partida',
+      background: ASSET_MANSION,
+      bgmTheme: 'theme_mystery',
+      dialogues: [
+        {
+          id: 'dial_1',
+          speaker: 'Narrador',
+          text: 'Esta história foi importada sem cenas registradas. Você está no início da sua jornada no VN Studio.',
+          expression: 'neutral',
+          position: 'center',
+          sfx: 'chime',
+        },
+      ],
+      choices: [],
+      isEnding: true,
+      endingId: 'fim_padrao',
+    });
+    sceneIds.add('inicio');
+    fallbacksApplied.push({
+      field: 'scenes',
+      item: 'Geral',
+      reason: 'Ausência total de cenas no JSON importado.',
+      appliedFallback: 'Cena prólogo criada automaticamente.',
+    });
+  }
+
+  // 6. Cross-reference validation: Repair broken choices linking to non-existent scenes
+  scenes.forEach((scene) => {
+    scene.choices.forEach((choice, cIdx) => {
+      if (!choice.targetSceneId || !sceneIds.has(choice.targetSceneId)) {
+        // Fallback target: pick the next scene or the first scene
+        const fallbackTarget = scenes.find((s) => s.id !== scene.id)?.id || scenes[0].id;
+        fallbacksApplied.push({
+          field: `scenes[${scene.id}].choices[${cIdx}].targetSceneId`,
+          item: `Opção "${choice.text}" em ${scene.id}`,
+          reason: `Destino "${choice.targetSceneId}" não existe no projeto.`,
+          appliedFallback: `Redirecionado para a cena existente "${fallbackTarget}".`,
+        });
+        choice.targetSceneId = fallbackTarget;
+      }
+    });
+
+    if (scene.nextSceneId && !sceneIds.has(scene.nextSceneId)) {
+      scene.nextSceneId = undefined;
+    }
+  });
+
+  // 7. Initial scene validation
+  let initialSceneId = typeof obj.initialSceneId === 'string' ? obj.initialSceneId : '';
+  if (!initialSceneId || !sceneIds.has(initialSceneId)) {
+    initialSceneId = scenes[0].id;
+    fallbacksApplied.push({
+      field: 'initialSceneId',
+      item: 'Configuração de Início',
+      reason: 'Cena inicial não especificada ou inexistente no roteiro.',
+      appliedFallback: `Definida para a primeira cena disponível ("${initialSceneId}").`,
+    });
+  }
+
+  // 8. Endings validation
+  const endings: VNEnding[] = [];
+  if (Array.isArray(obj.endings)) {
+    obj.endings.forEach((e: unknown, eIdx: number) => {
+      if (typeof e === 'object' && e !== null) {
+        const eObj = e as Record<string, unknown>;
+        endings.push({
+          id: typeof eObj.id === 'string' && eObj.id.trim() ? eObj.id : `final_${eIdx + 1}`,
+          title: typeof eObj.title === 'string' && eObj.title.trim() ? eObj.title : `Final ${eIdx + 1}`,
+          type: (eObj.type as VNEnding['type']) || 'good',
+          description: typeof eObj.description === 'string' ? eObj.description : 'Desfecho alcançado pelas suas escolhas.',
+          image: typeof eObj.image === 'string' ? eObj.image : ASSET_MANSION,
+          requiredConditions: Array.isArray(eObj.requiredConditions) ? (eObj.requiredConditions as VNEnding['requiredConditions']) : undefined,
+        });
+      }
+    });
+  }
+
+  // Ensure at least one ending exists if any scene marks isEnding
+  if (endings.length === 0) {
+    endings.push({
+      id: 'fim_padrao',
+      title: 'Desfecho da História',
+      type: 'good',
+      description: 'Você concluiu a jornada nesta Visual Novel.',
+      image: ASSET_MANSION,
+    });
+  }
+
+  const fixedProject: VNProject = {
+    id,
+    title,
+    description,
+    author,
+    version,
+    createdAt,
+    updatedAt,
+    thumbnail: titleScreenBg,
+    initialSceneId,
+    titleScreen,
+    variables,
+    scenes,
+    endings,
+    settings,
+  };
+
+  return {
+    valid: errors.length === 0,
+    errors,
+    warnings,
+    fallbacksApplied,
+    fixedProject,
+  };
+}
+
+export function createMinimalFallbackProject(title: string): VNProject {
+  return {
+    id: `vn_${Date.now()}`,
+    title,
+    description: 'Novo projeto criado no VN Studio.',
+    author: 'Criador',
+    version: '1.0.0',
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+    thumbnail: ASSET_MANSION,
+    initialSceneId: 'cena_1',
+    titleScreen: {
+      title,
+      subtitle: 'Uma narrativa interativa estilo Visual Novel',
+      background: ASSET_MANSION,
+      bgmTheme: 'theme_mystery',
+      startButtonText: 'Iniciar Jogo',
+      continueButtonText: 'Continuar',
+      showEndingsGallery: true,
+      showSettings: true,
+      themeColor: '#f59e0b',
+    },
+    variables: [
+      {
+        id: 'var_coragem',
+        key: 'coragem',
+        name: 'Coragem',
+        initialValue: 0,
+        min: -10,
+        max: 20,
+        description: 'Determina a ousadia do protagonista em momentos críticos',
+        visibleToPlayer: true,
+        category: 'stat',
+        color: '#f97316',
+      },
+    ],
+    scenes: [
+      {
+        id: 'cena_1',
+        title: 'O Encontro',
+        background: ASSET_MANSION,
+        bgmTheme: 'theme_mystery',
+        dialogues: [
+          {
+            id: 'd_1',
+            speaker: 'Narrador',
+            text: 'A noite cai pesada sobre a cidade. Diante dos seus olhos, as portas se abrem para o desconhecido.',
+            position: 'center',
+            sfx: 'page_turn',
+          },
+        ],
+        choices: [],
+        isEnding: true,
+        endingId: 'fim_1',
+      },
+    ],
+    endings: [
+      {
+        id: 'fim_1',
+        title: 'O Primeiro Passo',
+        type: 'good',
+        description: 'Você deu seus primeiros passos no universo das Visual Novels.',
+        image: ASSET_MANSION,
+      },
+    ],
+    settings: {
+      textSpeed: 25,
+      autoSpeed: 1800,
+      soundEnabled: true,
+      bgmVolume: 0.4,
+      sfxVolume: 0.5,
+    },
+  };
+}
+
+/**
+ * Returns a ready-to-copy AI Prompt for ChatGPT, Claude, Gemini or any LLM,
+ * specifying the exact JSON schema and format so creators can generate stories with 1 click.
+ */
+export function getExternalAIPromptTemplate(): string {
+  return `Você é um roteirista especializado em jogos Visual Novel interativos. Crie um roteiro completo em formato JSON compatível com a engine VN Studio.
+
+A história deve ter:
+1. Múltiplos caminhos e escolhas ramificadas (bifurcações com consequências).
+2. Pelo menos 2 variáveis numéricas que aumentam ou diminuem com as escolhas (ex: afinidade, coragem, dedução).
+3. Pelo menos 2 a 3 finais distintos (ex: Final Bom, Final Trágico, Final Verdadeiro).
+4. Uma tela inicial configurada.
+
+IMPORTANTE: Responda APENAS com o código JSON puro, sem blocos de texto antes ou depois.
+
+Estrutura JSON esperada:
+{
+  "id": "meu_jogo_vn",
+  "title": "Título da Visual Novel",
+  "description": "Sinopse em 2 frases",
+  "author": "Nome do Autor",
+  "version": "1.0.0",
+  "initialSceneId": "cena_prologo",
+  "titleScreen": {
+    "title": "Título do Jogo",
+    "subtitle": "Subtítulo envolvente",
+    "background": "mansion",
+    "bgmTheme": "theme_mystery",
+    "startButtonText": "Iniciar História",
+    "continueButtonText": "Continuar Jogo"
+  },
+  "variables": [
+    {
+      "key": "coragem",
+      "name": "Coragem",
+      "initialValue": 0,
+      "min": -10,
+      "max": 20,
+      "visibleToPlayer": true,
+      "description": "Mede a bravura do herói"
+    },
+    {
+      "key": "afinidade",
+      "name": "Afinidade",
+      "initialValue": 0,
+      "min": 0,
+      "max": 10,
+      "visibleToPlayer": true,
+      "description": "Nível de conexão com o parceiro"
+    }
+  ],
+  "scenes": [
+    {
+      "id": "cena_prologo",
+      "title": "Prólogo",
+      "background": "mansion",
+      "bgmTheme": "theme_mystery",
+      "dialogues": [
+        {
+          "speaker": "Narrador",
+          "text": "A chuva batia forte contra as janelas de vidro.",
+          "sfx": "page_turn"
+        },
+        {
+          "speaker": "Arthur",
+          "text": "Precisamos tomar uma decisão antes que o relógio soe meia-noite.",
+          "expression": "serious",
+          "characterId": "detective",
+          "position": "center"
+        }
+      ],
+      "choices": [
+        {
+          "text": "Investigar a biblioteca silenciosamente",
+          "targetSceneId": "cena_biblioteca",
+          "variableEffects": { "coragem": 1 }
+        },
+        {
+          "text": "Confrontar quem está na porta dos fundos",
+          "targetSceneId": "cena_porta",
+          "variableEffects": { "coragem": 2 }
+        }
+      ]
+    }
+  ],
+  "endings": [
+    {
+      "id": "fim_triunfo",
+      "title": "Triunfo da Verdade",
+      "type": "good",
+      "description": "Você decifrou todos os enigmas e salvou seus companheiros."
+    },
+    {
+      "id": "fim_sombra",
+      "title": "Perdido na Escuridão",
+      "type": "bad",
+      "description": "O mistério permaneceu sem solução nas sombras."
+    }
+  ]
+}
+
+Fundos disponíveis no VN Studio: 'mansion', 'cafe', 'classroom', 'library', 'cyberpunk_street', 'forest'.
+Músicas de fundo disponíveis: 'theme_mystery', 'theme_cafe', 'theme_dramatic', 'theme_peaceful', 'theme_adventure'.
+Personagens e avatares padrão: 'detective', 'helena', 'misterioso', 'narrador'.`;
+}

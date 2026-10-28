@@ -1,0 +1,6 @@
+{
+  "name": "VN Studio - Engine de Visual Novel Offline",
+  "description": "Crie, edite, teste e exporte jogos estilo Visual Novel offline com suporte a bifurcações, variáveis, múltiplos finais, tela inicial customizada e validação inteligente de JSON com fallback de mídias.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
