@@ -4,6 +4,7 @@
 
 import React, { useState } from 'react';
 import { VNProject } from '../../types/vn';
+import { NodeCanvas } from './canvas/NodeCanvas';
 import { TitleScreenEditor } from './TitleScreenEditor';
 import { ScriptEditor } from './ScriptEditor';
 import { VariablesEditor } from './VariablesEditor';
@@ -22,6 +23,7 @@ import {
   Download,
   ArrowLeft,
   Check,
+  Network,
 } from 'lucide-react';
 
 interface ProjectEditorProps {
@@ -37,9 +39,16 @@ export const ProjectEditor: React.FC<ProjectEditorProps> = ({
 }) => {
   const [project, setProject] = useState<VNProject>(initialProject);
   const [activeTab, setActiveTab] = useState<
-    'TITLE_SCREEN' | 'SCRIPT' | 'VARIABLES' | 'ENDINGS' | 'JSON_AI'
-  >('SCRIPT');
+    'CANVAS' | 'SCRIPT' | 'TITLE_SCREEN' | 'VARIABLES' | 'ENDINGS' | 'JSON_AI'
+  >('CANVAS');
+  const [jumpToSceneId, setJumpToSceneId] = useState<string | undefined>(undefined);
   const [saveSuccessNotice, setSaveSuccessNotice] = useState(false);
+
+  const handleOpenScriptEditor = (sceneId: string) => {
+    setJumpToSceneId(sceneId);
+    setActiveTab('SCRIPT');
+    audioEngine.playSfx('choice');
+  };
 
   const handleProjectChange = (updated: VNProject) => {
     setProject(updated);
@@ -124,6 +133,21 @@ export const ProjectEditor: React.FC<ProjectEditorProps> = ({
         <div className="max-w-7xl mx-auto flex items-center gap-1 py-2">
           <button
             onClick={() => {
+              setActiveTab('CANVAS');
+              audioEngine.playSfx('click');
+            }}
+            className={`px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors flex items-center gap-2 ${
+              activeTab === 'CANVAS'
+                ? 'bg-amber-400 text-slate-950 shadow-sm'
+                : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
+            }`}
+          >
+            <Network className="w-3.5 h-3.5" />
+            <span>Modo Canvas (Fluxograma)</span>
+          </button>
+
+          <button
+            onClick={() => {
               setActiveTab('SCRIPT');
               audioEngine.playSfx('click');
             }}
@@ -134,7 +158,7 @@ export const ProjectEditor: React.FC<ProjectEditorProps> = ({
             }`}
           >
             <GitFork className="w-3.5 h-3.5" />
-            <span>Roteiro & Bifurcações</span>
+            <span>Roteiro & Falas</span>
           </button>
 
           <button
@@ -200,9 +224,27 @@ export const ProjectEditor: React.FC<ProjectEditorProps> = ({
       </div>
 
       {/* Editor Content Body */}
-      <main className="flex-1 max-w-7xl w-full mx-auto p-6 md:p-8">
+      <main
+        className={`flex-1 w-full mx-auto ${
+          activeTab === 'CANVAS'
+            ? 'p-3 md:p-5 max-w-[1800px]'
+            : 'p-6 md:p-8 max-w-7xl'
+        }`}
+      >
+        {activeTab === 'CANVAS' && (
+          <NodeCanvas
+            project={project}
+            onChange={handleProjectChange}
+            onOpenScriptEditor={handleOpenScriptEditor}
+          />
+        )}
         {activeTab === 'SCRIPT' && (
-          <ScriptEditor project={project} onChange={handleProjectChange} />
+          <ScriptEditor
+            project={project}
+            onChange={handleProjectChange}
+            initialSelectedSceneId={jumpToSceneId}
+            onOpenCanvas={() => setActiveTab('CANVAS')}
+          />
         )}
         {activeTab === 'TITLE_SCREEN' && (
           <TitleScreenEditor project={project} onChange={handleProjectChange} />

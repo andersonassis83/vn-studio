@@ -77,6 +77,7 @@ export interface VNScene {
   nextSceneId?: string; // Used if choices is empty and scene flows directly to another
   isEnding?: boolean;
   endingId?: string; // Links to VNEnding
+  canvasPosition?: { x: number; y: number }; // 2D coordinates on the Visual Node Canvas
 }
 
 export interface VNEnding {

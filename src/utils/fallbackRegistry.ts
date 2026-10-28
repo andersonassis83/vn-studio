@@ -395,6 +395,16 @@ export function validateAndRepairVNProject(raw: unknown): VNValidationReport {
           nextSceneId: typeof sObj.nextSceneId === 'string' ? sObj.nextSceneId : undefined,
           isEnding: Boolean(sObj.isEnding),
           endingId: typeof sObj.endingId === 'string' ? sObj.endingId : undefined,
+          canvasPosition:
+            sObj.canvasPosition &&
+            typeof sObj.canvasPosition === 'object' &&
+            typeof (sObj.canvasPosition as { x?: unknown; y?: unknown }).x === 'number' &&
+            typeof (sObj.canvasPosition as { x?: unknown; y?: unknown }).y === 'number'
+              ? {
+                  x: (sObj.canvasPosition as { x: number; y: number }).x,
+                  y: (sObj.canvasPosition as { x: number; y: number }).y,
+                }
+              : undefined,
         });
       }
     });

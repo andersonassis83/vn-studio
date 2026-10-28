@@ -29,19 +29,33 @@ import {
   CloudRain,
   Layers,
   Film,
+  Network,
 } from 'lucide-react';
 import { VNCharacterOnStage, VNStageLayer, VNWeatherEffect, StagePosition } from '../../types/vn';
 
 interface ScriptEditorProps {
   project: VNProject;
   onChange: (updated: VNProject) => void;
+  initialSelectedSceneId?: string;
+  onOpenCanvas?: () => void;
 }
 
-export const ScriptEditor: React.FC<ScriptEditorProps> = ({ project, onChange }) => {
+export const ScriptEditor: React.FC<ScriptEditorProps> = ({
+  project,
+  onChange,
+  initialSelectedSceneId,
+  onOpenCanvas,
+}) => {
   const [selectedSceneId, setSelectedSceneId] = useState<string>(
-    project.initialSceneId || project.scenes[0]?.id || ''
+    initialSelectedSceneId || project.initialSceneId || project.scenes[0]?.id || ''
   );
   const [sceneSearch, setSceneSearch] = useState<string>('');
+
+  React.useEffect(() => {
+    if (initialSelectedSceneId) {
+      setSelectedSceneId(initialSelectedSceneId);
+    }
+  }, [initialSelectedSceneId]);
 
   const currentSceneIndex = project.scenes.findIndex((s) => s.id === selectedSceneId);
   const currentScene = project.scenes[currentSceneIndex] || project.scenes[0];
@@ -310,6 +324,17 @@ export const ScriptEditor: React.FC<ScriptEditorProps> = ({ project, onChange })
             className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-9 pr-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
           />
         </div>
+
+        {/* Open Canvas Mode button */}
+        {onOpenCanvas && (
+          <button
+            onClick={onOpenCanvas}
+            className="w-full py-2 px-3 bg-slate-950 hover:bg-slate-800 text-amber-400 font-semibold rounded-xl border border-amber-400/30 hover:border-amber-400/60 transition-colors flex items-center justify-center gap-2 text-xs shadow-sm"
+          >
+            <Network className="w-3.5 h-3.5" />
+            <span>Abrir Modo Node Canvas</span>
+          </button>
+        )}
 
         {/* Scene items */}
         <div className="space-y-2 max-h-[calc(100vh-320px)] overflow-y-auto pr-1">
