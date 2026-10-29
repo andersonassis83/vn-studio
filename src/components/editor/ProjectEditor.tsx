@@ -10,6 +10,7 @@ import { ScriptEditor } from './ScriptEditor';
 import { VariablesEditor } from './VariablesEditor';
 import { EndingsEditor } from './EndingsEditor';
 import { JsonDiagnosticsEditor } from './JsonDiagnosticsEditor';
+import { AssetLibraryManager } from '../assets/AssetLibraryManager';
 import { saveOrUpdateProject, exportProjectToJson } from '../../utils/storage';
 import { audioEngine } from '../../utils/audioEngine';
 import {
@@ -24,6 +25,7 @@ import {
   ArrowLeft,
   Check,
   Network,
+  Layers,
 } from 'lucide-react';
 
 interface ProjectEditorProps {
@@ -39,7 +41,7 @@ export const ProjectEditor: React.FC<ProjectEditorProps> = ({
 }) => {
   const [project, setProject] = useState<VNProject>(initialProject);
   const [activeTab, setActiveTab] = useState<
-    'CANVAS' | 'SCRIPT' | 'TITLE_SCREEN' | 'VARIABLES' | 'ENDINGS' | 'JSON_AI'
+    'CANVAS' | 'SCRIPT' | 'ASSETS' | 'TITLE_SCREEN' | 'VARIABLES' | 'ENDINGS' | 'JSON_AI'
   >('CANVAS');
   const [jumpToSceneId, setJumpToSceneId] = useState<string | undefined>(undefined);
   const [saveSuccessNotice, setSaveSuccessNotice] = useState(false);
@@ -163,6 +165,21 @@ export const ProjectEditor: React.FC<ProjectEditorProps> = ({
 
           <button
             onClick={() => {
+              setActiveTab('ASSETS');
+              audioEngine.playSfx('click');
+            }}
+            className={`px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors flex items-center gap-2 ${
+              activeTab === 'ASSETS'
+                ? 'bg-amber-400 text-slate-950 shadow-sm'
+                : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5" />
+            <span>Banco de Mídias</span>
+          </button>
+
+          <button
+            onClick={() => {
               setActiveTab('TITLE_SCREEN');
               audioEngine.playSfx('click');
             }}
@@ -245,6 +262,9 @@ export const ProjectEditor: React.FC<ProjectEditorProps> = ({
             initialSelectedSceneId={jumpToSceneId}
             onOpenCanvas={() => setActiveTab('CANVAS')}
           />
+        )}
+        {activeTab === 'ASSETS' && (
+          <AssetLibraryManager />
         )}
         {activeTab === 'TITLE_SCREEN' && (
           <TitleScreenEditor project={project} onChange={handleProjectChange} />

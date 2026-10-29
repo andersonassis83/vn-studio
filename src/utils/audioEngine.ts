@@ -108,8 +108,31 @@ class AudioEngine {
   /**
    * Sound Effects with strict envelope decay, guaranteed timeout, and auto-disconnection
    */
-  public playSfx(type: SfxType) {
+  public playSfx(type: SfxType | string, customUrl?: string) {
     if (this.isMuted || type === 'none') return;
+
+    const audioUrl =
+      customUrl ||
+      (typeof type === 'string' &&
+      (type.startsWith('http://') ||
+        type.startsWith('https://') ||
+        type.startsWith('data:') ||
+        type.startsWith('blob:'))
+        ? type
+        : null);
+
+    if (audioUrl) {
+      try {
+        const audio = new Audio(audioUrl);
+        audio.volume = this.sfxVolume;
+        audio.muted = this.isMuted;
+        audio.play().catch(() => {});
+        return;
+      } catch {
+        return;
+      }
+    }
+
     try {
       const ctx = this.initContext();
       if (!ctx || !this.sfxGainNode) return;

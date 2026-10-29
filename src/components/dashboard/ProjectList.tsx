@@ -19,6 +19,7 @@ import {
   ASSET_CAFE,
 } from '../../utils/fallbackRegistry';
 import { audioEngine } from '../../utils/audioEngine';
+import { AssetLibraryManager } from '../assets/AssetLibraryManager';
 import {
   Plus,
   Play,
@@ -53,6 +54,8 @@ export const ProjectList: React.FC<ProjectListProps> = ({
   const [selectedTemplate, setSelectedTemplate] = useState<'misterio' | 'romance' | 'em_branco'>('misterio');
   const [importJsonText, setImportJsonText] = useState<string>('');
   const [importFeedback, setImportFeedback] = useState<string | null>(null);
+
+  const [currentTab, setCurrentTab] = useState<'PROJECTS' | 'ASSETS'>('PROJECTS');
 
   // Reload projects from storage
   const refreshProjects = () => {
@@ -199,20 +202,36 @@ export const ProjectList: React.FC<ProjectListProps> = ({
           VN STUDIO
         </span>
 
-        {/* Zone 2: Concise text navigation links */}
-        <nav className="hidden md:flex items-center gap-6 text-xs font-medium text-slate-400">
-          <a href="#projetos" className="hover:text-white transition-colors whitespace-nowrap shrink-0">
+        {/* Zone 2: Navigation switcher between Projects and Asset Banks */}
+        <nav className="flex items-center gap-2 text-xs font-medium">
+          <button
+            onClick={() => {
+              setCurrentTab('PROJECTS');
+              audioEngine.playSfx('click');
+            }}
+            className={`px-3.5 py-1.5 rounded-xl transition-colors ${
+              currentTab === 'PROJECTS'
+                ? 'bg-amber-400 text-slate-950 font-bold shadow-sm'
+                : 'text-slate-400 hover:text-white hover:bg-slate-900'
+            }`}
+          >
             Meus Jogos
-          </a>
-          <a href="#recursos" className="hover:text-white transition-colors whitespace-nowrap shrink-0">
-            Recursos da Engine
-          </a>
-          <a href="#offline" className="hover:text-white transition-colors whitespace-nowrap shrink-0">
-            Armazenamento Offline
-          </a>
-          <a href="#ia" className="hover:text-white transition-colors whitespace-nowrap shrink-0">
-            Central de IA
-          </a>
+          </button>
+
+          <button
+            onClick={() => {
+              setCurrentTab('ASSETS');
+              audioEngine.playSfx('click');
+            }}
+            className={`px-3.5 py-1.5 rounded-xl transition-colors flex items-center gap-1.5 ${
+              currentTab === 'ASSETS'
+                ? 'bg-amber-400 text-slate-950 font-bold shadow-sm'
+                : 'text-slate-400 hover:text-white hover:bg-slate-900'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5" />
+            <span>Banco de Mídias</span>
+          </button>
         </nav>
 
         {/* Zone 3: 1 primary action */}
@@ -241,49 +260,52 @@ export const ProjectList: React.FC<ProjectListProps> = ({
         </div>
       </header>
 
-      {/* Hero Strip */}
-      <section className="border-b border-slate-800/60 bg-gradient-to-b from-slate-900/50 via-slate-950 to-slate-950 px-8 py-10 md:py-14">
-        <div className="max-w-6xl mx-auto flex flex-col md:flex-row items-start md:items-center justify-between gap-8">
-          <div className="space-y-3 max-w-2xl">
-            <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-amber-400 bg-amber-950/40 border border-amber-800/40 px-3 py-1 rounded-md">
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>Engine Offline de Visual Novels</span>
+      {/* RENDER ASSET LIBRARY BANK VIEW */}
+      {currentTab === 'ASSETS' ? (
+        <main className="flex-1 max-w-6xl w-full mx-auto px-8 py-8">
+          <AssetLibraryManager />
+        </main>
+      ) : (
+        <>
+          {/* Top Bar with ONLY the created games count card */}
+          <div className="border-b border-slate-800/60 bg-slate-900/30 px-8 py-5">
+            <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-4">
+              {/* Card com o número de jogos criados */}
+              <div className="p-4 bg-slate-900/90 border border-slate-800 rounded-2xl flex items-center gap-4 shadow-sm min-w-[210px]">
+                <div className="w-12 h-12 rounded-xl bg-amber-400/10 border border-amber-400/30 flex items-center justify-center shrink-0">
+                  <Sparkles className="w-6 h-6 text-amber-400" />
+                </div>
+                <div>
+                  <div className="text-3xl font-bold font-mono text-amber-400 leading-none">
+                    {projects.length}
+                  </div>
+                  <div className="text-xs text-slate-300 font-medium mt-1">Jogos Criados</div>
+                </div>
+              </div>
+
+              {/* Quick shortcut to open Banco de Mídias */}
+              <button
+                onClick={() => {
+                  setCurrentTab('ASSETS');
+                  audioEngine.playSfx('click');
+                }}
+                className="px-4 py-3 text-xs font-semibold text-slate-300 hover:text-white bg-slate-900 hover:bg-slate-850 border border-slate-800 rounded-2xl transition-all shadow-sm flex items-center gap-2 group"
+              >
+                <Layers className="w-4 h-4 text-amber-400 group-hover:scale-110 transition-transform" />
+                <span>Gerenciar Bancos de Personagens, Cenários & SFX</span>
+              </button>
             </div>
-
-            <h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold font-serif-novel text-white tracking-tight leading-tight">
-              Crie Narrativas Interativas com Bifurcações e Múltiplos Finais
-            </h1>
-
-            <p className="text-sm sm:text-base text-slate-300 font-light leading-relaxed">
-              O VN Studio roda totalmente offline sem dependências de rede. Defina escolhas com ramificações,
-              variáveis de atributos para o protagonista, monte a tela inicial personalizada e importe
-              roteiros gerados por IA com validação e fallback automático.
-            </p>
           </div>
 
-          {/* Quick Metrics */}
-          <div className="grid grid-cols-2 gap-3 w-full md:w-auto shrink-0">
-            <div className="p-4 bg-slate-900/80 border border-slate-800 rounded-2xl min-w-[130px] text-center">
-              <div className="text-2xl font-bold font-mono text-amber-400">{projects.length}</div>
-              <div className="text-[11px] text-slate-400 mt-0.5">Jogos Criados</div>
-            </div>
-            <div className="p-4 bg-slate-900/80 border border-slate-800 rounded-2xl min-w-[130px] text-center">
-              <div className="text-2xl font-bold font-mono text-emerald-400">100%</div>
-              <div className="text-[11px] text-slate-400 mt-0.5">Offline & JSON</div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Main Projects Section */}
-      <main id="projetos" className="flex-1 max-w-6xl w-full mx-auto px-8 py-10 space-y-8">
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-xl font-bold text-white font-serif-novel">Meus Projetos de Jogos</h2>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Clique em &quot;Testar Jogo&quot; para vivenciar a experiência do jogador ou &quot;Editar&quot; para abrir o estúdio.
-            </p>
-          </div>
+          {/* Main Projects Section */}
+          <main id="projetos" className="flex-1 max-w-6xl w-full mx-auto px-8 py-8 space-y-8">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-xl font-bold text-white font-serif-novel">Meus Projetos de Jogos</h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Clique em &quot;Testar Jogo&quot; para vivenciar a experiência do jogador ou &quot;Editar&quot; para abrir o estúdio.
+                </p>
+              </div>
 
           <div className="flex items-center gap-2">
             <button
@@ -458,6 +480,8 @@ export const ProjectList: React.FC<ProjectListProps> = ({
           </div>
         </div>
       </section>
+    </>
+  )}
 
       {/* Footer */}
       <footer className="border-t border-slate-800 px-8 py-6 text-xs text-slate-500 flex flex-col sm:flex-row items-center justify-between gap-4">

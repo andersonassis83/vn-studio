@@ -30,8 +30,12 @@ import {
   Layers,
   Film,
   Network,
+  Image as ImageIcon,
+  Music,
 } from 'lucide-react';
 import { VNCharacterOnStage, VNStageLayer, VNWeatherEffect, StagePosition } from '../../types/vn';
+import { getAssetLibrary } from '../../utils/assetLibraryStorage';
+import { AssetPickerModal, AssetPickerType } from '../assets/AssetPickerModal';
 
 interface ScriptEditorProps {
   project: VNProject;
@@ -50,6 +54,14 @@ export const ScriptEditor: React.FC<ScriptEditorProps> = ({
     initialSelectedSceneId || project.initialSceneId || project.scenes[0]?.id || ''
   );
   const [sceneSearch, setSceneSearch] = useState<string>('');
+  const [pickerConfig, setPickerConfig] = useState<{
+    type: AssetPickerType;
+    title: string;
+    currentValue?: string;
+    onSelect: (selected: any) => void;
+  } | null>(null);
+
+  const assetLib = getAssetLibrary();
 
   React.useEffect(() => {
     if (initialSelectedSceneId) {
@@ -464,37 +476,77 @@ export const ScriptEditor: React.FC<ScriptEditorProps> = ({
               {/* Background & Audio for Scene */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
-                    Cenário / Imagem de Fundo
-                  </label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-xs font-medium text-slate-300 flex items-center gap-1.5">
+                      <ImageIcon className="w-3.5 h-3.5 text-sky-400" />
+                      <span>Cenário de Fundo</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPickerConfig({
+                          type: 'background',
+                          title: 'Banco de Cenários',
+                          currentValue: currentScene.background,
+                          onSelect: (sel) => updateCurrentScene((p) => ({ ...p, background: sel.id || sel.url })),
+                        })
+                      }
+                      className="text-[10px] font-semibold text-amber-400 hover:text-amber-300 flex items-center gap-1"
+                    >
+                      <Layers className="w-3 h-3" />
+                      <span>Banco de Cenários</span>
+                    </button>
+                  </div>
                   <select
                     value={currentScene.background}
                     onChange={(e) => updateCurrentScene((p) => ({ ...p, background: e.target.value }))}
                     className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
                   >
-                    {PRESET_BACKGROUNDS.map((bg) => (
-                      <option key={bg.id} value={bg.id}>
-                        {bg.name} ({bg.category})
-                      </option>
-                    ))}
+                    <optgroup label="Cenários do Banco de Mídias">
+                      {assetLib.backgrounds.map((bg) => (
+                        <option key={bg.id} value={bg.id}>
+                          {bg.name} ({bg.category})
+                        </option>
+                      ))}
+                    </optgroup>
                   </select>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-slate-300 mb-1">
-                    Trilha Sonora (BGM)
-                  </label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-xs font-medium text-slate-300 flex items-center gap-1.5">
+                      <Music className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>Trilha Sonora (BGM)</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPickerConfig({
+                          type: 'audio',
+                          title: 'Banco de Trilhas Sonoras',
+                          currentValue: currentScene.bgmTheme,
+                          onSelect: (sel) => updateCurrentScene((p) => ({ ...p, bgmTheme: sel.url || sel.id })),
+                        })
+                      }
+                      className="text-[10px] font-semibold text-amber-400 hover:text-amber-300 flex items-center gap-1"
+                    >
+                      <Layers className="w-3 h-3" />
+                      <span>Banco de Músicas</span>
+                    </button>
+                  </div>
                   <div className="flex items-center gap-2">
                     <select
                       value={currentScene.bgmTheme || 'theme_mystery'}
                       onChange={(e) => updateCurrentScene((p) => ({ ...p, bgmTheme: e.target.value }))}
                       className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
                     >
-                      {BGM_THEMES.map((theme) => (
-                        <option key={theme.id} value={theme.id}>
-                          {theme.name}
-                        </option>
-                      ))}
+                      <optgroup label="Trilhas do Banco de Áudios">
+                        {assetLib.audio.map((theme) => (
+                          <option key={theme.id} value={theme.url}>
+                            {theme.name} ({theme.mood || theme.category})
+                          </option>
+                        ))}
+                      </optgroup>
                     </select>
                     <button
                       type="button"
@@ -569,14 +621,46 @@ export const ScriptEditor: React.FC<ScriptEditorProps> = ({
                     </p>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={handleAddCharacterToStage}
-                    className="px-2.5 py-1 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs rounded-lg transition-colors flex items-center gap-1"
-                  >
-                    <Plus className="w-3 h-3" />
-                    <span>Adicionar ao Palco</span>
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPickerConfig({
+                          type: 'character',
+                          title: 'Adicionar Personagem do Banco ao Palco',
+                          onSelect: (sel) => {
+                            const newChar: VNCharacterOnStage = {
+                              id: `char_stage_${Date.now()}`,
+                              characterId: sel.id,
+                              name: sel.name,
+                              characterImage: sel.url,
+                              position: (currentScene.charactersOnStage?.length ?? 0) === 0 ? 'center' : (currentScene.charactersOnStage?.length ?? 0) === 1 ? 'left' : 'right',
+                              expression: 'neutral',
+                              isFlipped: false,
+                            };
+                            updateCurrentScene((prev) => ({
+                              ...prev,
+                              charactersOnStage: [...(prev.charactersOnStage || []), newChar],
+                            }));
+                            audioEngine.playSfx('choice');
+                          },
+                        })
+                      }
+                      className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-amber-400 font-semibold text-xs rounded-lg transition-colors border border-amber-400/30 flex items-center gap-1"
+                    >
+                      <Layers className="w-3 h-3" />
+                      <span>Banco de Personagens</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleAddCharacterToStage}
+                      className="px-2.5 py-1 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs rounded-lg transition-colors flex items-center gap-1"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>Adicionar Rápido</span>
+                    </button>
+                  </div>
                 </div>
 
                 {(!currentScene.charactersOnStage || currentScene.charactersOnStage.length === 0) ? (
@@ -603,7 +687,7 @@ export const ScriptEditor: React.FC<ScriptEditorProps> = ({
                             <select
                               value={char.characterId}
                               onChange={(e) => {
-                                const found = PRESET_CHARACTERS.find((p) => p.id === e.target.value);
+                                const found = assetLib.characters.find((p) => p.id === e.target.value);
                                 handleUpdateStageCharacter(cIdx, {
                                   characterId: e.target.value,
                                   name: found?.name || e.target.value,
@@ -612,11 +696,13 @@ export const ScriptEditor: React.FC<ScriptEditorProps> = ({
                               }}
                               className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-white font-medium"
                             >
-                              {PRESET_CHARACTERS.map((p) => (
-                                <option key={p.id} value={p.id}>
-                                  {p.name}
-                                </option>
-                              ))}
+                              <optgroup label="Personagens do Banco">
+                                {assetLib.characters.map((p) => (
+                                  <option key={p.id} value={p.id}>
+                                    {p.name} ({p.role})
+                                  </option>
+                                ))}
+                              </optgroup>
                             </select>
                           </div>
                         </div>
@@ -700,14 +786,48 @@ export const ScriptEditor: React.FC<ScriptEditorProps> = ({
                     </p>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={handleAddCustomLayer}
-                    className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs rounded-lg transition-colors border border-slate-700 flex items-center gap-1"
-                  >
-                    <Plus className="w-3 h-3" />
-                    <span>Adicionar Camada</span>
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPickerConfig({
+                          type: 'effect',
+                          title: 'Adicionar Camada do Banco de Efeitos',
+                          onSelect: (sel) => {
+                            const newLayer: VNStageLayer = {
+                              id: `layer_${Date.now()}`,
+                              name: sel.name,
+                              type: sel.extra?.type || 'image',
+                              url: sel.url,
+                              opacity: sel.extra?.opacity ?? 0.85,
+                              blendMode: sel.extra?.blendMode || 'normal',
+                              zIndex: 15,
+                              enabled: true,
+                              loop: true,
+                            };
+                            updateCurrentScene((prev) => ({
+                              ...prev,
+                              customLayers: [...(prev.customLayers || []), newLayer],
+                            }));
+                            audioEngine.playSfx('choice');
+                          },
+                        })
+                      }
+                      className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-amber-400 font-semibold text-xs rounded-lg transition-colors border border-amber-400/30 flex items-center gap-1"
+                    >
+                      <Layers className="w-3 h-3" />
+                      <span>Banco de Efeitos</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleAddCustomLayer}
+                      className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs rounded-lg transition-colors border border-slate-700 flex items-center gap-1"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>Adicionar Nova</span>
+                    </button>
+                  </div>
                 </div>
 
                 {(!currentScene.customLayers || currentScene.customLayers.length === 0) ? (
@@ -911,18 +1031,49 @@ export const ScriptEditor: React.FC<ScriptEditorProps> = ({
                     {/* Character Sprite, SFX & Camera Effects */}
                     <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
                       <div>
-                        <label className="block text-[10px] text-slate-400 mb-0.5">Avatar / Sprite</label>
+                        <div className="flex items-center justify-between mb-0.5">
+                          <label className="text-[10px] text-slate-400">Avatar / Sprite</label>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPickerConfig({
+                                type: 'character',
+                                title: 'Banco de Personagens',
+                                currentValue: dialogue.characterId,
+                                onSelect: (sel) =>
+                                  handleUpdateDialogue(dIdx, {
+                                    characterId: sel.id,
+                                    characterImage: sel.url,
+                                    speaker: sel.name,
+                                  }),
+                              })
+                            }
+                            className="text-[9px] text-amber-400 hover:text-amber-300 font-semibold"
+                            title="Escolher do Banco de Personagens"
+                          >
+                            Banco
+                          </button>
+                        </div>
                         <select
                           value={dialogue.characterId || ''}
-                          onChange={(e) => handleUpdateDialogue(dIdx, { characterId: e.target.value || undefined })}
+                          onChange={(e) => {
+                            const found = assetLib.characters.find((c) => c.id === e.target.value);
+                            handleUpdateDialogue(dIdx, {
+                              characterId: e.target.value || undefined,
+                              characterImage: found?.avatar,
+                              speaker: found?.name || dialogue.speaker,
+                            });
+                          }}
                           className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2 py-1 text-[11px] text-white"
                         >
                           <option value="">Sem Avatar (Narrador)</option>
-                          {PRESET_CHARACTERS.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.name}
-                            </option>
-                          ))}
+                          <optgroup label="Personagens do Banco">
+                            {assetLib.characters.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.name}
+                              </option>
+                            ))}
+                          </optgroup>
                         </select>
                       </div>
 
@@ -985,27 +1136,44 @@ export const ScriptEditor: React.FC<ScriptEditorProps> = ({
                       </div>
 
                       <div>
-                        <label className="block text-[10px] text-slate-400 mb-0.5">Efeito Sonoro (SFX)</label>
+                        <div className="flex items-center justify-between mb-0.5">
+                          <label className="text-[10px] text-slate-400">Efeito Sonoro (SFX)</label>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPickerConfig({
+                                type: 'sfx',
+                                title: 'Banco de Efeitos Sonoros',
+                                currentValue: dialogue.sfx,
+                                onSelect: (sel) => {
+                                  handleUpdateDialogue(dIdx, { sfx: sel.id || sel.url });
+                                  audioEngine.playSfx(sel.url || sel.id);
+                                },
+                              })
+                            }
+                            className="text-[9px] text-emerald-400 hover:text-emerald-300 font-semibold"
+                            title="Escolher do Banco de SFX"
+                          >
+                            Banco
+                          </button>
+                        </div>
                         <select
                           value={dialogue.sfx || 'none'}
                           onChange={(e) => {
-                            const val = e.target.value as VNDialogue['sfx'];
+                            const val = e.target.value as any;
                             handleUpdateDialogue(dIdx, { sfx: val });
                             if (val && val !== 'none') audioEngine.playSfx(val);
                           }}
                           className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2 py-1 text-[11px] text-white"
                         >
                           <option value="none">Sem Efeito</option>
-                          <option value="gate_creak">Ranger de Portão (0.7s)</option>
-                          <option value="door_creak">Porta Rangendo (0.7s)</option>
-                          <option value="thunder">Trovão Distante</option>
-                          <option value="footsteps">Passos no Cascalho</option>
-                          <option value="dramatic">Boom Dramático</option>
-                          <option value="choice">Chime de Escolha</option>
-                          <option value="chime">Conquista / Brilho</option>
-                          <option value="page_turn">Virar Página</option>
-                          <option value="warning">Alerta / Tensão</option>
-                          <option value="click">Click Sutil</option>
+                          <optgroup label="Sons do Banco de SFX">
+                            {assetLib.sfx.map((s) => (
+                              <option key={s.id} value={s.url || s.id}>
+                                {s.name}
+                              </option>
+                            ))}
+                          </optgroup>
                         </select>
                       </div>
                     </div>
@@ -1162,6 +1330,16 @@ export const ScriptEditor: React.FC<ScriptEditorProps> = ({
           </div>
         )}
       </div>
+
+      {pickerConfig && (
+        <AssetPickerModal
+          type={pickerConfig.type}
+          title={pickerConfig.title}
+          currentValue={pickerConfig.currentValue}
+          onSelect={pickerConfig.onSelect}
+          onClose={() => setPickerConfig(null)}
+        />
+      )}
     </div>
   );
 };

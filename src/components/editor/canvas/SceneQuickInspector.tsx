@@ -6,6 +6,8 @@
 import React from 'react';
 import { VNScene, VNProject, VNWeatherEffect, VNChoice } from '../../../types/vn';
 import { PRESET_BACKGROUNDS, BGM_THEMES } from '../../../utils/fallbackRegistry';
+import { getAssetLibrary } from '../../../utils/assetLibraryStorage';
+import { AssetPickerModal } from '../../assets/AssetPickerModal';
 import {
   X,
   Sparkles,
@@ -18,6 +20,7 @@ import {
   Award,
   ExternalLink,
   Lock,
+  Layers,
 } from 'lucide-react';
 
 interface SceneQuickInspectorProps {
@@ -35,6 +38,9 @@ export const SceneQuickInspector: React.FC<SceneQuickInspectorProps> = ({
   onClose,
   onOpenFullScript,
 }) => {
+  const [pickerType, setPickerType] = React.useState<'background' | 'audio' | null>(null);
+  const assetLib = getAssetLibrary();
+
   const handleTitleChange = (title: string) => {
     onUpdateScene({ ...scene, title });
   };
@@ -127,41 +133,65 @@ export const SceneQuickInspector: React.FC<SceneQuickInspectorProps> = ({
           <span>Editar Roteiro & Falas ({scene.dialogues.length})</span>
         </button>
 
-        {/* Background Preset */}
+        {/* Background Preset & Bank */}
         <div className="space-y-1.5">
-          <label className="text-[11px] font-semibold text-slate-400 flex items-center gap-1.5">
-            <ImageIcon className="w-3.5 h-3.5 text-sky-400" />
-            Cenário de Fundo
-          </label>
+          <div className="flex items-center justify-between">
+            <label className="text-[11px] font-semibold text-slate-400 flex items-center gap-1.5">
+              <ImageIcon className="w-3.5 h-3.5 text-sky-400" />
+              <span>Cenário de Fundo</span>
+            </label>
+            <button
+              type="button"
+              onClick={() => setPickerType('background')}
+              className="text-[10px] font-semibold text-amber-400 hover:text-amber-300 flex items-center gap-1"
+            >
+              <Layers className="w-3 h-3" />
+              <span>Banco de Cenários</span>
+            </button>
+          </div>
           <select
             value={scene.background}
             onChange={(e) => handleBackgroundChange(e.target.value)}
             className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white text-xs focus:outline-none focus:border-amber-400"
           >
-            {PRESET_BACKGROUNDS.map((bg) => (
-              <option key={bg.id} value={bg.id}>
-                {bg.name}
-              </option>
-            ))}
+            <optgroup label="Cenários do Banco de Mídias">
+              {assetLib.backgrounds.map((bg) => (
+                <option key={bg.id} value={bg.id}>
+                  {bg.name} ({bg.category})
+                </option>
+              ))}
+            </optgroup>
           </select>
         </div>
 
-        {/* BGM Theme */}
+        {/* BGM Theme & Bank */}
         <div className="space-y-1.5">
-          <label className="text-[11px] font-semibold text-slate-400 flex items-center gap-1.5">
-            <Music className="w-3.5 h-3.5 text-emerald-400" />
-            Música de Fundo (BGM)
-          </label>
+          <div className="flex items-center justify-between">
+            <label className="text-[11px] font-semibold text-slate-400 flex items-center gap-1.5">
+              <Music className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Música de Fundo (BGM)</span>
+            </label>
+            <button
+              type="button"
+              onClick={() => setPickerType('audio')}
+              className="text-[10px] font-semibold text-amber-400 hover:text-amber-300 flex items-center gap-1"
+            >
+              <Layers className="w-3 h-3" />
+              <span>Banco de Músicas</span>
+            </button>
+          </div>
           <select
             value={scene.bgmTheme || 'theme_mystery'}
             onChange={(e) => handleBgmChange(e.target.value)}
             className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-white text-xs focus:outline-none focus:border-amber-400"
           >
-            {BGM_THEMES.map((theme) => (
-              <option key={theme.id} value={theme.id}>
-                {theme.name} ({theme.mood})
-              </option>
-            ))}
+            <optgroup label="Trilhas do Banco de Áudios">
+              {assetLib.audio.map((theme) => (
+                <option key={theme.id} value={theme.url}>
+                  {theme.name} ({theme.mood || theme.category})
+                </option>
+              ))}
+            </optgroup>
           </select>
         </div>
 
@@ -276,6 +306,24 @@ export const SceneQuickInspector: React.FC<SceneQuickInspectorProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Asset Picker Modal */}
+      {pickerType && (
+        <AssetPickerModal
+          type={pickerType}
+          title={pickerType === 'background' ? 'Banco de Cenários' : 'Banco de Músicas (BGM)'}
+          currentValue={pickerType === 'background' ? scene.background : scene.bgmTheme}
+          onSelect={(selected) => {
+            if (pickerType === 'background') {
+              handleBackgroundChange(selected.id || selected.url);
+            } else {
+              handleBgmChange(selected.url || selected.id);
+            }
+            setPickerType(null);
+          }}
+          onClose={() => setPickerType(null)}
+        />
+      )}
     </div>
   );
 };
