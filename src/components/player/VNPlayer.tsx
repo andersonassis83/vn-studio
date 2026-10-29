@@ -12,6 +12,7 @@ import {
   VNChoice,
   VNSaveState,
   VNEnding,
+  VNInventoryItem,
 } from '../../types/vn';
 import { audioEngine } from '../../utils/audioEngine';
 import {
@@ -54,6 +55,7 @@ import {
 import { WeatherLayer } from './WeatherLayer';
 import { StageLayerRenderer } from './StageLayerRenderer';
 import { StageCharacters } from './StageCharacters';
+import { InventoryFooter } from './InventoryFooter';
 
 interface VNPlayerProps {
   project: VNProject;
@@ -71,6 +73,7 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
   const [currentSceneId, setCurrentSceneId] = useState<string>(project.initialSceneId || project.scenes[0]?.id || '');
   const [dialogueIndex, setDialogueIndex] = useState<number>(0);
   const [variables, setVariables] = useState<Record<string, number>>({});
+  const [inventory, setInventory] = useState<string[]>([]);
   const [history, setHistory] = useState<Array<{ speaker: string; text: string }>>([]);
   const [activeEnding, setActiveEnding] = useState<VNEnding | null>(null);
 
@@ -134,11 +137,33 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
     audioEngine.playSfx('choice');
     const freshVars = initVariables();
     setVariables(freshVars);
+    setInventory([]);
     setCurrentSceneId(project.initialSceneId || project.scenes[0]?.id || '');
     setDialogueIndex(0);
     setHistory([]);
     setActiveEnding(null);
     setViewMode('PLAYING');
+  };
+
+  // Use Item from Inventory Footer
+  const handleUseItem = (item: VNInventoryItem) => {
+    audioEngine.playSfx('choice');
+    if (item.variableEffectsOnUse) {
+      setVariables((prev) => {
+        const next = { ...prev };
+        Object.entries(item.variableEffectsOnUse!).forEach(([k, delta]) => {
+          next[k] = (next[k] ?? 0) + delta;
+        });
+        return next;
+      });
+    }
+
+    if (item.consumeOnUse) {
+      setInventory((prev) => prev.filter((id) => id !== item.id));
+    }
+
+    setFloatingNotification(item.useMessage || `Você utilizou ${item.name}!`);
+    setTimeout(() => setFloatingNotification(null), 3500);
   };
 
   // Stop BGM when unmounting VNPlayer
@@ -182,6 +207,17 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
     // Play SFX on dialogue line
     if (currentDialogue.sfx && currentDialogue.sfx !== 'none') {
       audioEngine.playSfx(currentDialogue.sfx);
+    }
+
+    // Grant item reward on dialogue line if configured
+    if (currentDialogue.itemRewardId && !inventory.includes(currentDialogue.itemRewardId)) {
+      const rewardItem = (project.items || []).find((i) => i.id === currentDialogue.itemRewardId);
+      if (rewardItem) {
+        setInventory((prev) => [...prev, rewardItem.id]);
+        audioEngine.playSfx('chime');
+        setFloatingNotification(`✦ Item Coletado: ${rewardItem.name}`);
+        setTimeout(() => setFloatingNotification(null), 3500);
+      }
     }
 
     const fullText = currentDialogue.text || '';
@@ -325,11 +361,34 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
       }
     }
 
+    // Process Item Rewards
+    if (choice.itemRewards && choice.itemRewards.length > 0) {
+      const newItems = choice.itemRewards.filter((id) => !inventory.includes(id));
+      if (newItems.length > 0) {
+        setInventory((prev) => [...prev, ...newItems]);
+        const names = newItems
+          .map((id) => (project.items || []).find((i) => i.id === id)?.name || id)
+          .join(', ');
+        setFloatingNotification(`✦ Item Obtido: ${names}`);
+        audioEngine.playSfx('chime');
+      }
+    }
+
+    // Process Item Removals (e.g. key consumed)
+    if (choice.itemRemovals && choice.itemRemovals.length > 0) {
+      setInventory((prev) => prev.filter((id) => !choice.itemRemovals!.includes(id)));
+    }
+
     transitionToScene(choice.targetSceneId);
   };
 
   // Verify condition for choice
   const checkChoiceCondition = (choice: VNChoice): boolean => {
+    // Check item requirement first
+    if (choice.requiredItemId && !inventory.includes(choice.requiredItemId)) {
+      return false;
+    }
+
     if (!choice.condition) return true;
     const currentVal = variables[choice.condition.variableKey] ?? 0;
     const targetVal = choice.condition.value;
@@ -415,6 +474,7 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
       sceneTitle: currentScene?.title || '',
       dialogueIndex,
       variables,
+      inventory,
       history,
       playTimeSeconds: 0,
     };
@@ -440,6 +500,7 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
     setCurrentSceneId(slot.sceneId);
     setDialogueIndex(slot.dialogueIndex);
     setVariables(slot.variables || {});
+    setInventory(slot.inventory || []);
     setHistory(slot.history || []);
     setViewMode('PLAYING');
     setFloatingNotification(`Carregado: ${slot.sceneTitle}`);
@@ -950,17 +1011,35 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
                       </div>
 
                       {/* Preview effects or lock reason */}
-                      {choice.previewEffectText && (
-                        <span
-                          className={`text-xs font-medium px-2 py-0.5 rounded ${
-                            isEnabled
-                              ? 'text-amber-300 bg-amber-950/50 border border-amber-800/40'
-                              : 'text-slate-500 bg-slate-900'
-                          }`}
-                        >
-                          {choice.previewEffectText}
-                        </span>
-                      )}
+                      <div className="flex items-center gap-2">
+                        {choice.requiredItemId && !inventory.includes(choice.requiredItemId) && (
+                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded text-rose-300 bg-rose-950/80 border border-rose-800/40 flex items-center gap-1">
+                            <Lock className="w-3 h-3" />
+                            <span>
+                              {choice.requiredItemFailedMessage ||
+                                `Requer: ${(project.items || []).find((i) => i.id === choice.requiredItemId)?.name || 'Item Especial'}`}
+                            </span>
+                          </span>
+                        )}
+
+                        {choice.itemRewards && choice.itemRewards.length > 0 && isEnabled && (
+                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded text-emerald-300 bg-emerald-950/60 border border-emerald-800/40">
+                            🎁 Recompensa
+                          </span>
+                        )}
+
+                        {choice.previewEffectText && (
+                          <span
+                            className={`text-xs font-medium px-2 py-0.5 rounded ${
+                              isEnabled
+                                ? 'text-amber-300 bg-amber-950/50 border border-amber-800/40'
+                                : 'text-slate-500 bg-slate-900'
+                            }`}
+                          >
+                            {choice.previewEffectText}
+                          </span>
+                        )}
+                      </div>
                     </button>
                   );
                 })}
@@ -1002,6 +1081,17 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
             </div>
           </div>
         </div>
+      )}
+
+      {/* Interactive Inventory & Attributes Footer HUD */}
+      {!isUiHidden && (
+        <InventoryFooter
+          project={project}
+          inventory={inventory}
+          variables={variables}
+          onUseItem={handleUseItem}
+          onOpenAttributesModal={() => setShowAttributesSheet(true)}
+        />
       )}
       </div>
 

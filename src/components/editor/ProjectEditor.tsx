@@ -8,6 +8,7 @@ import { NodeCanvas } from './canvas/NodeCanvas';
 import { TitleScreenEditor } from './TitleScreenEditor';
 import { ScriptEditor } from './ScriptEditor';
 import { VariablesEditor } from './VariablesEditor';
+import { ItemsEditor } from './ItemsEditor';
 import { EndingsEditor } from './EndingsEditor';
 import { JsonDiagnosticsEditor } from './JsonDiagnosticsEditor';
 import { AssetLibraryManager } from '../assets/AssetLibraryManager';
@@ -43,7 +44,7 @@ export const ProjectEditor: React.FC<ProjectEditorProps> = ({
 }) => {
   const [project, setProject] = useState<VNProject>(initialProject);
   const [activeTab, setActiveTab] = useState<
-    'CANVAS' | 'SCRIPT' | 'ASSETS' | 'TITLE_SCREEN' | 'VARIABLES' | 'ENDINGS' | 'JSON_AI'
+    'CANVAS' | 'SCRIPT' | 'ASSETS' | 'ITEMS' | 'VARIABLES' | 'TITLE_SCREEN' | 'ENDINGS' | 'JSON_AI'
   >('CANVAS');
   const [jumpToSceneId, setJumpToSceneId] = useState<string | undefined>(undefined);
   const [saveSuccessNotice, setSaveSuccessNotice] = useState(false);
@@ -210,6 +211,21 @@ export const ProjectEditor: React.FC<ProjectEditorProps> = ({
 
           <button
             onClick={() => {
+              setActiveTab('ITEMS');
+              audioEngine.playSfx('click');
+            }}
+            className={`px-4 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors flex items-center gap-2 ${
+              activeTab === 'ITEMS'
+                ? 'bg-amber-400 text-slate-950 shadow-sm'
+                : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
+            }`}
+          >
+            <Package className="w-3.5 h-3.5" />
+            <span>Itens & Inventário ({(project.items || []).length})</span>
+          </button>
+
+          <button
+            onClick={() => {
               setActiveTab('VARIABLES');
               audioEngine.playSfx('click');
             }}
@@ -220,7 +236,7 @@ export const ProjectEditor: React.FC<ProjectEditorProps> = ({
             }`}
           >
             <BarChart3 className="w-3.5 h-3.5" />
-            <span>Variáveis & Atributos ({project.variables.length})</span>
+            <span>Atributos & Métricas ({project.variables.length})</span>
           </button>
 
           <button
@@ -280,6 +296,9 @@ export const ProjectEditor: React.FC<ProjectEditorProps> = ({
         )}
         {activeTab === 'ASSETS' && (
           <AssetLibraryManager />
+        )}
+        {activeTab === 'ITEMS' && (
+          <ItemsEditor project={project} onChange={handleProjectChange} />
         )}
         {activeTab === 'TITLE_SCREEN' && (
           <TitleScreenEditor project={project} onChange={handleProjectChange} />

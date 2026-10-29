@@ -4,6 +4,21 @@
 
 export type ComparisonOperator = '>=' | '<=' | '==' | '!=' | '>' | '<';
 
+export type VNItemCategory = 'key' | 'clue' | 'consumable' | 'collectible' | 'document' | 'tool';
+
+export interface VNInventoryItem {
+  id: string; // Unique identifier, e.g. "chave_bronze"
+  name: string; // Display name, e.g. "Chave Antiga de Bronze"
+  description: string; // Detailed lore description
+  icon: string; // Lucide icon key (Key, BookOpen, Compass, Search, Scroll, FlaskConical, Gem, Shield, Coins, Sparkles, etc.) or image URL
+  category: VNItemCategory;
+  quantity?: number;
+  usable?: boolean; // Can be used directly from the inventory footer
+  useMessage?: string; // Text notification displayed when used
+  consumeOnUse?: boolean; // If true, item is removed from inventory upon usage
+  variableEffectsOnUse?: Record<string, number>; // Effects on attributes when used e.g. { "sanidade": +3 }
+}
+
 export interface VNVariableCondition {
   variableKey: string;
   operator: ComparisonOperator;
@@ -18,6 +33,10 @@ export interface VNChoice {
   condition?: VNVariableCondition; // If set, only selectable if condition met
   conditionFailedMessage?: string; // Optional tooltip explaining why choice is locked
   previewEffectText?: string; // Optional hint like "[+2 Coragem]"
+  itemRewards?: string[]; // Item IDs granted to the player when this choice is selected
+  itemRemovals?: string[]; // Item IDs consumed/removed from inventory upon selection
+  requiredItemId?: string; // Choice is locked unless player possesses this item
+  requiredItemFailedMessage?: string; // Tooltip explaining required item missing
 }
 
 export type VNWeatherEffect = 'none' | 'rain' | 'snow' | 'fog' | 'embers' | 'vignette';
@@ -61,6 +80,7 @@ export interface VNDialogue {
   customSfxUrl?: string;
   textSpeedMultiplier?: number;
   cameraEffect?: 'none' | 'shake' | 'zoom' | 'flash';
+  itemRewardId?: string; // Optional item acquired when this line is spoken
 }
 
 export interface VNScene {
@@ -98,6 +118,8 @@ export interface VNVariable {
   max?: number;
   description?: string;
   visibleToPlayer: boolean;
+  showInFooter?: boolean; // Admin controls whether this attribute is pinned to the game's bottom HUD footer
+  icon?: string; // Icon key e.g. "Shield", "Flame", "Eye", "Heart", "Brain", "Coins", "Sparkles", "Zap", "Award"
   category?: 'affinity' | 'stat' | 'karma' | 'flag';
   color?: string;
 }
@@ -120,6 +142,7 @@ export interface VNProjectSettings {
   soundEnabled: boolean;
   bgmVolume: number; // 0 to 1
   sfxVolume: number; // 0 to 1
+  showInventoryFooter?: boolean; // Controls whether footer HUD is displayed
 }
 
 export interface VNProject {
@@ -134,6 +157,7 @@ export interface VNProject {
   initialSceneId: string;
   titleScreen: VNTitleScreen;
   variables: VNVariable[];
+  items?: VNInventoryItem[]; // Catalog of items that can be collected, inspected, and used
   scenes: VNScene[];
   endings: VNEnding[];
   settings: VNProjectSettings;
@@ -149,6 +173,7 @@ export interface VNSaveState {
   sceneTitle: string;
   dialogueIndex: number;
   variables: Record<string, number>;
+  inventory?: string[]; // IDs of items in player's possession
   history: Array<{ speaker: string; text: string }>;
   playTimeSeconds: number;
   thumbnail?: string;

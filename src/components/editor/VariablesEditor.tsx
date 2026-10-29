@@ -4,7 +4,22 @@
 
 import React, { useState } from 'react';
 import { VNProject, VNVariable } from '../../types/vn';
-import { BarChart3, Plus, Trash2, Sparkles, HelpCircle } from 'lucide-react';
+import {
+  BarChart3,
+  Plus,
+  Trash2,
+  Sparkles,
+  HelpCircle,
+  PanelBottom,
+  Shield,
+  Flame,
+  Eye,
+  Heart,
+  Brain,
+  Coins,
+  Zap,
+  Award,
+} from 'lucide-react';
 import { audioEngine } from '../../utils/audioEngine';
 
 interface VariablesEditorProps {
@@ -208,6 +223,84 @@ export const VariablesEditor: React.FC<VariablesEditorProps> = ({ project, onCha
                 </div>
               </div>
 
+              {/* Footer HUD Integration (Requisito do Admin) */}
+              <div className="p-3 bg-slate-950/90 rounded-xl border border-slate-800 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <PanelBottom className="w-4 h-4 text-amber-400" />
+                    <div>
+                      <div className="text-xs font-semibold text-white">Exibir no Footer do Jogo (HUD)</div>
+                      <div className="text-[10px] text-slate-400">
+                        Fixa este atributo na barra inferior do jogador durante toda a narrativa.
+                      </div>
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(variable.showInFooter)}
+                    onChange={(e) => {
+                      handleUpdateVariable(idx, { showInFooter: e.target.checked });
+                      audioEngine.playSfx('click');
+                    }}
+                    className="w-4 h-4 accent-amber-400 rounded cursor-pointer"
+                  />
+                </div>
+
+                {/* Icon Selector for Footer */}
+                {variable.showInFooter && (
+                  <div className="pt-2 border-t border-slate-800/80 space-y-1.5">
+                    <label className="block text-[10px] text-slate-400">Ícone no Footer HUD:</label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {[
+                        { key: 'Shield', label: 'Escudo', Icon: Shield },
+                        { key: 'Flame', label: 'Chama', Icon: Flame },
+                        { key: 'Eye', label: 'Olho', Icon: Eye },
+                        { key: 'Heart', label: 'Coração', Icon: Heart },
+                        { key: 'Brain', label: 'Mente', Icon: Brain },
+                        { key: 'Coins', label: 'Moedas', Icon: Coins },
+                        { key: 'Zap', label: 'Energia', Icon: Zap },
+                        { key: 'Award', label: 'Troféu', Icon: Award },
+                      ].map((item) => {
+                        const IconComp = item.Icon;
+                        const isSelected = (variable.icon || 'Shield') === item.key;
+                        return (
+                          <button
+                            type="button"
+                            key={item.key}
+                            onClick={() => handleUpdateVariable(idx, { icon: item.key })}
+                            className={`p-1.5 rounded-lg border text-xs flex items-center gap-1 transition-all ${
+                              isSelected
+                                ? 'border-amber-400 bg-amber-400/20 text-amber-400 shadow'
+                                : 'border-slate-800 bg-slate-900 text-slate-400 hover:text-white'
+                            }`}
+                            title={item.label}
+                          >
+                            <IconComp className="w-3.5 h-3.5" />
+                            <span className="text-[9px]">{item.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Footer Chip Preview */}
+                    <div className="mt-2 p-2 bg-slate-900/80 rounded-lg border border-slate-800 flex items-center justify-between text-[11px]">
+                      <span className="text-slate-400 text-[10px]">Prévia no Footer:</span>
+                      <div
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-semibold font-mono shadow-sm"
+                        style={{
+                          backgroundColor: `${variable.color || '#f59e0b'}15`,
+                          color: variable.color || '#f59e0b',
+                          border: `1px solid ${variable.color || '#f59e0b'}35`,
+                        }}
+                      >
+                        <span className="font-sans font-bold">{variable.name}:</span>
+                        <span>{variable.initialValue}</span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
               {/* Options & Visibility */}
               <div className="flex items-center justify-between pt-2 border-t border-slate-800/60 text-xs">
                 <label className="flex items-center gap-2 text-slate-300 cursor-pointer">
@@ -217,7 +310,7 @@ export const VariablesEditor: React.FC<VariablesEditorProps> = ({ project, onCha
                     onChange={(e) => handleUpdateVariable(idx, { visibleToPlayer: e.target.checked })}
                     className="rounded border-slate-700 text-amber-500 focus:ring-amber-500"
                   />
-                  <span>Exibir no painel do jogador</span>
+                  <span>Exibir no painel geral do jogador</span>
                 </label>
 
                 <div className="flex items-center gap-1.5">

@@ -194,10 +194,10 @@ export function generateStandaloneGameHtml(
     /* Dialogue HUD */
     #dialogue-hud {
       position: absolute;
-      bottom: 0;
+      bottom: 46px;
       left: 0;
       right: 0;
-      padding: 1rem 1.5rem 1.25rem 1.5rem;
+      padding: 0.85rem 1.5rem 0.6rem 1.5rem;
       background: linear-gradient(to top, rgba(2, 6, 23, 0.96) 0%, rgba(15, 23, 42, 0.88) 75%, rgba(15, 23, 42, 0) 100%);
       backdrop-filter: blur(8px);
       z-index: 10;
@@ -205,6 +205,110 @@ export function generateStandaloneGameHtml(
       flex-direction: column;
       gap: 0.75rem;
       cursor: pointer;
+      transition: bottom 0.25s ease;
+    }
+    .hud-collapsed #dialogue-hud {
+      bottom: 0px;
+    }
+    .hud-collapsed #inventory-footer {
+      height: 28px;
+    }
+    .hud-collapsed #inventory-footer .hide-when-collapsed {
+      display: none !important;
+    }
+
+    /* Inventory & Variables Footer HUD */
+    #inventory-footer {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      height: 46px;
+      z-index: 15;
+      background: rgba(2, 6, 23, 0.95);
+      border-top: 1px solid rgba(255, 255, 255, 0.12);
+      backdrop-filter: blur(12px);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 1rem;
+      gap: 0.75rem;
+      font-size: 0.75rem;
+      transition: height 0.25s ease;
+    }
+    .footer-left {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      overflow-x: auto;
+      max-width: 50%;
+    }
+    .attr-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      padding: 0.2rem 0.6rem;
+      border-radius: 9999px;
+      background: rgba(15, 23, 42, 0.9);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      color: #cbd5e1;
+      font-weight: 600;
+      font-size: 0.7rem;
+      white-space: nowrap;
+    }
+    .attr-chip-val {
+      color: #f59e0b;
+      font-family: monospace;
+      font-weight: 700;
+    }
+    .footer-right {
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+      overflow-x: auto;
+    }
+    .inv-slot {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      padding: 0.25rem 0.6rem;
+      background: rgba(30, 41, 59, 0.8);
+      border: 1px solid rgba(245, 158, 11, 0.4);
+      border-radius: 0.5rem;
+      color: #f8fafc;
+      font-size: 0.7rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.2s;
+      white-space: nowrap;
+    }
+    .inv-slot:hover {
+      background: rgba(245, 158, 11, 0.25);
+      border-color: #f59e0b;
+    }
+    .inv-empty-msg {
+      color: #64748b;
+      font-size: 0.7rem;
+      font-style: italic;
+    }
+    #floating-toast {
+      position: absolute;
+      top: 3.5rem;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 55;
+      background: rgba(15, 23, 42, 0.94);
+      border: 1px solid #f59e0b;
+      color: #fbbf24;
+      padding: 0.5rem 1.25rem;
+      border-radius: 9999px;
+      font-size: 0.8rem;
+      font-weight: 700;
+      box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.8);
+      backdrop-filter: blur(10px);
+      pointer-events: none;
+      display: none;
+      transition: opacity 0.3s;
     }
     .dialogue-box-card {
       background: rgba(15, 23, 42, 0.75);
@@ -523,6 +627,7 @@ export function generateStandaloneGameHtml(
 <body>
   <div id="app-container">
     <div id="audio-unlock-banner" onclick="unlockAudio()">Clique para Ativar Áudio</div>
+    <div id="floating-toast"></div>
 
     <div id="vn-stage" class="aspect-cinema">
       <!-- Background Image -->
@@ -562,6 +667,26 @@ export function generateStandaloneGameHtml(
             <div class="speaker-badge" id="speaker-name">Narrador</div>
             <div class="dialogue-text" id="dialogue-content"></div>
           </div>
+        </div>
+      </div>
+
+      <!-- Interactive Inventory & Attributes Footer HUD -->
+      <div id="inventory-footer">
+        <div class="footer-left">
+          <button class="btn-icon" style="padding: 0.2rem 0.5rem; font-size: 0.7rem;" onclick="toggleAttributesModal()" title="Ver todos os atributos">
+            📊 <span class="hide-when-collapsed">Atributos</span>
+          </button>
+          <div id="pinned-attributes-list" style="display: flex; gap: 0.35rem; align-items: center;"></div>
+        </div>
+
+        <div class="footer-right">
+          <div id="inventory-items-list" class="hide-when-collapsed" style="display: flex; gap: 0.35rem; align-items: center;"></div>
+          <button class="btn-icon" style="padding: 0.2rem 0.5rem; font-size: 0.7rem;" onclick="openBackpackModal()" title="Abrir Mochila">
+            🎒 <span id="backpack-count-badge" style="color: #f59e0b; font-weight: bold;">0</span>
+          </button>
+          <button class="btn-icon" id="btn-toggle-footer" style="padding: 0.2rem 0.4rem; font-size: 0.65rem;" onclick="toggleFooterCollapse()" title="Recolher / Expandir Footer">
+            ▼
+          </button>
         </div>
       </div>
 
@@ -664,6 +789,37 @@ export function generateStandaloneGameHtml(
     </div>
   </div>
 
+  <!-- Item Inspect Modal -->
+  <div id="modal-item-inspect" class="modal-overlay" style="display: none;">
+    <div class="modal-card" style="max-width: 440px;">
+      <div class="modal-title">
+        <span id="inspect-item-name">Detalhes do Item</span>
+        <button class="modal-close" onclick="closeModal('modal-item-inspect')">&times;</button>
+      </div>
+      <div style="text-align: center; margin-bottom: 1rem;">
+        <div id="inspect-item-icon" style="font-size: 2.5rem; margin-bottom: 0.5rem;">📦</div>
+        <span id="inspect-item-category" class="ending-badge" style="font-size: 0.7rem; margin-bottom: 0.5rem;">Item</span>
+        <p id="inspect-item-desc" style="color: #cbd5e1; font-size: 0.9rem; line-height: 1.5; margin-top: 0.5rem;"></p>
+      </div>
+      <div id="inspect-item-effects" style="background: #1e293b; padding: 0.75rem; border-radius: 0.5rem; font-size: 0.8rem; margin-bottom: 1rem; display: none;"></div>
+      <div style="display: flex; gap: 0.5rem; justify-content: flex-end;">
+        <button class="btn-icon" onclick="closeModal('modal-item-inspect')">Fechar</button>
+        <button id="btn-use-item" class="title-btn title-btn-primary" style="padding: 0.5rem 1rem; font-size: 0.85rem;" onclick="useSelectedItem()">Usar Item</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Full Backpack Modal -->
+  <div id="modal-backpack" class="modal-overlay" style="display: none;">
+    <div class="modal-card">
+      <div class="modal-title">
+        <span>Mochila & Inventário</span>
+        <button class="modal-close" onclick="closeModal('modal-backpack')">&times;</button>
+      </div>
+      <div id="backpack-grid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 0.75rem;"></div>
+    </div>
+  </div>
+
   <script>
     // Embedded Game Database
     const PROJECT = ${projectJson};
@@ -672,6 +828,9 @@ export function generateStandaloneGameHtml(
     let currentSceneId = PROJECT.initialSceneId || (PROJECT.scenes[0] && PROJECT.scenes[0].id) || '';
     let dialogueIndex = 0;
     let variables = {};
+    let inventory = [];
+    let selectedInspectItemId = null;
+    let isFooterCollapsed = false;
     let dialogueHistory = [];
     let isTyping = false;
     let typeTimer = null;
@@ -983,11 +1142,13 @@ export function generateStandaloneGameHtml(
       initAudio();
       YT.signalGameReady();
       initVars();
+      inventory = [];
       dialogueHistory = [];
       currentSceneId = PROJECT.initialSceneId || (PROJECT.scenes[0] && PROJECT.scenes[0].id);
       dialogueIndex = 0;
       document.getElementById('title-screen').style.display = 'none';
       document.getElementById('ending-screen').style.display = 'none';
+      updateInventoryFooter();
       loadScene(currentSceneId);
     }
 
@@ -1017,6 +1178,7 @@ export function generateStandaloneGameHtml(
       // Render Custom Layers
       renderCustomLayers(scene.customLayers || []);
 
+      updateInventoryFooter();
       renderDialogue();
     }
 
@@ -1116,6 +1278,15 @@ export function generateStandaloneGameHtml(
         playSfx(dialogue.sfx, dialogue.customSfxUrl);
       }
 
+      // Dialogue Item Reward
+      if (dialogue.itemRewardId && !inventory.includes(dialogue.itemRewardId)) {
+        inventory.push(dialogue.itemRewardId);
+        playSfx('chime');
+        const rItem = (PROJECT.items || []).find(i => i.id === dialogue.itemRewardId);
+        showToast('✦ Item Obtido: ' + (rItem ? rItem.name : dialogue.itemRewardId));
+        updateInventoryFooter();
+      }
+
       // Add to backlog
       dialogueHistory.push({
         speaker: dialogue.speaker || 'Narrador',
@@ -1187,6 +1358,14 @@ export function generateStandaloneGameHtml(
         btn.className = 'choice-btn';
 
         let isLocked = false;
+        let lockReason = '';
+
+        if (ch.requiredItemId && !inventory.includes(ch.requiredItemId)) {
+          isLocked = true;
+          const reqItem = (PROJECT.items || []).find(i => i.id === ch.requiredItemId);
+          lockReason = ' (Requer: ' + (reqItem ? reqItem.name : ch.requiredItemId) + ')';
+        }
+
         if (ch.condition) {
           const val = variables[ch.condition.variableKey] ?? 0;
           const req = ch.condition.value;
@@ -1197,10 +1376,11 @@ export function generateStandaloneGameHtml(
           if (op === '<' && !(val < req)) isLocked = true;
           if (op === '==' && !(val === req)) isLocked = true;
           if (op === '!=' && !(val !== req)) isLocked = true;
+          if (isLocked && !lockReason) lockReason = ' (Bloqueado)';
         }
 
         btn.disabled = isLocked;
-        btn.innerHTML = '<span>' + escapeHtml(ch.text) + (isLocked ? ' (Bloqueado)' : '') + '</span>';
+        btn.innerHTML = '<span>' + escapeHtml(ch.text) + (lockReason ? '<small style="color: #f87171; margin-left: 0.4rem;">' + escapeHtml(lockReason) + '</small>' : '') + '</span>';
 
         if (ch.previewEffectText) {
           const badge = document.createElement('span');
@@ -1217,6 +1397,32 @@ export function generateStandaloneGameHtml(
               variables[k] = (variables[k] ?? 0) + ch.variableEffects[k];
             });
           }
+
+          // Process Item Rewards
+          if (ch.itemRewards && ch.itemRewards.length > 0) {
+            const newlyAdded = [];
+            ch.itemRewards.forEach(id => {
+              if (!inventory.includes(id)) {
+                inventory.push(id);
+                newlyAdded.push(id);
+              }
+            });
+            if (newlyAdded.length > 0) {
+              playSfx('chime');
+              const names = newlyAdded.map(id => {
+                const item = (PROJECT.items || []).find(i => i.id === id);
+                return item ? item.name : id;
+              }).join(', ');
+              showToast('✦ Item Obtido: ' + names);
+            }
+          }
+
+          // Process Item Removals
+          if (ch.itemRemovals && ch.itemRemovals.length > 0) {
+            inventory = inventory.filter(id => !ch.itemRemovals.includes(id));
+          }
+
+          updateInventoryFooter();
           cont.style.display = 'none';
           loadScene(ch.targetSceneId);
         };
@@ -1408,6 +1614,7 @@ export function generateStandaloneGameHtml(
               sceneId: currentSceneId,
               dialogueIndex: dialogueIndex,
               variables: variables,
+              inventory: inventory,
               timestamp: Date.now()
             };
             localStorage.setItem(key, JSON.stringify(saveObj));
@@ -1416,10 +1623,12 @@ export function generateStandaloneGameHtml(
           } else {
             if (data) {
               variables = data.variables || {};
+              inventory = data.inventory || [];
               currentSceneId = data.sceneId;
               dialogueIndex = data.dialogueIndex || 0;
               document.getElementById('title-screen').style.display = 'none';
               closeModal('modal-saves');
+              updateInventoryFooter();
               loadScene(currentSceneId);
               playSfx('choice');
             }
@@ -1435,6 +1644,165 @@ export function generateStandaloneGameHtml(
 
     function openMenuModal() {
       openSavesModal('save');
+    }
+
+    // Inventory & Footer Helpers
+    function showToast(msg) {
+      const toast = document.getElementById('floating-toast');
+      if (!toast) return;
+      toast.innerText = msg;
+      toast.style.display = 'block';
+      toast.style.opacity = '1';
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => {
+        toast.style.opacity = '0';
+        setTimeout(() => { toast.style.display = 'none'; }, 300);
+      }, 3200);
+    }
+
+    function toggleFooterCollapse() {
+      isFooterCollapsed = !isFooterCollapsed;
+      const stage = document.getElementById('vn-stage');
+      const btn = document.getElementById('btn-toggle-footer');
+      if (isFooterCollapsed) {
+        stage.classList.add('hud-collapsed');
+        if (btn) btn.innerText = '▲';
+      } else {
+        stage.classList.remove('hud-collapsed');
+        if (btn) btn.innerText = '▼';
+      }
+    }
+
+    function updateInventoryFooter() {
+      // 1. Pinned variables
+      const pinnedCont = document.getElementById('pinned-attributes-list');
+      if (pinnedCont) {
+        pinnedCont.innerHTML = '';
+        const vars = (PROJECT.variables || []).filter(v => v.showInFooter !== false && v.visibleToPlayer !== false);
+        vars.forEach(v => {
+          const val = variables[v.key] ?? v.initialValue;
+          const chip = document.createElement('div');
+          chip.className = 'attr-chip';
+          chip.innerHTML = '<span>' + escapeHtml(v.name) + ':</span> <span class="attr-chip-val">' + val + '</span>';
+          pinnedCont.appendChild(chip);
+        });
+      }
+
+      // 2. Inventory Items
+      const itemsCont = document.getElementById('inventory-items-list');
+      const badge = document.getElementById('backpack-count-badge');
+      if (badge) badge.innerText = inventory.length;
+
+      if (itemsCont) {
+        itemsCont.innerHTML = '';
+        if (inventory.length === 0) {
+          itemsCont.innerHTML = '<span class="inv-empty-msg">Mochila vazia</span>';
+        } else {
+          const displayItems = inventory.slice(0, 4);
+          displayItems.forEach(id => {
+            const item = (PROJECT.items || []).find(i => i.id === id);
+            if (!item) return;
+            const slot = document.createElement('div');
+            slot.className = 'inv-slot';
+            slot.title = item.description || item.name;
+            slot.innerHTML = '<span>📦</span> <span>' + escapeHtml(item.name) + '</span>';
+            slot.onclick = () => inspectItem(item.id);
+            itemsCont.appendChild(slot);
+          });
+          if (inventory.length > 4) {
+            const more = document.createElement('div');
+            more.className = 'inv-slot';
+            more.innerText = '+' + (inventory.length - 4) + ' mais';
+            more.onclick = openBackpackModal;
+            itemsCont.appendChild(more);
+          }
+        }
+      }
+    }
+
+    function inspectItem(itemId) {
+      const item = (PROJECT.items || []).find(i => i.id === itemId);
+      if (!item) return;
+      selectedInspectItemId = item.id;
+      document.getElementById('inspect-item-name').innerText = item.name;
+      document.getElementById('inspect-item-category').innerText = (item.category || 'Item').toUpperCase();
+      document.getElementById('inspect-item-desc').innerText = item.description || 'Sem descrição detalhada.';
+
+      const effectsBox = document.getElementById('inspect-item-effects');
+      if (item.variableEffectsOnUse && Object.keys(item.variableEffectsOnUse).length > 0) {
+        const txt = Object.entries(item.variableEffectsOnUse).map(([k, d]) => {
+          const vDef = (PROJECT.variables || []).find(v => v.key === k);
+          return (vDef ? vDef.name : k) + ' (' + (d > 0 ? '+' + d : d) + ')';
+        }).join(', ');
+        effectsBox.innerText = 'Efeito ao usar: ' + txt;
+        effectsBox.style.display = 'block';
+      } else {
+        effectsBox.style.display = 'none';
+      }
+
+      const useBtn = document.getElementById('btn-use-item');
+      if (item.usable) {
+        useBtn.style.display = 'inline-block';
+        useBtn.innerText = item.consumeOnUse ? 'Usar (Consumível)' : 'Usar Item';
+      } else {
+        useBtn.style.display = 'none';
+      }
+
+      openModal('modal-item-inspect');
+    }
+
+    function useSelectedItem() {
+      if (!selectedInspectItemId) return;
+      const item = (PROJECT.items || []).find(i => i.id === selectedInspectItemId);
+      if (!item || !item.usable) return;
+
+      playSfx('choice');
+
+      if (item.variableEffectsOnUse) {
+        Object.entries(item.variableEffectsOnUse).forEach(([k, d]) => {
+          variables[k] = (variables[k] ?? 0) + d;
+        });
+      }
+
+      if (item.consumeOnUse) {
+        inventory = inventory.filter(id => id !== item.id);
+      }
+
+      closeModal('modal-item-inspect');
+      updateInventoryFooter();
+      showToast(item.useMessage || 'Você utilizou ' + item.name + '!');
+    }
+
+    function openBackpackModal() {
+      const grid = document.getElementById('backpack-grid');
+      if (!grid) return;
+      grid.innerHTML = '';
+
+      if (inventory.length === 0) {
+        grid.innerHTML = '<div style="color: #64748b; text-align: center; grid-column: 1/-1; padding: 2rem;">Sua mochila está vazia no momento.</div>';
+      } else {
+        inventory.forEach(id => {
+          const item = (PROJECT.items || []).find(i => i.id === id);
+          if (!item) return;
+          const card = document.createElement('div');
+          card.style.background = '#1e293b';
+          card.style.border = '1px solid #334155';
+          card.style.borderRadius = '0.75rem';
+          card.style.padding = '0.75rem';
+          card.style.cursor = 'pointer';
+          card.style.display = 'flex';
+          card.style.alignItems = 'center';
+          card.style.gap = '0.5rem';
+          card.innerHTML = '<div style="font-size: 1.5rem;">📦</div><div><div style="font-weight: 700; color: #fff; font-size: 0.85rem;">' + escapeHtml(item.name) + '</div><div style="font-size: 0.75rem; color: #94a3b8;">' + escapeHtml(item.category || 'Geral') + '</div></div>';
+          card.onclick = () => {
+            closeModal('modal-backpack');
+            inspectItem(item.id);
+          };
+          grid.appendChild(card);
+        });
+      }
+
+      openModal('modal-backpack');
     }
 
     function escapeHtml(str) {

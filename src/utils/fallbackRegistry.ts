@@ -11,6 +11,7 @@ import {
   VNChoice,
   VNEnding,
   VNVariable,
+  VNInventoryItem,
   VNCharacterOnStage,
   StagePosition,
   VNStageLayer,
@@ -22,6 +23,56 @@ export const ASSET_MANSION = '/src/assets/images/vn_mystery_mansion_179320756574
 export const ASSET_CAFE = '/src/assets/images/vn_cafe_evening_1793207566384.jpg';
 export const ASSET_DETECTIVE = '/src/assets/images/vn_character_detective_1793207566680.jpg';
 export const ASSET_HELENA = '/src/assets/images/vn_character_helena_1793207567285.jpg';
+
+// Preset Inventory Items Library
+export const PRESET_ITEMS: VNInventoryItem[] = [
+  {
+    id: 'item_chave_bronze',
+    name: 'Chave Antiga de Bronze',
+    description: 'Chave pesada e ornamentada com dentes assimétricos. Encaixa em fechaduras de ferro forjado.',
+    icon: 'Key',
+    category: 'key',
+    usable: true,
+    useMessage: 'Você examina a chave de bronze. Há um brasão gravado na haste.',
+  },
+  {
+    id: 'item_diario_antigo',
+    name: 'Página de Diário Rasgada',
+    description: 'Um relato amarelado pelo tempo: "...as respostas repousam onde o ponteiro das horas nunca alcança."',
+    icon: 'BookOpen',
+    category: 'document',
+    usable: true,
+    useMessage: 'Você relê o fragmento com atenção. Uma pista crucial parece se destacar nas entrelinhas.',
+  },
+  {
+    id: 'item_lupa_investigador',
+    name: 'Lupa de Investigação',
+    description: 'Lente de aumento com moldura de latão escovado. Revela marcas, impressões e arranhões discretos.',
+    icon: 'Search',
+    category: 'tool',
+    usable: true,
+    useMessage: 'Você ergue a lupa e vasculha os arredores em busca de pistas microscópicas.',
+  },
+  {
+    id: 'item_tonico_calmante',
+    name: 'Tônico Calmante',
+    description: 'Elixir aromático de ervas silvestres. Dissipa o pânico e restaura o autocontrole do protagonista.',
+    icon: 'FlaskConical',
+    category: 'consumable',
+    usable: true,
+    consumeOnUse: true,
+    variableEffectsOnUse: { coragem: 2 },
+    useMessage: 'Você bebe o tônico calmante. O coração desacelera e uma sensação de calma renova seus pensamentos (+2 Coragem)!',
+  },
+  {
+    id: 'item_pingente_prata',
+    name: 'Pingente de Prata',
+    description: 'Relíquia de família com brilho prateado suave. Pode ser oferecida para fortalecer laços ou abrir baús secretos.',
+    icon: 'Gem',
+    category: 'collectible',
+    usable: false,
+  },
+];
 
 // Preset Background Library
 export interface PresetBackground {
@@ -229,8 +280,36 @@ export function validateAndRepairVNProject(raw: unknown): VNValidationReport {
             max: typeof vObj.max === 'number' ? vObj.max : 100,
             description: typeof vObj.description === 'string' ? vObj.description : '',
             visibleToPlayer: vObj.visibleToPlayer !== false,
+            showInFooter: typeof vObj.showInFooter === 'boolean' ? vObj.showInFooter : idx < 3,
+            icon: typeof vObj.icon === 'string' ? vObj.icon : undefined,
             category: (vObj.category as VNVariable['category']) || 'stat',
             color: typeof vObj.color === 'string' ? vObj.color : '#38bdf8',
+          });
+        }
+      }
+    });
+  }
+
+  // 4b. Inventory Items validation
+  const items: VNInventoryItem[] = [];
+  const itemIds = new Set<string>();
+  if (Array.isArray(obj.items)) {
+    obj.items.forEach((it: unknown, idx: number) => {
+      if (typeof it === 'object' && it !== null) {
+        const itObj = it as Record<string, unknown>;
+        const itId = typeof itObj.id === 'string' && itObj.id.trim() ? itObj.id : `item_${idx + 1}`;
+        if (!itemIds.has(itId)) {
+          itemIds.add(itId);
+          items.push({
+            id: itId,
+            name: typeof itObj.name === 'string' && itObj.name.trim() ? itObj.name : `Item ${idx + 1}`,
+            description: typeof itObj.description === 'string' ? itObj.description : 'Item do inventário.',
+            icon: typeof itObj.icon === 'string' ? itObj.icon : 'Key',
+            category: (itObj.category as VNInventoryItem['category']) || 'tool',
+            usable: Boolean(itObj.usable),
+            useMessage: typeof itObj.useMessage === 'string' ? itObj.useMessage : undefined,
+            consumeOnUse: Boolean(itObj.consumeOnUse),
+            variableEffectsOnUse: (itObj.variableEffectsOnUse as Record<string, number>) || undefined,
           });
         }
       }
@@ -292,6 +371,7 @@ export function validateAndRepairVNProject(raw: unknown): VNValidationReport {
                 activeCharacterId: typeof dObj.activeCharacterId === 'string' ? dObj.activeCharacterId : undefined,
                 sfx: (dObj.sfx as VNDialogue['sfx']) || 'none',
                 cameraEffect: (dObj.cameraEffect as VNDialogue['cameraEffect']) || 'none',
+                itemRewardId: typeof dObj.itemRewardId === 'string' ? dObj.itemRewardId : undefined,
               });
             }
           });
@@ -328,6 +408,10 @@ export function validateAndRepairVNProject(raw: unknown): VNValidationReport {
                 variableEffects: (cObj.variableEffects as Record<string, number>) || {},
                 condition: cObj.condition as VNChoice['condition'],
                 previewEffectText: typeof cObj.previewEffectText === 'string' ? cObj.previewEffectText : undefined,
+                itemRewards: Array.isArray(cObj.itemRewards) ? (cObj.itemRewards as string[]) : undefined,
+                itemRemovals: Array.isArray(cObj.itemRemovals) ? (cObj.itemRemovals as string[]) : undefined,
+                requiredItemId: typeof cObj.requiredItemId === 'string' && cObj.requiredItemId.trim() ? cObj.requiredItemId : undefined,
+                requiredItemFailedMessage: typeof cObj.requiredItemFailedMessage === 'string' ? cObj.requiredItemFailedMessage : undefined,
               });
             }
           });
@@ -515,6 +599,7 @@ export function validateAndRepairVNProject(raw: unknown): VNValidationReport {
     initialSceneId,
     titleScreen,
     variables,
+    items,
     scenes,
     endings,
     settings,
@@ -561,10 +646,13 @@ export function createMinimalFallbackProject(title: string): VNProject {
         max: 20,
         description: 'Determina a ousadia do protagonista em momentos críticos',
         visibleToPlayer: true,
+        showInFooter: true,
+        icon: 'Flame',
         category: 'stat',
         color: '#f97316',
       },
     ],
+    items: PRESET_ITEMS.slice(0, 3),
     scenes: [
       {
         id: 'cena_1',

@@ -1176,6 +1176,23 @@ export const ScriptEditor: React.FC<ScriptEditorProps> = ({
                           </optgroup>
                         </select>
                       </div>
+
+                      {/* Item Reward on Dialogue */}
+                      <div>
+                        <label className="text-[10px] text-slate-400 block mb-0.5">Item Concedido</label>
+                        <select
+                          value={dialogue.itemRewardId || ''}
+                          onChange={(e) => handleUpdateDialogue(dIdx, { itemRewardId: e.target.value || undefined })}
+                          className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2 py-1 text-[11px] text-white"
+                        >
+                          <option value="">Nenhum Item</option>
+                          {(project.items || []).map((it) => (
+                            <option key={it.id} value={it.id}>
+                              🎁 {it.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
                     </div>
 
                     {/* Dialogue Text Box */}
@@ -1318,6 +1335,50 @@ export const ScriptEditor: React.FC<ScriptEditorProps> = ({
                           })}
                         </div>
                       </div>
+
+                      {/* Inventory Item Interactions */}
+                      {(project.items || []).length > 0 && (
+                        <div className="pt-2 border-t border-slate-800/80 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-[10px] text-slate-400 mb-0.5">
+                              Exigir Item para Escolher (Requisito)
+                            </label>
+                            <select
+                              value={choice.requiredItemId || ''}
+                              onChange={(e) => handleUpdateChoice(cIdx, { requiredItemId: e.target.value || undefined })}
+                              className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-amber-300"
+                            >
+                              <option value="">Sem Requisito de Item</option>
+                              {project.items!.map((it) => (
+                                <option key={it.id} value={it.id}>
+                                  🔒 {it.name} ({it.category})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="block text-[10px] text-slate-400 mb-0.5">
+                              Recompensar Item ao Escolher
+                            </label>
+                            <select
+                              value={choice.itemRewards?.[0] || ''}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                handleUpdateChoice(cIdx, { itemRewards: val ? [val] : undefined });
+                              }}
+                              className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-emerald-300"
+                            >
+                              <option value="">Nenhum Item</option>
+                              {project.items!.map((it) => (
+                                <option key={it.id} value={it.id}>
+                                  🎁 {it.name} ({it.category})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
