@@ -26,7 +26,9 @@ import {
   Check,
   Network,
   Layers,
+  Package,
 } from 'lucide-react';
+import { ExportDistributionModal } from '../export/ExportDistributionModal';
 
 interface ProjectEditorProps {
   initialProject: VNProject;
@@ -45,6 +47,7 @@ export const ProjectEditor: React.FC<ProjectEditorProps> = ({
   >('CANVAS');
   const [jumpToSceneId, setJumpToSceneId] = useState<string | undefined>(undefined);
   const [saveSuccessNotice, setSaveSuccessNotice] = useState(false);
+  const [showExportModal, setShowExportModal] = useState(false);
 
   const handleOpenScriptEditor = (sceneId: string) => {
     setJumpToSceneId(sceneId);
@@ -118,6 +121,18 @@ export const ProjectEditor: React.FC<ProjectEditorProps> = ({
             title="Exportar arquivo .json"
           >
             <Download className="w-4 h-4" />
+          </button>
+
+          <button
+            onClick={() => {
+              setShowExportModal(true);
+              audioEngine.playSfx('choice');
+            }}
+            className="px-3 py-2 text-xs font-semibold text-amber-400 bg-amber-400/10 hover:bg-amber-400/20 border border-amber-400/30 rounded-xl transition-all flex items-center gap-1.5"
+            title="Exportar para PC, Itch.io, YouTube Games e Steam"
+          >
+            <Package className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Exportar / Distribuir</span>
           </button>
 
           <button
@@ -279,6 +294,18 @@ export const ProjectEditor: React.FC<ProjectEditorProps> = ({
           <JsonDiagnosticsEditor project={project} onChange={handleProjectChange} />
         )}
       </main>
+
+      {/* Multi-Platform Export & Distribution Modal */}
+      {showExportModal && (
+        <ExportDistributionModal
+          project={project}
+          onClose={() => setShowExportModal(false)}
+          onTestGame={() => {
+            setShowExportModal(false);
+            onPlay(project);
+          }}
+        />
+      )}
     </div>
   );
 };

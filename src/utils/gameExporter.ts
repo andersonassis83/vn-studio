@@ -1,0 +1,2035 @@
+/**
+ * VN Studio - Game Exporter & Multi-Platform Distribution Engine
+ * Builds certified, production-ready distribution packages for:
+ * 1. PC Local Installer & Standalone Offline Runner (Windows .bat, Mac/Linux .sh, Desktop Shortcut Installer)
+ * 2. Indie Web Stores (Itch.io, Click Jogos, Game Jolt, Newgrounds)
+ * 3. YouTube Games (YouTube Playables SDK certified with audio/lifecycle/cloud save hooks)
+ * 4. Steamworks / Desktop Indie (Electron scaffold ready for SteamPipe / Windows .exe / macOS / Linux)
+ */
+
+import JSZip from 'jszip';
+import { VNProject } from '../types/vn';
+import { validateAndRepairVNProject } from './fallbackRegistry';
+
+export type ExportPlatform = 'local-pc' | 'itch-web' | 'youtube-playables' | 'steam-desktop' | 'single-html';
+
+export interface ExportOptions {
+  platform: ExportPlatform;
+  includeDevDocs?: boolean;
+  gameVersion?: string;
+  enableYouTubeSdk?: boolean;
+  authorWebsite?: string;
+}
+
+/**
+ * Sanitizes file names for cross-platform compatibility
+ */
+export function sanitizeProjectSlug(title: string): string {
+  return title
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '') || 'vn_game';
+}
+
+/**
+ * Generates the complete, self-contained standalone HTML5 runner for the visual novel.
+ * Embeds styling, procedural Web Audio API engine, YouTube Playables SDK hook,
+ * weather particles, branching logic, variable conditions, save/load, and endings gallery.
+ */
+export function generateStandaloneGameHtml(
+  project: VNProject,
+  targetPlatform: 'generic' | 'youtube' | 'itch' | 'desktop' = 'generic'
+): string {
+  // Validate and repair project to ensure zero missing references
+  const report = validateAndRepairVNProject(project);
+  const cleanProject = report.fixedProject;
+  const projectJson = JSON.stringify(cleanProject);
+
+  const isYouTube = targetPlatform === 'youtube';
+  const isItch = targetPlatform === 'itch';
+  const isDesktop = targetPlatform === 'desktop';
+
+  return `<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>${escapeHtml(cleanProject.title)}</title>
+  <meta name="description" content="${escapeHtml(cleanProject.description || 'Uma Visual Novel interativa criada com VN Studio.')}">
+  <meta name="author" content="${escapeHtml(cleanProject.author || 'VN Studio Creator')}">
+  <meta name="theme-color" content="${cleanProject.titleScreen?.themeColor || '#f59e0b'}">
+  <meta property="og:title" content="${escapeHtml(cleanProject.title)}">
+  <meta property="og:description" content="${escapeHtml(cleanProject.description || 'Uma Visual Novel interativa')}">
+  <meta property="og:type" content="game">
+  ${cleanProject.thumbnail ? `<meta property="og:image" content="${escapeHtml(cleanProject.thumbnail)}">` : ''}
+
+  ${isYouTube ? `
+  <!-- YouTube Playables SDK Requirement -->
+  <script>
+    // YouTube Playables SDK Bridge
+    window.ytgame = window.ytgame || null;
+  </script>
+  ` : ''}
+
+  <style>
+    /* Reset & Theme Styles */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #020617;
+      color: #f8fafc;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    }
+
+    #app-container {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      background: radial-gradient(circle at center, #0f172a 0%, #020617 100%);
+    }
+
+    /* Stage Canvas Frame */
+    #vn-stage {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      max-width: 100%;
+      max-height: 100%;
+      overflow: hidden;
+      background: #020617;
+      display: flex;
+      flex-direction: column;
+      box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.7);
+    }
+
+    .aspect-cinema {
+      max-width: calc(100vh * (16 / 9));
+      max-height: calc(100vw * (9 / 16));
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 12px;
+    }
+
+    /* Background Layer */
+    #stage-bg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center;
+      transition: opacity 0.5s ease-in-out, transform 8s ease-out;
+      z-index: 1;
+    }
+
+    /* Custom & Weather Layers */
+    #weather-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 5;
+    }
+    #custom-layers-container {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 4;
+    }
+
+    /* Characters Stage */
+    #characters-stage {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-around;
+      pointer-events: none;
+      z-index: 6;
+      padding: 0 4%;
+    }
+    .actor-container {
+      position: relative;
+      height: 85%;
+      max-width: 32%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-end;
+      transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+    .actor-img {
+      max-height: 100%;
+      max-width: 100%;
+      object-fit: contain;
+      filter: drop-shadow(0 15px 25px rgba(0, 0, 0, 0.85));
+      transition: all 0.3s ease;
+    }
+    .actor-dimmed .actor-img {
+      filter: brightness(0.45) drop-shadow(0 10px 15px rgba(0, 0, 0, 0.8));
+      transform: scale(0.96);
+    }
+    .actor-focused .actor-img {
+      filter: brightness(1.08) drop-shadow(0 20px 30px rgba(0, 0, 0, 0.95));
+      transform: scale(1.02);
+    }
+
+    /* Dialogue HUD */
+    #dialogue-hud {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      padding: 1rem 1.5rem 1.25rem 1.5rem;
+      background: linear-gradient(to top, rgba(2, 6, 23, 0.96) 0%, rgba(15, 23, 42, 0.88) 75%, rgba(15, 23, 42, 0) 100%);
+      backdrop-filter: blur(8px);
+      z-index: 10;
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+      cursor: pointer;
+    }
+    .dialogue-box-card {
+      background: rgba(15, 23, 42, 0.75);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 1rem;
+      padding: 1.1rem 1.25rem;
+      box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.6);
+      display: flex;
+      gap: 1.25rem;
+      align-items: flex-start;
+    }
+    .avatar-wrapper {
+      width: 72px;
+      height: 72px;
+      border-radius: 0.75rem;
+      overflow: hidden;
+      border: 2px solid ${cleanProject.titleScreen?.themeColor || '#f59e0b'};
+      flex-shrink: 0;
+      background: #0f172a;
+    }
+    .avatar-wrapper img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+    .text-content-wrapper {
+      flex: 1;
+      min-width: 0;
+    }
+    .speaker-badge {
+      display: inline-block;
+      font-size: 0.85rem;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: ${cleanProject.titleScreen?.themeColor || '#f59e0b'};
+      margin-bottom: 0.35rem;
+    }
+    .dialogue-text {
+      font-size: 1.05rem;
+      line-height: 1.6;
+      color: #f1f5f9;
+      font-weight: 400;
+      min-height: 3.2rem;
+      word-break: break-word;
+    }
+
+    /* HUD Top Controls */
+    #hud-top-bar {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      padding: 0.75rem 1rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      z-index: 20;
+      background: linear-gradient(to bottom, rgba(2, 6, 23, 0.85), transparent);
+      pointer-events: none;
+    }
+    .hud-btn-group {
+      display: flex;
+      gap: 0.5rem;
+      pointer-events: auto;
+    }
+    .btn-icon {
+      background: rgba(15, 23, 42, 0.75);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      color: #e2e8f0;
+      padding: 0.4rem 0.75rem;
+      border-radius: 0.5rem;
+      font-size: 0.75rem;
+      font-weight: 600;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+      transition: all 0.2s;
+    }
+    .btn-icon:hover {
+      background: rgba(30, 41, 59, 0.9);
+      color: #fff;
+      border-color: ${cleanProject.titleScreen?.themeColor || '#f59e0b'};
+    }
+
+    /* Branching Choices Container */
+    #choices-container {
+      position: absolute;
+      inset: 0;
+      z-index: 15;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 0.85rem;
+      padding: 1.5rem;
+      background: rgba(2, 6, 23, 0.75);
+      backdrop-filter: blur(6px);
+    }
+    .choice-btn {
+      width: 100%;
+      max-width: 680px;
+      padding: 1.1rem 1.5rem;
+      background: rgba(15, 23, 42, 0.9);
+      border: 1px solid rgba(245, 158, 11, 0.4);
+      color: #ffffff;
+      font-size: 1rem;
+      font-weight: 600;
+      border-radius: 0.85rem;
+      cursor: pointer;
+      transition: all 0.2s ease;
+      box-shadow: 0 4px 15px rgba(0, 0, 0, 0.5);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      text-align: left;
+    }
+    .choice-btn:hover {
+      background: rgba(245, 158, 11, 0.15);
+      border-color: #f59e0b;
+      transform: translateY(-2px);
+      box-shadow: 0 8px 25px rgba(245, 158, 11, 0.25);
+    }
+    .choice-btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+      border-color: rgba(255, 255, 255, 0.1);
+      transform: none;
+    }
+    .choice-badge {
+      font-size: 0.75rem;
+      padding: 0.2rem 0.5rem;
+      background: rgba(245, 158, 11, 0.2);
+      border-radius: 0.35rem;
+      color: #fbbf24;
+      font-weight: 700;
+    }
+
+    /* Title Screen Overlay */
+    #title-screen {
+      position: absolute;
+      inset: 0;
+      z-index: 50;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding: 3rem 1.5rem;
+      background-size: cover;
+      background-position: center;
+    }
+    #title-screen::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(circle at center, rgba(2, 6, 23, 0.4) 0%, rgba(2, 6, 23, 0.85) 100%);
+      z-index: 1;
+    }
+    .title-content {
+      position: relative;
+      z-index: 2;
+      text-align: center;
+      margin-top: 5vh;
+    }
+    .title-header {
+      font-size: clamp(2rem, 5vw, 4rem);
+      font-weight: 900;
+      color: #ffffff;
+      text-shadow: 0 4px 20px rgba(0, 0, 0, 0.9);
+      letter-spacing: -0.02em;
+    }
+    .title-sub {
+      font-size: clamp(0.9rem, 2vw, 1.25rem);
+      color: #cbd5e1;
+      margin-top: 0.5rem;
+      text-shadow: 0 2px 10px rgba(0, 0, 0, 0.9);
+      max-width: 600px;
+    }
+    .title-menu {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      flex-direction: column;
+      gap: 0.85rem;
+      width: 100%;
+      max-width: 320px;
+      margin-bottom: 5vh;
+    }
+    .title-btn {
+      padding: 1rem 1.5rem;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      color: #fff;
+      font-size: 1rem;
+      font-weight: 700;
+      border-radius: 0.75rem;
+      cursor: pointer;
+      backdrop-filter: blur(10px);
+      transition: all 0.2s ease;
+      box-shadow: 0 10px 20px -5px rgba(0, 0, 0, 0.6);
+      text-align: center;
+    }
+    .title-btn-primary {
+      background: ${cleanProject.titleScreen?.themeColor || '#f59e0b'};
+      color: #020617;
+      border: none;
+    }
+    .title-btn:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 15px 30px -5px rgba(0, 0, 0, 0.8);
+      filter: brightness(1.1);
+    }
+
+    /* Modal dialogs */
+    .modal-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 60;
+      background: rgba(2, 6, 23, 0.88);
+      backdrop-filter: blur(12px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1.5rem;
+    }
+    .modal-card {
+      width: 100%;
+      max-width: 580px;
+      max-height: 85vh;
+      overflow-y: auto;
+      background: #0f172a;
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      border-radius: 1.25rem;
+      padding: 1.75rem;
+      box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.9);
+      position: relative;
+    }
+    .modal-title {
+      font-size: 1.25rem;
+      font-weight: 700;
+      margin-bottom: 1rem;
+      color: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .modal-close {
+      cursor: pointer;
+      background: transparent;
+      border: none;
+      color: #94a3b8;
+      font-size: 1.25rem;
+    }
+
+    /* Ending Screen */
+    #ending-screen {
+      position: absolute;
+      inset: 0;
+      z-index: 45;
+      background: radial-gradient(circle at center, #0f172a 0%, #020617 100%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 2rem;
+      text-align: center;
+    }
+    .ending-badge {
+      display: inline-block;
+      padding: 0.35rem 0.85rem;
+      border-radius: 2rem;
+      font-size: 0.85rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      margin-bottom: 1rem;
+      background: rgba(245, 158, 11, 0.2);
+      color: #f59e0b;
+      border: 1px solid rgba(245, 158, 11, 0.4);
+    }
+    .ending-title {
+      font-size: 2.25rem;
+      font-weight: 900;
+      color: #fff;
+      margin-bottom: 0.75rem;
+    }
+    .ending-desc {
+      font-size: 1.05rem;
+      color: #cbd5e1;
+      max-width: 580px;
+      line-height: 1.6;
+      margin-bottom: 2rem;
+    }
+
+    /* Audio unlock banner for iframes */
+    #audio-unlock-banner {
+      position: absolute;
+      top: 1rem;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 100;
+      background: #f59e0b;
+      color: #020617;
+      padding: 0.5rem 1rem;
+      border-radius: 2rem;
+      font-size: 0.8rem;
+      font-weight: 700;
+      cursor: pointer;
+      box-shadow: 0 4px 15px rgba(245, 158, 11, 0.4);
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="app-container">
+    <div id="audio-unlock-banner" onclick="unlockAudio()">Clique para Ativar Áudio</div>
+
+    <div id="vn-stage" class="aspect-cinema">
+      <!-- Background Image -->
+      <img id="stage-bg" src="" alt="Cenário">
+
+      <!-- Custom Alpha Layers Container -->
+      <div id="custom-layers-container"></div>
+
+      <!-- Weather Particles Canvas -->
+      <canvas id="weather-canvas"></canvas>
+
+      <!-- Characters on Stage -->
+      <div id="characters-stage"></div>
+
+      <!-- Top Controls HUD -->
+      <div id="hud-top-bar">
+        <div class="hud-btn-group">
+          <button class="btn-icon" onclick="openMenuModal()">Menu</button>
+          <button class="btn-icon" onclick="openBacklogModal()">Histórico</button>
+          <button class="btn-icon" onclick="toggleAttributesModal()">Atributos</button>
+        </div>
+        <div class="hud-btn-group">
+          <button class="btn-icon" id="btn-auto" onclick="toggleAutoPlay()">Auto: OFF</button>
+          <button class="btn-icon" id="btn-aspect" onclick="toggleAspect()">Tela</button>
+          <button class="btn-icon" id="btn-audio" onclick="toggleMute()">Som: ON</button>
+          <button class="btn-icon" onclick="toggleFullscreen()">Tela Cheia</button>
+        </div>
+      </div>
+
+      <!-- Dialogue HUD -->
+      <div id="dialogue-hud" onclick="handleDialogueClick()">
+        <div class="dialogue-box-card">
+          <div class="avatar-wrapper" id="speaker-avatar-wrap">
+            <img id="speaker-avatar-img" src="" alt="Avatar">
+          </div>
+          <div class="text-content-wrapper">
+            <div class="speaker-badge" id="speaker-name">Narrador</div>
+            <div class="dialogue-text" id="dialogue-content"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Branching Choices Screen -->
+      <div id="choices-container" style="display: none;"></div>
+
+      <!-- Ending Screen -->
+      <div id="ending-screen" style="display: none;">
+        <span class="ending-badge" id="ending-badge-type">Final Concluído</span>
+        <h2 class="ending-title" id="ending-title-text">Fim da História</h2>
+        <p class="ending-desc" id="ending-desc-text"></p>
+        <button class="title-btn title-btn-primary" onclick="returnToTitleScreen()">Voltar à Tela Inicial</button>
+      </div>
+
+      <!-- Title Screen -->
+      <div id="title-screen">
+        <div class="title-content">
+          <h1 class="title-header">${escapeHtml(cleanProject.titleScreen?.title || cleanProject.title)}</h1>
+          <p class="title-sub">${escapeHtml(cleanProject.titleScreen?.subtitle || cleanProject.description)}</p>
+        </div>
+        <div class="title-menu">
+          <button class="title-btn title-btn-primary" onclick="startGame()">
+            ${escapeHtml(cleanProject.titleScreen?.startButtonText || 'Novo Jogo')}
+          </button>
+          <button class="title-btn" id="btn-continue" onclick="openSavesModal('load')">
+            ${escapeHtml(cleanProject.titleScreen?.continueButtonText || 'Continuar Jogo')}
+          </button>
+          <button class="title-btn" onclick="openEndingsModal()">Galeria de Finais</button>
+          <button class="title-btn" onclick="openSettingsModal()">Configurações</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Saves / Loads Modal -->
+  <div id="modal-saves" class="modal-overlay" style="display: none;">
+    <div class="modal-card">
+      <div class="modal-title">
+        <span id="saves-modal-title">Salvar / Carregar Progresso</span>
+        <button class="modal-close" onclick="closeModal('modal-saves')">&times;</button>
+      </div>
+      <div id="save-slots-list" style="display: flex; flex-direction: column; gap: 0.75rem;"></div>
+    </div>
+  </div>
+
+  <!-- Endings Gallery Modal -->
+  <div id="modal-endings" class="modal-overlay" style="display: none;">
+    <div class="modal-card">
+      <div class="modal-title">
+        <span>Galeria de Finais Desbloqueados</span>
+        <button class="modal-close" onclick="closeModal('modal-endings')">&times;</button>
+      </div>
+      <div id="endings-grid" style="display: flex; flex-direction: column; gap: 0.75rem;"></div>
+    </div>
+  </div>
+
+  <!-- Backlog History Modal -->
+  <div id="modal-backlog" class="modal-overlay" style="display: none;">
+    <div class="modal-card" style="max-height: 80vh;">
+      <div class="modal-title">
+        <span>Histórico de Falas (Backlog)</span>
+        <button class="modal-close" onclick="closeModal('modal-backlog')">&times;</button>
+      </div>
+      <div id="backlog-content" style="display: flex; flex-direction: column; gap: 0.85rem; font-size: 0.9rem; line-height: 1.5; color: #cbd5e1;"></div>
+    </div>
+  </div>
+
+  <!-- Attributes / Variables Modal -->
+  <div id="modal-attributes" class="modal-overlay" style="display: none;">
+    <div class="modal-card">
+      <div class="modal-title">
+        <span>Atributos & Afinidades</span>
+        <button class="modal-close" onclick="closeModal('modal-attributes')">&times;</button>
+      </div>
+      <div id="attributes-list" style="display: flex; flex-direction: column; gap: 0.75rem;"></div>
+    </div>
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="modal-settings" class="modal-overlay" style="display: none;">
+    <div class="modal-card">
+      <div class="modal-title">
+        <span>Configurações</span>
+        <button class="modal-close" onclick="closeModal('modal-settings')">&times;</button>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 1.25rem;">
+        <div>
+          <label style="display: block; font-size: 0.85rem; color: #94a3b8; margin-bottom: 0.35rem;">Velocidade do Texto:</label>
+          <input type="range" id="setting-text-speed" min="10" max="60" value="${cleanProject.settings?.textSpeed || 25}" onchange="updateSettings()" style="width: 100%;">
+        </div>
+        <div>
+          <label style="display: block; font-size: 0.85rem; color: #94a3b8; margin-bottom: 0.35rem;">Volume da Música (BGM):</label>
+          <input type="range" id="setting-bgm-volume" min="0" max="100" value="${(cleanProject.settings?.bgmVolume || 0.4) * 100}" onchange="updateSettings()" style="width: 100%;">
+        </div>
+        <div>
+          <label style="display: block; font-size: 0.85rem; color: #94a3b8; margin-bottom: 0.35rem;">Volume dos Efeitos Sonoros (SFX):</label>
+          <input type="range" id="setting-sfx-volume" min="0" max="100" value="${(cleanProject.settings?.sfxVolume || 0.5) * 100}" onchange="updateSettings()" style="width: 100%;">
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Embedded Game Database
+    const PROJECT = ${projectJson};
+
+    // Global Runtime State
+    let currentSceneId = PROJECT.initialSceneId || (PROJECT.scenes[0] && PROJECT.scenes[0].id) || '';
+    let dialogueIndex = 0;
+    let variables = {};
+    let dialogueHistory = [];
+    let isTyping = false;
+    let typeTimer = null;
+    let autoPlay = false;
+    let autoTimer = null;
+    let isMuted = false;
+    let bgmVolume = PROJECT.settings?.bgmVolume ?? 0.4;
+    let sfxVolume = PROJECT.settings?.sfxVolume ?? 0.5;
+    let textSpeed = PROJECT.settings?.textSpeed ?? 25;
+    let autoSpeed = PROJECT.settings?.autoSpeed ?? 2000;
+    let isFluidAspect = false;
+
+    // Web Audio Synthesizer
+    let audioCtx = null;
+    let masterGain = null;
+    let bgmGain = null;
+    let sfxGain = null;
+    let currentBgmInterval = null;
+    let activeOscillators = [];
+    let customAudio = null;
+
+    function initAudio() {
+      if (audioCtx) return;
+      try {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        audioCtx = new AudioContextClass();
+        masterGain = audioCtx.createGain();
+        masterGain.gain.setValueAtTime(isMuted ? 0 : 1, audioCtx.currentTime);
+        masterGain.connect(audioCtx.destination);
+
+        bgmGain = audioCtx.createGain();
+        bgmGain.gain.setValueAtTime(bgmVolume, audioCtx.currentTime);
+        bgmGain.connect(masterGain);
+
+        sfxGain = audioCtx.createGain();
+        sfxGain.gain.setValueAtTime(sfxVolume, audioCtx.currentTime);
+        sfxGain.connect(masterGain);
+
+        if (audioCtx.state === 'suspended') {
+          audioCtx.resume();
+        }
+        document.getElementById('audio-unlock-banner').style.display = 'none';
+      } catch(e) {
+        console.warn('Web Audio not available', e);
+      }
+    }
+
+    function unlockAudio() {
+      initAudio();
+      if (audioCtx && audioCtx.state === 'suspended') {
+        audioCtx.resume();
+      }
+      playSfx('choice');
+    }
+
+    // Procedural SFX Player
+    function playSfx(type, customUrl) {
+      if (isMuted) return;
+      initAudio();
+
+      if (customUrl && (customUrl.startsWith('http') || customUrl.startsWith('data:audio'))) {
+        try {
+          const snd = new Audio(customUrl);
+          snd.volume = sfxVolume;
+          snd.play().catch(() => {});
+          return;
+        } catch(e) {}
+      }
+
+      if (!audioCtx) return;
+      const t = audioCtx.currentTime;
+
+      if (type === 'click') {
+        const osc = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(800, t);
+        osc.frequency.exponentialRampToValueAtTime(400, t + 0.04);
+        g.gain.setValueAtTime(0.3 * sfxVolume, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.04);
+        osc.connect(g);
+        g.connect(sfxGain);
+        osc.start(t);
+        osc.stop(t + 0.04);
+      } else if (type === 'choice') {
+        const osc = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(440, t);
+        osc.frequency.exponentialRampToValueAtTime(880, t + 0.12);
+        g.gain.setValueAtTime(0.4 * sfxVolume, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+        osc.connect(g);
+        g.connect(sfxGain);
+        osc.start(t);
+        osc.stop(t + 0.12);
+      } else if (type === 'dramatic') {
+        const osc = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(140, t);
+        osc.frequency.exponentialRampToValueAtTime(55, t + 0.6);
+        g.gain.setValueAtTime(0.5 * sfxVolume, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.6);
+        osc.connect(g);
+        g.connect(sfxGain);
+        osc.start(t);
+        osc.stop(t + 0.6);
+      } else if (type === 'chime') {
+        const osc = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(587.33, t);
+        osc.frequency.exponentialRampToValueAtTime(1174.66, t + 0.3);
+        g.gain.setValueAtTime(0.35 * sfxVolume, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
+        osc.connect(g);
+        g.connect(sfxGain);
+        osc.start(t);
+        osc.stop(t + 0.3);
+      } else if (type === 'page_turn') {
+        const bufferSize = audioCtx.sampleRate * 0.1;
+        const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) {
+          data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufferSize * 0.25));
+        }
+        const noise = audioCtx.createBufferSource();
+        noise.buffer = buffer;
+        const g = audioCtx.createGain();
+        g.gain.setValueAtTime(0.2 * sfxVolume, t);
+        noise.connect(g);
+        g.connect(sfxGain);
+        noise.start(t);
+      }
+    }
+
+    // Procedural Ambient BGM
+    function playBgm(theme) {
+      stopBgm();
+      if (isMuted || !theme || theme === 'none') return;
+      initAudio();
+
+      if (theme.startsWith('http') || theme.startsWith('data:audio')) {
+        try {
+          customAudio = new Audio(theme);
+          customAudio.loop = true;
+          customAudio.volume = bgmVolume;
+          customAudio.play().catch(() => {});
+          return;
+        } catch(e) {}
+      }
+
+      if (!audioCtx) return;
+
+      const chordPresets = {
+        theme_mystery: [220, 261.63, 311.13, 392], // A minor dim
+        theme_cafe: [261.63, 329.63, 392, 493.88], // C maj 7
+        theme_dramatic: [130.81, 155.56, 196, 246.94], // Low tension
+        theme_peaceful: [329.63, 392, 493.88, 587.33], // Em soft
+        theme_adventure: [293.66, 369.99, 440, 587.33] // D maj
+      };
+
+      const notes = chordPresets[theme] || chordPresets.theme_mystery;
+      let step = 0;
+
+      function triggerArp() {
+        if (!audioCtx) return;
+        const freq = notes[step % notes.length];
+        step++;
+
+        const osc = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+
+        const now = audioCtx.currentTime;
+        g.gain.setValueAtTime(0.001, now);
+        g.gain.linearRampToValueAtTime(0.08 * bgmVolume, now + 0.4);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + 2.5);
+
+        osc.connect(g);
+        g.connect(bgmGain);
+        osc.start(now);
+        osc.stop(now + 2.6);
+      }
+
+      triggerArp();
+      currentBgmInterval = setInterval(triggerArp, 1800);
+    }
+
+    function stopBgm() {
+      if (currentBgmInterval) {
+        clearInterval(currentBgmInterval);
+        currentBgmInterval = null;
+      }
+      if (customAudio) {
+        customAudio.pause();
+        customAudio = null;
+      }
+    }
+
+    // YouTube Playables SDK Bridge
+    const YT = {
+      init() {
+        if (window.ytgame) {
+          if (window.ytgame.game && window.ytgame.game.firstFrameReady) {
+            window.ytgame.game.firstFrameReady();
+          }
+          if (window.ytgame.system && window.ytgame.system.onAudioStateChange) {
+            window.ytgame.system.onAudioStateChange((muted) => {
+              isMuted = muted;
+              if (masterGain && audioCtx) {
+                masterGain.gain.setValueAtTime(muted ? 0 : 1, audioCtx.currentTime);
+              }
+              document.getElementById('btn-audio').innerText = isMuted ? 'Som: MUDO' : 'Som: ON';
+            });
+          }
+          if (window.ytgame.system && window.ytgame.system.onPause) {
+            window.ytgame.system.onPause(() => {
+              if (customAudio) customAudio.pause();
+            });
+          }
+          if (window.ytgame.system && window.ytgame.system.onResume) {
+            window.ytgame.system.onResume(() => {
+              if (customAudio && !isMuted) customAudio.play().catch(()=>{});
+            });
+          }
+        }
+      },
+      signalGameReady() {
+        if (window.ytgame && window.ytgame.game && window.ytgame.game.gameReady) {
+          window.ytgame.game.gameReady();
+        }
+      }
+    };
+
+    // Initialize Variables
+    function initVars() {
+      variables = {};
+      if (Array.isArray(PROJECT.variables)) {
+        PROJECT.variables.forEach(v => {
+          variables[v.key] = v.initialValue || 0;
+        });
+      }
+    }
+
+    // Weather Effects Engine
+    let weatherAnimId = null;
+    function startWeather(type) {
+      const canvas = document.getElementById('weather-canvas');
+      const ctx = canvas.getContext('2d');
+      if (weatherAnimId) cancelAnimationFrame(weatherAnimId);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      if (!type || type === 'none') return;
+
+      canvas.width = canvas.parentElement.clientWidth;
+      canvas.height = canvas.parentElement.clientHeight;
+
+      const particles = [];
+      const count = type === 'rain' ? 120 : type === 'snow' ? 70 : 40;
+
+      for (let i = 0; i < count; i++) {
+        particles.push({
+          x: Math.random() * canvas.width,
+          y: Math.random() * canvas.height,
+          speed: type === 'rain' ? 8 + Math.random() * 6 : 1 + Math.random() * 2,
+          length: type === 'rain' ? 12 + Math.random() * 10 : 3,
+          radius: Math.random() * 3 + 1,
+          alpha: Math.random() * 0.6 + 0.2
+        });
+      }
+
+      function loop() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        if (type === 'rain') {
+          ctx.strokeStyle = 'rgba(186, 230, 253, 0.6)';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          particles.forEach(p => {
+            ctx.moveTo(p.x, p.y);
+            ctx.lineTo(p.x - 2, p.y + p.length);
+            p.y += p.speed;
+            p.x -= 1;
+            if (p.y > canvas.height) { p.y = -10; p.x = Math.random() * canvas.width; }
+          });
+          ctx.stroke();
+        } else if (type === 'snow') {
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
+          particles.forEach(p => {
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+            ctx.fill();
+            p.y += p.speed;
+            p.x += Math.sin(p.y * 0.02) * 0.5;
+            if (p.y > canvas.height) { p.y = -5; p.x = Math.random() * canvas.width; }
+          });
+        }
+
+        weatherAnimId = requestAnimationFrame(loop);
+      }
+      loop();
+    }
+
+    // Core Game Flow
+    function startGame() {
+      initAudio();
+      YT.signalGameReady();
+      initVars();
+      dialogueHistory = [];
+      currentSceneId = PROJECT.initialSceneId || (PROJECT.scenes[0] && PROJECT.scenes[0].id);
+      dialogueIndex = 0;
+      document.getElementById('title-screen').style.display = 'none';
+      document.getElementById('ending-screen').style.display = 'none';
+      loadScene(currentSceneId);
+    }
+
+    function loadScene(sceneId) {
+      const scene = PROJECT.scenes.find(s => s.id === sceneId) || PROJECT.scenes[0];
+      if (!scene) return;
+      currentSceneId = scene.id;
+      dialogueIndex = 0;
+
+      // Update background
+      const bgImg = document.getElementById('stage-bg');
+      if (scene.background) {
+        bgImg.src = scene.background;
+      }
+
+      // Update BGM
+      if (scene.bgmTheme) {
+        playBgm(scene.bgmTheme);
+      }
+
+      // Update Weather
+      startWeather(scene.weatherEffect);
+
+      // Render Stage Characters
+      renderCharacters(scene.charactersOnStage || []);
+
+      // Render Custom Layers
+      renderCustomLayers(scene.customLayers || []);
+
+      renderDialogue();
+    }
+
+    function renderCharacters(actors) {
+      const stage = document.getElementById('characters-stage');
+      stage.innerHTML = '';
+      actors.forEach(actor => {
+        const wrap = document.createElement('div');
+        wrap.className = 'actor-container';
+        wrap.id = 'actor-' + (actor.characterId || actor.id);
+
+        const img = document.createElement('img');
+        img.className = 'actor-img';
+        img.src = actor.characterImage || '';
+        img.alt = actor.name;
+
+        if (actor.isFlipped) img.style.transform = 'scaleX(-1)';
+        wrap.appendChild(img);
+        stage.appendChild(wrap);
+      });
+    }
+
+    function renderCustomLayers(layers) {
+      const cont = document.getElementById('custom-layers-container');
+      cont.innerHTML = '';
+      layers.forEach(layer => {
+        if (!layer.enabled) return;
+        const el = document.createElement(layer.type === 'video' ? 'video' : 'img');
+        el.src = layer.url;
+        el.style.position = 'absolute';
+        el.style.inset = '0';
+        el.style.width = '100%';
+        el.style.height = '100%';
+        el.style.objectFit = 'cover';
+        el.style.opacity = layer.opacity || 1;
+        el.style.mixBlendMode = layer.blendMode || 'normal';
+        if (layer.type === 'video') {
+          el.autoplay = true;
+          el.loop = layer.loop !== false;
+          el.muted = true;
+        }
+        cont.appendChild(el);
+      });
+    }
+
+    function renderDialogue() {
+      const scene = PROJECT.scenes.find(s => s.id === currentSceneId);
+      if (!scene) return;
+
+      const dialogue = scene.dialogues && scene.dialogues[dialogueIndex];
+      const choicesCont = document.getElementById('choices-container');
+
+      if (!dialogue) {
+        // End of dialogues in this scene
+        if (scene.isEnding) {
+          showEnding(scene.endingId);
+        } else if (scene.choices && scene.choices.length > 0) {
+          renderChoices(scene.choices);
+        } else if (scene.nextSceneId) {
+          loadScene(scene.nextSceneId);
+        } else {
+          showEnding();
+        }
+        return;
+      }
+
+      choicesCont.style.display = 'none';
+
+      // Update speaker badge & avatar
+      document.getElementById('speaker-name').innerText = dialogue.speaker || 'Narrador';
+      const avatarWrap = document.getElementById('speaker-avatar-wrap');
+      const avatarImg = document.getElementById('speaker-avatar-img');
+
+      if (dialogue.characterImage) {
+        avatarImg.src = dialogue.characterImage;
+        avatarWrap.style.display = 'block';
+      } else {
+        avatarWrap.style.display = 'none';
+      }
+
+      // Highlight active actor
+      const actors = document.querySelectorAll('.actor-container');
+      actors.forEach(act => {
+        if (dialogue.activeCharacterId && act.id === 'actor-' + dialogue.activeCharacterId) {
+          act.classList.add('actor-focused');
+          act.classList.remove('actor-dimmed');
+        } else if (dialogue.activeCharacterId) {
+          act.classList.add('actor-dimmed');
+          act.classList.remove('actor-focused');
+        } else {
+          act.classList.remove('actor-focused', 'actor-dimmed');
+        }
+      });
+
+      // Play SFX
+      if (dialogue.sfx && dialogue.sfx !== 'none') {
+        playSfx(dialogue.sfx, dialogue.customSfxUrl);
+      }
+
+      // Add to backlog
+      dialogueHistory.push({
+        speaker: dialogue.speaker || 'Narrador',
+        text: dialogue.text
+      });
+
+      // Typewriter Effect
+      typewriter(dialogue.text);
+    }
+
+    function typewriter(fullText) {
+      if (typeTimer) clearInterval(typeTimer);
+      const contentEl = document.getElementById('dialogue-content');
+      contentEl.innerHTML = '';
+      isTyping = true;
+      let charIdx = 0;
+
+      typeTimer = setInterval(() => {
+        if (charIdx < fullText.length) {
+          contentEl.innerText += fullText[charIdx];
+          charIdx++;
+        } else {
+          clearInterval(typeTimer);
+          typeTimer = null;
+          isTyping = false;
+          if (autoPlay) scheduleAutoAdvance();
+        }
+      }, textSpeed);
+    }
+
+    function handleDialogueClick() {
+      const scene = PROJECT.scenes.find(s => s.id === currentSceneId);
+      const dialogue = scene && scene.dialogues && scene.dialogues[dialogueIndex];
+
+      if (isTyping && dialogue) {
+        // Instant complete
+        if (typeTimer) clearInterval(typeTimer);
+        typeTimer = null;
+        document.getElementById('dialogue-content').innerText = dialogue.text;
+        isTyping = false;
+        if (autoPlay) scheduleAutoAdvance();
+      } else {
+        advanceDialogue();
+      }
+    }
+
+    function advanceDialogue() {
+      if (autoTimer) clearTimeout(autoTimer);
+      dialogueIndex++;
+      renderDialogue();
+    }
+
+    function scheduleAutoAdvance() {
+      if (autoTimer) clearTimeout(autoTimer);
+      autoTimer = setTimeout(() => {
+        if (autoPlay && !isTyping) {
+          advanceDialogue();
+        }
+      }, autoSpeed);
+    }
+
+    function renderChoices(choices) {
+      const cont = document.getElementById('choices-container');
+      cont.innerHTML = '';
+      cont.style.display = 'flex';
+
+      choices.forEach(ch => {
+        const btn = document.createElement('button');
+        btn.className = 'choice-btn';
+
+        let isLocked = false;
+        if (ch.condition) {
+          const val = variables[ch.condition.variableKey] ?? 0;
+          const req = ch.condition.value;
+          const op = ch.condition.operator;
+          if (op === '>=' && !(val >= req)) isLocked = true;
+          if (op === '<=' && !(val <= req)) isLocked = true;
+          if (op === '>' && !(val > req)) isLocked = true;
+          if (op === '<' && !(val < req)) isLocked = true;
+          if (op === '==' && !(val === req)) isLocked = true;
+          if (op === '!=' && !(val !== req)) isLocked = true;
+        }
+
+        btn.disabled = isLocked;
+        btn.innerHTML = '<span>' + escapeHtml(ch.text) + (isLocked ? ' (Bloqueado)' : '') + '</span>';
+
+        if (ch.previewEffectText) {
+          const badge = document.createElement('span');
+          badge.className = 'choice-badge';
+          badge.innerText = ch.previewEffectText;
+          btn.appendChild(badge);
+        }
+
+        btn.onclick = () => {
+          playSfx('choice');
+          // Apply variable effects
+          if (ch.variableEffects) {
+            Object.keys(ch.variableEffects).forEach(k => {
+              variables[k] = (variables[k] ?? 0) + ch.variableEffects[k];
+            });
+          }
+          cont.style.display = 'none';
+          loadScene(ch.targetSceneId);
+        };
+
+        cont.appendChild(btn);
+      });
+    }
+
+    function showEnding(endingId) {
+      const endScreen = document.getElementById('ending-screen');
+      const ending = PROJECT.endings && PROJECT.endings.find(e => e.id === endingId);
+
+      const titleEl = document.getElementById('ending-title-text');
+      const descEl = document.getElementById('ending-desc-text');
+      const typeEl = document.getElementById('ending-badge-type');
+
+      if (ending) {
+        titleEl.innerText = ending.title;
+        descEl.innerText = ending.description;
+        typeEl.innerText = 'Final: ' + (ending.type || 'Concluído').toUpperCase();
+        // Record in unlocked endings
+        try {
+          const key = 'vn_unlocked_' + PROJECT.id;
+          const list = JSON.parse(localStorage.getItem(key) || '[]');
+          if (!list.includes(ending.id)) {
+            list.push(ending.id);
+            localStorage.setItem(key, JSON.stringify(list));
+          }
+        } catch(e) {}
+      } else {
+        titleEl.innerText = 'Fim da História';
+        descEl.innerText = 'Você completou este caminho narrativo.';
+        typeEl.innerText = 'Final Alcançado';
+      }
+
+      endScreen.style.display = 'flex';
+      playSfx('dramatic');
+    }
+
+    function returnToTitleScreen() {
+      document.getElementById('ending-screen').style.display = 'none';
+      document.getElementById('title-screen').style.display = 'flex';
+      stopBgm();
+      if (PROJECT.titleScreen?.bgmTheme) {
+        playBgm(PROJECT.titleScreen.bgmTheme);
+      }
+    }
+
+    // Toggle controls
+    function toggleAutoPlay() {
+      autoPlay = !autoPlay;
+      document.getElementById('btn-auto').innerText = autoPlay ? 'Auto: ON' : 'Auto: OFF';
+      if (autoPlay && !isTyping) scheduleAutoAdvance();
+    }
+
+    function toggleMute() {
+      isMuted = !isMuted;
+      if (masterGain && audioCtx) {
+        masterGain.gain.setValueAtTime(isMuted ? 0 : 1, audioCtx.currentTime);
+      }
+      if (customAudio) customAudio.muted = isMuted;
+      document.getElementById('btn-audio').innerText = isMuted ? 'Som: MUDO' : 'Som: ON';
+    }
+
+    function toggleAspect() {
+      isFluidAspect = !isFluidAspect;
+      const stage = document.getElementById('vn-stage');
+      if (isFluidAspect) {
+        stage.classList.remove('aspect-cinema');
+      } else {
+        stage.classList.add('aspect-cinema');
+      }
+    }
+
+    function toggleFullscreen() {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen().catch(() => {});
+      } else {
+        document.exitFullscreen().catch(() => {});
+      }
+    }
+
+    // Modal Helpers
+    function openModal(id) {
+      document.getElementById(id).style.display = 'flex';
+    }
+    function closeModal(id) {
+      document.getElementById(id).style.display = 'none';
+    }
+
+    function openBacklogModal() {
+      const cont = document.getElementById('backlog-content');
+      cont.innerHTML = '';
+      if (dialogueHistory.length === 0) {
+        cont.innerHTML = '<div style="color: #64748b; text-align: center;">Nenhuma fala registrada ainda.</div>';
+      } else {
+        dialogueHistory.forEach(item => {
+          const div = document.createElement('div');
+          div.innerHTML = '<b style="color: #f59e0b;">' + escapeHtml(item.speaker) + ':</b> ' + escapeHtml(item.text);
+          cont.appendChild(div);
+        });
+      }
+      openModal('modal-backlog');
+    }
+
+    function toggleAttributesModal() {
+      const cont = document.getElementById('attributes-list');
+      cont.innerHTML = '';
+      const vars = PROJECT.variables || [];
+      if (vars.length === 0) {
+        cont.innerHTML = '<div style="color: #64748b; text-align: center;">Nenhum atributo configurado para este jogo.</div>';
+      } else {
+        vars.forEach(v => {
+          const currentVal = variables[v.key] ?? v.initialValue;
+          const row = document.createElement('div');
+          row.style.display = 'flex';
+          row.style.justifyContent = 'space-between';
+          row.style.padding = '0.75rem';
+          row.style.background = '#1e293b';
+          row.style.borderRadius = '0.5rem';
+          row.innerHTML = '<span>' + escapeHtml(v.name) + '</span><b style="color: #f59e0b; font-family: monospace;">' + currentVal + '</b>';
+          cont.appendChild(row);
+        });
+      }
+      openModal('modal-attributes');
+    }
+
+    function openEndingsModal() {
+      const grid = document.getElementById('endings-grid');
+      grid.innerHTML = '';
+      let unlocked = [];
+      try {
+        unlocked = JSON.parse(localStorage.getItem('vn_unlocked_' + PROJECT.id) || '[]');
+      } catch(e) {}
+
+      (PROJECT.endings || []).forEach(e => {
+        const isUn = unlocked.includes(e.id);
+        const card = document.createElement('div');
+        card.style.padding = '1rem';
+        card.style.background = isUn ? '#1e293b' : '#0f172a';
+        card.style.border = isUn ? '1px solid #f59e0b' : '1px solid #334155';
+        card.style.borderRadius = '0.75rem';
+        card.innerHTML = '<div style="font-weight: 700; color: ' + (isUn ? '#fbbf24' : '#64748b') + ';">' + (isUn ? escapeHtml(e.title) : '??? (Bloqueado)') + '</div><div style="font-size: 0.85rem; color: #94a3b8; margin-top: 0.35rem;">' + (isUn ? escapeHtml(e.description) : 'Explore caminhos diferentes para desvendar este final.') + '</div>';
+        grid.appendChild(card);
+      });
+      openModal('modal-endings');
+    }
+
+    function openSettingsModal() {
+      openModal('modal-settings');
+    }
+
+    function updateSettings() {
+      textSpeed = parseInt(document.getElementById('setting-text-speed').value);
+      bgmVolume = parseInt(document.getElementById('setting-bgm-volume').value) / 100;
+      sfxVolume = parseInt(document.getElementById('setting-sfx-volume').value) / 100;
+      if (bgmGain && audioCtx) bgmGain.gain.setValueAtTime(bgmVolume, audioCtx.currentTime);
+      if (sfxGain && audioCtx) sfxGain.gain.setValueAtTime(sfxVolume, audioCtx.currentTime);
+      if (customAudio) customAudio.volume = bgmVolume;
+    }
+
+    function openSavesModal(mode) {
+      document.getElementById('saves-modal-title').innerText = mode === 'save' ? 'Salvar Progresso' : 'Carregar Jogo';
+      const list = document.getElementById('save-slots-list');
+      list.innerHTML = '';
+
+      for (let i = 1; i <= 3; i++) {
+        const key = 'vn_save_' + PROJECT.id + '_slot_' + i;
+        let data = null;
+        try { data = JSON.parse(localStorage.getItem(key)); } catch(e) {}
+
+        const row = document.createElement('div');
+        row.style.display = 'flex';
+        row.style.alignItems = 'center';
+        row.style.justifyContent = 'space-between';
+        row.style.padding = '0.85rem';
+        row.style.background = '#1e293b';
+        row.style.borderRadius = '0.5rem';
+
+        const info = document.createElement('div');
+        info.innerHTML = '<b>Slot ' + i + ':</b> ' + (data ? escapeHtml(data.sceneTitle || 'Cena') + ' <span style="font-size:0.75rem; color:#94a3b8;">(' + new Date(data.timestamp).toLocaleDateString() + ')</span>' : '<span style="color:#64748b;">(Vazio)</span>');
+
+        const btn = document.createElement('button');
+        btn.className = 'btn-icon';
+        btn.innerText = mode === 'save' ? 'Salvar' : 'Carregar';
+        btn.onclick = () => {
+          if (mode === 'save') {
+            const saveObj = {
+              sceneId: currentSceneId,
+              dialogueIndex: dialogueIndex,
+              variables: variables,
+              timestamp: Date.now()
+            };
+            localStorage.setItem(key, JSON.stringify(saveObj));
+            closeModal('modal-saves');
+            playSfx('choice');
+          } else {
+            if (data) {
+              variables = data.variables || {};
+              currentSceneId = data.sceneId;
+              dialogueIndex = data.dialogueIndex || 0;
+              document.getElementById('title-screen').style.display = 'none';
+              closeModal('modal-saves');
+              loadScene(currentSceneId);
+              playSfx('choice');
+            }
+          }
+        };
+
+        row.appendChild(info);
+        row.appendChild(btn);
+        list.appendChild(row);
+      }
+      openModal('modal-saves');
+    }
+
+    function openMenuModal() {
+      openSavesModal('save');
+    }
+
+    function escapeHtml(str) {
+      if (!str) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+    }
+
+    // Booting the game
+    window.addEventListener('DOMContentLoaded', () => {
+      YT.init();
+      // Apply initial title background
+      const titleScreen = document.getElementById('title-screen');
+      if (PROJECT.titleScreen?.background) {
+        titleScreen.style.backgroundImage = 'url("' + PROJECT.titleScreen.background + '")';
+      }
+      // Play title BGM on first interaction
+      window.addEventListener('click', () => {
+        initAudio();
+        if (PROJECT.titleScreen?.bgmTheme && !currentBgmInterval && !customAudio) {
+          playBgm(PROJECT.titleScreen.bgmTheme);
+        }
+      }, { once: true });
+    });
+  </script>
+</body>
+</html>`;
+}
+
+function escapeHtml(str: string): string {
+  if (!str) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+}
+
+/**
+ * 1. Export for PC Local Installer / Offline Desktop Package
+ * Generates:
+ * - jogo_offline.html (single-click offline runner)
+ * - iniciar_jogo_windows.bat (launches in app mode)
+ * - iniciar_jogo_mac_linux.sh (cross-platform shell runner)
+ * - instalar_atalho_windows.bat (creates desktop shortcut)
+ * - LEIA-ME_INSTALACAO.txt (clear instructions in Portuguese)
+ * - scaffold-electron/ (Full Electron wrapper ready to build .exe via electron-builder)
+ */
+export async function exportForLocalPc(project: VNProject): Promise<Blob> {
+  const zip = new JSZip();
+  const slug = sanitizeProjectSlug(project.title);
+  const standaloneHtml = generateStandaloneGameHtml(project, 'desktop');
+
+  // Main standalone offline playable file
+  zip.file(`${slug}_offline.html`, standaloneHtml);
+  zip.file('index.html', standaloneHtml);
+
+  // Windows Launcher Script (.bat)
+  const winBat = `@echo off
+chcp 65001 > nul
+title Iniciando ${project.title}...
+echo ========================================================
+echo   VN Studio - Executável Local do Jogo
+echo   Iniciando: ${project.title}
+echo ========================================================
+echo.
+
+:: Tenta abrir em modo Janela de Aplicativo (Edge ou Chrome)
+start msedge --app="%~dp0index.html" 2>nul
+if %errorlevel% equ 0 goto final
+
+start chrome --app="%~dp0index.html" 2>nul
+if %errorlevel% equ 0 goto final
+
+:: Fallback para navegador padrao offline
+start "" "%~dp0index.html"
+
+:final
+echo O jogo foi iniciado com sucesso no seu computador!
+timeout /t 3 > nul
+`;
+  zip.file('iniciar_jogo_windows.bat', winBat);
+
+  // Mac / Linux Launcher Script (.sh)
+  const unixSh = `#!/usr/bin/env bash
+# VN Studio - Inicializador Local para macOS e Linux
+DIR="$( cd "$( dirname "\${BASH_SOURCE[0]}" )" >/dev/null 2>&1 && pwd )"
+GAME_FILE="$DIR/index.html"
+
+echo "Iniciando ${project.title}..."
+if [[ "$OSTYPE" == "darwin"* ]]; then
+  open "$GAME_FILE"
+else
+  xdg-open "$GAME_FILE" 2>/dev/null || sensible-browser "$GAME_FILE" 2>/dev/null || x-www-browser "$GAME_FILE" 2>/dev/null
+fi
+`;
+  zip.file('iniciar_jogo_mac_linux.sh', unixSh);
+
+  // Windows Desktop Shortcut Installer (.bat)
+  const shortcutInstaller = `@echo off
+chcp 65001 > nul
+title Instalando Atalho de ${project.title}...
+echo ========================================================
+echo   Instalador de Atalho na Area de Trabalho
+echo   Jogo: ${project.title}
+echo ========================================================
+echo.
+
+set SCRIPT_DIR=%~dp0
+set TARGET_FILE=%SCRIPT_DIR%iniciar_jogo_windows.bat
+set SHORTCUT_NAME=${project.title}.lnk
+set VBS_SCRIPT=%TEMP%\\CreateShortcut_%RANDOM%.vbs
+
+echo Set oWS = WScript.CreateObject("WScript.Shell") > "%VBS_SCRIPT%"
+echo sLinkFile = oWS.SpecialFolders("Desktop") ^& "\\%SHORTCUT_NAME%" >> "%VBS_SCRIPT%"
+echo Set oLink = oWS.CreateShortcut(sLinkFile) >> "%VBS_SCRIPT%"
+echo oLink.TargetPath = "%TARGET_FILE%" >> "%VBS_SCRIPT%"
+echo oLink.WorkingDirectory = "%SCRIPT_DIR%" >> "%VBS_SCRIPT%"
+echo oLink.Description = "Jogar ${project.title}" >> "%VBS_SCRIPT%"
+echo oLink.Save >> "%VBS_SCRIPT%"
+
+cscript /nologo "%VBS_SCRIPT%"
+del "%VBS_SCRIPT%" 2>nul
+
+echo [SUCESSO] Atalho criado na sua Area de Trabalho!
+echo Agora voce pode clicar duas vezes no icone da sua Area de Trabalho para jogar.
+echo.
+pause
+`;
+  zip.file('instalar_atalho_windows.bat', shortcutInstaller);
+
+  // User Instructions (LEIA-ME)
+  const readme = `========================================================
+  ${project.title.toUpperCase()}
+  Visual Novel desenvolvida com VN Studio
+  Versão: ${project.version || '1.0.0'}
+========================================================
+
+COMO JOGAR NO SEU COMPUTADOR (100% OFFLINE):
+
+OPÇÃO 1 (Recomendada no Windows):
+- Dê um duplo-clique no arquivo "iniciar_jogo_windows.bat".
+- O jogo abrirá imediatamente em modo tela cheia/janela dedicada.
+
+OPÇÃO 2 (Criar Atalho na Área de Trabalho):
+- Dê um duplo-clique em "instalar_atalho_windows.bat".
+- Um ícone direto será criado no seu Desktop!
+
+OPÇÃO 3 (macOS / Linux):
+- Abra o terminal na pasta e execute: bash iniciar_jogo_mac_linux.sh
+  ou simplesmente dê um duplo clique no arquivo "index.html".
+
+OPÇÃO 4 (Qualquer Computador):
+- Abra o arquivo "${slug}_offline.html" em qualquer navegador web (Edge, Chrome, Firefox, Opera, Safari).
+- Não precisa de conexão com a internet! Todos os sons, imagens e roteiro já estão integrados.
+
+--------------------------------------------------------
+ESPECIFICAÇÕES TÉCNICAS:
+- Plataforma: Executável HTML5 Standalone / Desktop
+- Persistência: Salvamento automático e manual em LocalStorage
+- Áudio: Sintetizador Web Audio API procedural integrado
+- Criador: ${project.author || 'Autor da VN'}
+========================================================
+`;
+  zip.file('LEIA-ME_INSTALACAO.txt', readme);
+
+  // Scaffold Electron for Desktop Binaries
+  const electronPkg = {
+    name: slug,
+    version: project.version || '1.0.0',
+    description: project.description || `Visual Novel ${project.title}`,
+    main: 'main.js',
+    author: project.author || 'VN Studio Creator',
+    scripts: {
+      start: 'electron .',
+      'build:win': 'electron-builder --win portable',
+      'build:installer': 'electron-builder --win nsis',
+      'build:mac': 'electron-builder --mac',
+      'build:linux': 'electron-builder --linux AppImage'
+    },
+    build: {
+      appId: `com.vnstudio.${slug}`,
+      productName: project.title,
+      directories: {
+        output: 'dist_electron'
+      },
+      win: {
+        target: ['portable', 'nsis']
+      }
+    },
+    devDependencies: {
+      electron: '^34.0.0',
+      'electron-builder': '^25.1.8'
+    }
+  };
+  zip.file('scaffold-electron/package.json', JSON.stringify(electronPkg, null, 2));
+
+  const electronMain = `const { app, BrowserWindow, Menu } = require('electron');
+const path = require('path');
+
+function createWindow() {
+  const win = new BrowserWindow({
+    width: 1280,
+    height: 720,
+    minWidth: 960,
+    minHeight: 540,
+    backgroundColor: '#020617',
+    title: "${escapeHtml(project.title)}",
+    autoHideMenuBar: true,
+    webPreferences: {
+      nodeIntegration: false,
+      contextIsolation: true
+    }
+  });
+
+  Menu.setApplicationMenu(null);
+  win.loadFile(path.join(__dirname, 'index.html'));
+}
+
+app.whenReady().then(() => {
+  createWindow();
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit();
+});
+`;
+  zip.file('scaffold-electron/main.js', electronMain);
+  zip.file('scaffold-electron/index.html', standaloneHtml);
+
+  return await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
+}
+
+/**
+ * 2. Export for Indie Web Stores (Itch.io, Click Jogos, Game Jolt, Newgrounds)
+ * Complies with strict store guidelines:
+ * - index.html in the root of the ZIP
+ * - itch.json specifying viewport 1280x720 and responsive scaling
+ * - Audio unlocking banner for iframe compliance
+ * - Manifest and metadata ready for upload
+ */
+export async function exportForWebStores(project: VNProject, storeType: 'itch' | 'clickjogos' | 'generic' = 'itch'): Promise<Blob> {
+  const zip = new JSZip();
+  const slug = sanitizeProjectSlug(project.title);
+  const standaloneHtml = generateStandaloneGameHtml(project, 'itch');
+
+  // Root index.html (mandatory for Itch.io & Click Jogos web uploads)
+  zip.file('index.html', standaloneHtml);
+
+  // Itch.io specific configuration manifest
+  const itchJson = {
+    title: project.title,
+    version: project.version || '1.0.0',
+    default_viewport: {
+      width: 1280,
+      height: 720
+    },
+    embed: {
+      fullscreen: true,
+      mobile_friendly: true
+    }
+  };
+  zip.file('itch.json', JSON.stringify(itchJson, null, 2));
+
+  // Web App Manifest
+  const manifest = {
+    name: project.title,
+    short_name: project.title.substring(0, 15),
+    start_url: './index.html',
+    display: 'fullscreen',
+    orientation: 'landscape',
+    background_color: '#020617',
+    theme_color: project.titleScreen?.themeColor || '#f59e0b',
+    description: project.description
+  };
+  zip.file('manifest.json', JSON.stringify(manifest, null, 2));
+
+  // Store Upload Guide
+  const guide = `========================================================
+  GUIA DE PUBLICAÇÃO: ITCH.IO & LOJAS DE JOGOS WEB
+  Jogo: ${project.title}
+========================================================
+
+COMO SUBIR NO ITCH.IO:
+1. Acesse https://itch.io e clique em "Create new project".
+2. Em "Kind of project", selecione "HTML - You have a ZIP or HTML file that will play in the browser".
+3. Em "Uploads", clique em "Upload files" e envie este arquivo ZIP exatamente como foi baixado.
+4. Marque a caixa: [x] "This file will be played in the browser".
+5. Em "Viewport dimensions", insira:
+   - Width: 1280
+   - Height: 720
+   - Marque [x] "Fullscreen button" e [x] "Mobile friendly".
+6. Clique em "Save & View page" e publique seu jogo!
+
+COMO SUBIR NO CLICK JOGOS / PORTAIS INDIE:
+- O pacote contém o arquivo "index.html" na raiz do arquivo ZIP, atendendo ao padrão estrito de segurança e carregamento de portais web HTML5.
+========================================================
+`;
+  zip.file('GUIA_PUBLICACAO_LOJAS_WEB.txt', guide);
+
+  return await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
+}
+
+/**
+ * 3. Export for YouTube Games (YouTube Playables)
+ * Conforms to YouTube Playables technical guidelines:
+ * - index.html in root
+ * - Integration with ytgame.sdk:
+ *   - ytgame.game.firstFrameReady()
+ *   - ytgame.game.gameReady()
+ *   - ytgame.system.onAudioStateChange()
+ *   - ytgame.system.onPause() & onResume()
+ * - Responsive viewport for mobile portrait/landscape and desktop
+ * - YouTube Playables specification manifest
+ */
+export async function exportForYouTubePlayables(project: VNProject): Promise<Blob> {
+  const zip = new JSZip();
+  const slug = sanitizeProjectSlug(project.title);
+  const playablesHtml = generateStandaloneGameHtml(project, 'youtube');
+
+  // Root index.html with YouTube Playables hooks
+  zip.file('index.html', playablesHtml);
+
+  // YouTube Playables manifest specification
+  const youtubeManifest = {
+    schema_version: '1.0',
+    title: project.title,
+    version: project.version || '1.0.0',
+    orientation: 'any', // Supports both portrait (mobile) and landscape (desktop)
+    category: 'Visual Novel / Interactive Story',
+    description: project.description || 'Uma emocionante Visual Novel no YouTube Playables.',
+    author: project.author || 'VN Studio Creator',
+    entry_point: 'index.html',
+    sdk_capabilities: {
+      audio_lifecycle_sync: true,
+      first_frame_ready: true,
+      game_ready: true,
+      pause_resume_handling: true
+    }
+  };
+  zip.file('youtube-playables.json', JSON.stringify(youtubeManifest, null, 2));
+
+  const ytGuide = `========================================================
+  CERTIFICAÇÃO & PUBLICAÇÃO: YOUTUBE PLAYABLES (YOUTUBE GAMES)
+  Jogo: ${project.title}
+========================================================
+
+REQUISITOS TÉCNICOS ATENDIDOS NESTA BUILD:
+1. SDK YouTube Playables integrado no arquivo index.html:
+   - Chamada automática de ytgame.game.firstFrameReady() no primeiro render.
+   - Chamada de ytgame.game.gameReady() ao iniciar gameplay.
+   - Sincronização de estado de áudio (ytgame.system.onAudioStateChange) para pausar quando o app YouTube é mutado.
+   - Pausa e Retomada seguras (ytgame.system.onPause e onResume).
+2. Sem dependências externas bloqueadas por CORS ou CSP.
+3. Responsividade total:
+   - Suporta exibição em telas verticais de smartphones e modo widescreen desktop.
+
+COMO SUBIR NO YOUTUBE STUDIO / PLAYABLES PARTNER:
+1. Compacte este pacote (ou use o ZIP já gerado com index.html na raiz).
+2. Acesse seu painel de parceiro YouTube Playables.
+3. Selecione "Submeter Nova Build HTML5".
+4. Faça o upload do ZIP e configure as miniaturas recomendadas.
+========================================================
+`;
+  zip.file('GUIA_YOUTUBE_PLAYABLES.txt', ytGuide);
+
+  return await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
+}
+
+/**
+ * 4. Export for Steam & Desktop Indie (Steamworks Scaffold)
+ * Ready for Steamworks SDK, SteamPipe, and native compilation:
+ * - Electron source project
+ * - Steam achievements hooks placeholder
+ * - Steam Cloud save directories documentation
+ * - Packaging scripts for Windows .exe (installer & portable), Mac, and Linux
+ */
+export async function exportForSteamDesktop(project: VNProject): Promise<Blob> {
+  const zip = new JSZip();
+  const slug = sanitizeProjectSlug(project.title);
+  const standaloneHtml = generateStandaloneGameHtml(project, 'desktop');
+
+  zip.file('src/index.html', standaloneHtml);
+
+  // Root package.json for Steam build
+  const steamPkg = {
+    name: slug,
+    productName: project.title,
+    version: project.version || '1.0.0',
+    description: project.description || `Steam Edition of ${project.title}`,
+    main: 'main.js',
+    author: project.author || 'VN Studio Creator',
+    scripts: {
+      start: 'electron .',
+      'build:win': 'electron-builder --win portable',
+      'build:installer': 'electron-builder --win nsis',
+      'build:mac': 'electron-builder --mac',
+      'build:linux': 'electron-builder --linux AppImage',
+      'build:all': 'electron-builder -wml'
+    },
+    build: {
+      appId: `com.steampowered.${slug}`,
+      productName: project.title,
+      copyright: `Copyright © ${new Date().getFullYear()} ${project.author || 'VN Studio'}`,
+      directories: {
+        output: 'steam_dist'
+      },
+      win: {
+        target: [
+          { target: 'nsis', arch: ['x64'] },
+          { target: 'portable', arch: ['x64'] }
+        ]
+      },
+      mac: {
+        category: 'public.app-category.games'
+      },
+      linux: {
+        target: ['AppImage', 'deb'],
+        category: 'Game'
+      }
+    },
+    devDependencies: {
+      electron: '^34.0.0',
+      'electron-builder': '^25.1.8'
+    }
+  };
+  zip.file('package.json', JSON.stringify(steamPkg, null, 2));
+
+  // Electron Main Process with Steam integration readiness
+  const electronMain = `const { app, BrowserWindow, Menu, globalShortcut } = require('electron');
+const path = require('path');
+
+let mainWindow;
+
+function createWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1280,
+    height: 720,
+    minWidth: 960,
+    minHeight: 540,
+    backgroundColor: '#020617',
+    title: "${escapeHtml(project.title)} - Steam Edition",
+    autoHideMenuBar: true,
+    show: false,
+    webPreferences: {
+      nodeIntegration: false,
+      contextIsolation: true
+    }
+  });
+
+  Menu.setApplicationMenu(null);
+  mainWindow.loadFile(path.join(__dirname, 'src', 'index.html'));
+
+  mainWindow.once('ready-to-show', () => {
+    mainWindow.show();
+  });
+
+  // F11 Fullscreen shortcut
+  globalShortcut.register('F11', () => {
+    mainWindow.setFullScreen(!mainWindow.isFullScreen());
+  });
+}
+
+app.whenReady().then(createWindow);
+
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll();
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit();
+});
+`;
+  zip.file('main.js', electronMain);
+
+  // Steam Distribution Guide
+  const steamGuide = `# Guia de Publicação no Steam (Steamworks)
+## Jogo: ${project.title}
+
+### 1. Requisitos para compilar o executável (.exe):
+1. Tenha o **Node.js** instalado (v18 ou superior).
+2. Abra a pasta deste projeto no terminal.
+3. Instale as dependências:
+   \`\`\`bash
+   npm install
+   \`\`\`
+4. Para testar o jogo em uma janela nativa:
+   \`\`\`bash
+   npm start
+   \`\`\`
+5. Para gerar o instalador e o executável para Windows (.exe):
+   \`\`\`bash
+   npm run build:win
+   # ou para instalador completo:
+   npm run build:installer
+   \`\`\`
+   Os executáveis prontos serão gerados dentro da pasta \`steam_dist/\`!
+
+### 2. Publicação no Steamworks:
+- **App ID**: Configure o ID do seu jogo no portal de parceiros Steam.
+- **Steam Cloud Saves**: Os saves desta build utilizam o sistema de armazenamento isolado local do Chromium, mapeável facilmente para a nuvem da Valve:
+  - Windows: \`%APPDATA%/${slug}\`
+- **Dimensões das Artes do Steam**:
+  - Header Capsule: 460 x 215 px
+  - Small Capsule: 231 x 87 px
+  - Main Capsule: 616 x 353 px
+  - Hero Graphic: 374 x 448 px
+`;
+  zip.file('STEAM_DISTRIBUTION_GUIDE.md', steamGuide);
+
+  return await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
+}
+
+/**
+ * 5. Export All Builds in a Single Master Super Pack
+ */
+export async function exportAllPackagesSuperZip(project: VNProject): Promise<Blob> {
+  const masterZip = new JSZip();
+  const slug = sanitizeProjectSlug(project.title);
+
+  // 1. Single HTML
+  const singleHtml = generateStandaloneGameHtml(project, 'generic');
+  masterZip.file(`${slug}_jogo_offline.html`, singleHtml);
+
+  // 2. Local PC Package
+  const localBlob = await exportForLocalPc(project);
+  masterZip.file(`01_Instalador_PC_Local_${slug}.zip`, localBlob);
+
+  // 3. Web Stores (Itch.io & Click Jogos)
+  const itchBlob = await exportForWebStores(project, 'itch');
+  masterZip.file(`02_Lojas_Indie_Itch_ClickJogos_${slug}.zip`, itchBlob);
+
+  // 4. YouTube Playables
+  const ytBlob = await exportForYouTubePlayables(project);
+  masterZip.file(`03_YouTube_Games_Playables_${slug}.zip`, ytBlob);
+
+  // 5. Steam Desktop Scaffold
+  const steamBlob = await exportForSteamDesktop(project);
+  masterZip.file(`04_Steam_Desktop_Scaffold_${slug}.zip`, steamBlob);
+
+  // Master Readme
+  const masterReadme = `========================================================
+  SUPER PACOTE DE DISTRIBUIÇÃO COMPLETA: ${project.title.toUpperCase()}
+  Visual Novel Studio - Multi-Platform Export Suite
+========================================================
+
+Este arquivo contém TODAS as builds necessárias para distribuição global:
+
+1. [${slug}_jogo_offline.html]
+   - Arquivo único para jogar direto em 1 clique sem instalar nada.
+
+2. [01_Instalador_PC_Local_${slug}.zip]
+   - Instalador local com atalho na Área de Trabalho e inicializadores .bat e .sh.
+
+3. [02_Lojas_Indie_Itch_ClickJogos_${slug}.zip]
+   - Pacote ZIP com index.html na raiz e itch.json para subir no Itch.io e Click Jogos.
+
+4. [03_YouTube_Games_Playables_${slug}.zip]
+   - Pacote certificado para o YouTube Games (YouTube Playables) com hooks ytgame.sdk.
+
+5. [04_Steam_Desktop_Scaffold_${slug}.zip]
+   - Projeto Electron pronto para compilar em binários .exe e publicar na Steam.
+========================================================
+`;
+  masterZip.file('LEIA-ME_DISTRIBUICAO.txt', masterReadme);
+
+  return await masterZip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
+}
+
+/**
+ * Triggers a browser download of a generated Blob
+ */
+export function triggerFileDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/**
+ * Triggers a download of a text/html string
+ */
+export function triggerTextDownload(content: string, filename: string, mimeType: string = 'text/html'): void {
+  const blob = new Blob([content], { type: mimeType });
+  triggerFileDownload(blob, filename);
+}

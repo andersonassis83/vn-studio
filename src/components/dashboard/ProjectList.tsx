@@ -36,7 +36,9 @@ import {
   X,
   Bot,
   ShieldCheck,
+  Package,
 } from 'lucide-react';
+import { ExportDistributionModal } from '../export/ExportDistributionModal';
 
 interface ProjectListProps {
   onOpenProject: (project: VNProject) => void;
@@ -54,6 +56,7 @@ export const ProjectList: React.FC<ProjectListProps> = ({
   const [selectedTemplate, setSelectedTemplate] = useState<'misterio' | 'romance' | 'em_branco'>('misterio');
   const [importJsonText, setImportJsonText] = useState<string>('');
   const [importFeedback, setImportFeedback] = useState<string | null>(null);
+  const [exportProject, setExportProject] = useState<VNProject | null>(null);
 
   const [currentTab, setCurrentTab] = useState<'PROJECTS' | 'ASSETS'>('PROJECTS');
 
@@ -400,6 +403,18 @@ export const ProjectList: React.FC<ProjectListProps> = ({
                       <Play className="w-3 h-3 fill-slate-950" />
                       <span>Jogar</span>
                     </button>
+
+                    <button
+                      onClick={() => {
+                        setExportProject(proj);
+                        audioEngine.playSfx('choice');
+                      }}
+                      className="px-2.5 py-1.5 text-xs font-semibold text-amber-400 bg-amber-400/10 hover:bg-amber-400/20 border border-amber-400/30 rounded-lg transition-colors flex items-center gap-1"
+                      title="Exportar para PC, Itch.io, YouTube Games e Steam"
+                    >
+                      <Package className="w-3.5 h-3.5" />
+                      <span>Exportar</span>
+                    </button>
                   </div>
 
                   <div className="flex items-center gap-1 text-slate-400">
@@ -654,6 +669,15 @@ export const ProjectList: React.FC<ProjectListProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {/* Multi-Platform Export & Distribution Modal */}
+      {exportProject && (
+        <ExportDistributionModal
+          project={exportProject}
+          onClose={() => setExportProject(null)}
+          onTestGame={() => onPlayProject(exportProject)}
+        />
       )}
     </div>
   );
