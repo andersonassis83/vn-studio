@@ -32,10 +32,12 @@ import {
   Network,
   Image as ImageIcon,
   Music,
+  MousePointer,
 } from 'lucide-react';
 import { VNCharacterOnStage, VNStageLayer, VNWeatherEffect, StagePosition } from '../../types/vn';
 import { getAssetLibrary } from '../../utils/assetLibraryStorage';
 import { AssetPickerModal, AssetPickerType } from '../assets/AssetPickerModal';
+import { HotspotPinEditor } from './HotspotPinEditor';
 
 interface ScriptEditorProps {
   project: VNProject;
@@ -376,10 +378,16 @@ export const ScriptEditor: React.FC<ScriptEditorProps> = ({
                         Final
                       </span>
                     )}
+                    {scene.mode === 'point_and_click' && (
+                      <span className="text-[10px] bg-amber-500/20 text-amber-300 border border-amber-500/30 px-1.5 py-0.2 rounded font-mono flex items-center gap-0.5">
+                        <MousePointer className="w-2.5 h-2.5" />
+                        PAC
+                      </span>
+                    )}
                     <span className="text-xs font-semibold text-slate-200 truncate">{scene.title}</span>
                   </div>
                   <div className="text-[10px] text-slate-500 font-mono mt-0.5 truncate">
-                    ID: {scene.id} · {scene.dialogues.length} falas · {scene.choices.length} opções
+                    ID: {scene.id} · {scene.mode === 'point_and_click' ? `${(scene.hotspots || []).length} pontos PAC` : `${scene.dialogues.length} falas`} · {scene.choices.length} opções
                   </div>
                 </div>
 
@@ -440,6 +448,51 @@ export const ScriptEditor: React.FC<ScriptEditorProps> = ({
                     <Award className="w-3.5 h-3.5 text-purple-400" />
                     <span>Marcar como Desfecho / Final</span>
                   </label>
+                </div>
+              </div>
+
+              {/* Scene Gameplay Mode Selector: Visual Novel vs Point and Click */}
+              <div className="p-3.5 bg-slate-950/80 rounded-xl border border-slate-800 space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
+                    <MousePointer className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Modo de Jogabilidade da Cena</span>
+                  </label>
+                  <span className="text-[11px] font-mono text-amber-400/90">
+                    {currentScene.mode === 'point_and_click' ? 'Point & Click (PAC)' : 'Visual Novel (Diálogos)'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => updateCurrentScene((p) => ({ ...p, mode: 'novel' }))}
+                    className={`py-2 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 border transition-all ${
+                      (currentScene.mode || 'novel') === 'novel'
+                        ? 'bg-amber-400 text-slate-950 border-amber-400 shadow-md ring-1 ring-amber-300'
+                        : 'bg-slate-900 text-slate-300 border-slate-700 hover:text-white'
+                    }`}
+                  >
+                    <MessageSquare className="w-4 h-4" />
+                    <div className="text-left">
+                      <div>Visual Novel</div>
+                      <div className={`text-[10px] font-normal ${currentScene.mode === 'point_and_click' ? 'text-slate-500' : 'text-slate-900'}`}>Diálogos & escolhas</div>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateCurrentScene((p) => ({ ...p, mode: 'point_and_click' }))}
+                    className={`py-2 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 border transition-all ${
+                      currentScene.mode === 'point_and_click'
+                        ? 'bg-amber-400 text-slate-950 border-amber-400 shadow-md ring-1 ring-amber-300'
+                        : 'bg-slate-900 text-slate-300 border-slate-700 hover:text-white'
+                    }`}
+                  >
+                    <MousePointer className="w-4 h-4" />
+                    <div className="text-left">
+                      <div>Point & Click (PAC)</div>
+                      <div className={`text-[10px] font-normal ${currentScene.mode === 'point_and_click' ? 'text-slate-900' : 'text-slate-500'}`}>Palco interativo & pontos</div>
+                    </div>
+                  </button>
                 </div>
               </div>
 
@@ -965,6 +1018,17 @@ export const ScriptEditor: React.FC<ScriptEditorProps> = ({
                 </div>
               )}
             </div>
+
+            {/* Point and Click Hotspot Pinpoint Editor (PAC Mode) */}
+            {currentScene.mode === 'point_and_click' && (
+              <div className="bg-slate-900 border border-amber-500/40 rounded-2xl p-6 shadow-sm">
+                <HotspotPinEditor
+                  scene={currentScene}
+                  project={project}
+                  onUpdateScene={(fields) => updateCurrentScene((p) => ({ ...p, ...fields }))}
+                />
+              </div>
+            )}
 
             {/* Dialogues Sequence Section */}
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-sm space-y-4">

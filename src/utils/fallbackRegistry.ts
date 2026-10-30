@@ -16,7 +16,11 @@ import {
   StagePosition,
   VNStageLayer,
   VNWeatherEffect,
+  VNItemRecipe,
+  VNHotspot,
+  VNHotspotAction,
 } from '../types/vn';
+import { ITEM_ARTWORKS } from './itemArtwork';
 
 // High-fidelity image assets generated for VN Studio
 export const ASSET_MANSION = '/src/assets/images/vn_mystery_mansion_1793207565747.jpg';
@@ -31,6 +35,7 @@ export const PRESET_ITEMS: VNInventoryItem[] = [
     name: 'Chave Antiga de Bronze',
     description: 'Chave pesada e ornamentada com dentes assimétricos. Encaixa em fechaduras de ferro forjado.',
     icon: 'Key',
+    imageUrl: ITEM_ARTWORKS.find((a) => a.id === 'art_key_bronze')?.svg,
     category: 'key',
     usable: true,
     useMessage: 'Você examina a chave de bronze. Há um brasão gravado na haste.',
@@ -40,6 +45,7 @@ export const PRESET_ITEMS: VNInventoryItem[] = [
     name: 'Página de Diário Rasgada',
     description: 'Um relato amarelado pelo tempo: "...as respostas repousam onde o ponteiro das horas nunca alcança."',
     icon: 'BookOpen',
+    imageUrl: ITEM_ARTWORKS.find((a) => a.id === 'art_diary_torn')?.svg,
     category: 'document',
     usable: true,
     useMessage: 'Você relê o fragmento com atenção. Uma pista crucial parece se destacar nas entrelinhas.',
@@ -49,15 +55,47 @@ export const PRESET_ITEMS: VNInventoryItem[] = [
     name: 'Lupa de Investigação',
     description: 'Lente de aumento com moldura de latão escovado. Revela marcas, impressões e arranhões discretos.',
     icon: 'Search',
+    imageUrl: ITEM_ARTWORKS.find((a) => a.id === 'art_lupa_investigacao')?.svg,
     category: 'tool',
     usable: true,
     useMessage: 'Você ergue a lupa e vasculha os arredores em busca de pistas microscópicas.',
+  },
+  {
+    id: 'item_oleo_mecanico',
+    name: 'Óleo Lubrificante',
+    description: 'Frasco de óleo fino com aplicador longo, usado para destravar mecanismos envelhecidos e engrenagens oxidadas.',
+    icon: 'FlaskConical',
+    imageUrl: ITEM_ARTWORKS.find((a) => a.id === 'art_oleo_lubrificante')?.svg,
+    category: 'tool',
+    usable: true,
+    useMessage: 'Você confere o bico aplicador do óleo. Ideal para dissolver ferrugem ou destravar trancas.',
+  },
+  {
+    id: 'item_diario_decifrado',
+    name: 'Diário Decifrado (Tinta Invisível)',
+    category: 'clue',
+    imageUrl: ITEM_ARTWORKS.find((a) => a.id === 'art_diario_decifrado')?.svg,
+    icon: 'BookOpen',
+    description: 'A lente revelou anotações secretas fluorescentes: "A combinação do cofre é 1892".',
+    usable: true,
+    useMessage: 'Você lê as anotações secretas iluminadas: O enigma da biblioteca está completamente solucionado!',
+  },
+  {
+    id: 'item_chave_mestra',
+    name: 'Chave Mestra Polida',
+    category: 'key',
+    imageUrl: ITEM_ARTWORKS.find((a) => a.id === 'art_chave_mestra')?.svg,
+    icon: 'Key',
+    description: 'A chave de bronze foi restaurada e lubrificada, girando suavemente em qualquer tranca dos Vesper.',
+    usable: true,
+    useMessage: 'A chave reluz pronta para abrir qualquer porta trancada da mansão sem esforço.',
   },
   {
     id: 'item_tonico_calmante',
     name: 'Tônico Calmante',
     description: 'Elixir aromático de ervas silvestres. Dissipa o pânico e restaura o autocontrole do protagonista.',
     icon: 'FlaskConical',
+    imageUrl: ITEM_ARTWORKS.find((a) => a.id === 'art_pocao_vitalidade')?.svg,
     category: 'consumable',
     usable: true,
     consumeOnUse: true,
@@ -69,8 +107,31 @@ export const PRESET_ITEMS: VNInventoryItem[] = [
     name: 'Pingente de Prata',
     description: 'Relíquia de família com brilho prateado suave. Pode ser oferecida para fortalecer laços ou abrir baús secretos.',
     icon: 'Gem',
+    imageUrl: ITEM_ARTWORKS.find((a) => a.id === 'art_pingente_prata')?.svg,
     category: 'collectible',
     usable: false,
+  },
+];
+
+// Preset Item Recipes / Fusions Library (Item A + Item B = Item C)
+export const PRESET_ITEM_RECIPES: VNItemRecipe[] = [
+  {
+    id: 'recipe_diario_lupa',
+    itemAId: 'item_diario_antigo',
+    itemBId: 'item_lupa_investigador',
+    resultItemId: 'item_diario_decifrado',
+    message: 'Ao focar a Lupa de Investigação sobre o Diário, você revela caracteres em tinta invisível: "A combinação é 1892"!',
+    consumeIngredients: false,
+    sfx: 'sparkle',
+  },
+  {
+    id: 'recipe_chave_oleo',
+    itemAId: 'item_chave_bronze',
+    itemBId: 'item_oleo_mecanico',
+    resultItemId: 'item_chave_mestra',
+    message: 'Você aplicou o Óleo Lubrificante na Chave de Bronze, removendo a crosta de ferrugem e criando a Chave Mestra Polida!',
+    consumeIngredients: true,
+    sfx: 'chime',
   },
 ];
 
@@ -305,11 +366,40 @@ export function validateAndRepairVNProject(raw: unknown): VNValidationReport {
             name: typeof itObj.name === 'string' && itObj.name.trim() ? itObj.name : `Item ${idx + 1}`,
             description: typeof itObj.description === 'string' ? itObj.description : 'Item do inventário.',
             icon: typeof itObj.icon === 'string' ? itObj.icon : 'Key',
+            imageUrl: typeof itObj.imageUrl === 'string' && itObj.imageUrl.trim() ? itObj.imageUrl : undefined,
             category: (itObj.category as VNInventoryItem['category']) || 'tool',
             usable: Boolean(itObj.usable),
             useMessage: typeof itObj.useMessage === 'string' ? itObj.useMessage : undefined,
             consumeOnUse: Boolean(itObj.consumeOnUse),
             variableEffectsOnUse: (itObj.variableEffectsOnUse as Record<string, number>) || undefined,
+          });
+        }
+      }
+    });
+  }
+
+  // 4c. Item Fusion Recipes validation (Item A + Item B = Item C)
+  const itemRecipes: VNItemRecipe[] = [];
+  const recipeIds = new Set<string>();
+  if (Array.isArray(obj.itemRecipes)) {
+    obj.itemRecipes.forEach((r: unknown, rIdx: number) => {
+      if (typeof r === 'object' && r !== null) {
+        const rObj = r as Record<string, unknown>;
+        const rId = typeof rObj.id === 'string' && rObj.id.trim() ? rObj.id : `recipe_${rIdx + 1}`;
+        const itemAId = typeof rObj.itemAId === 'string' ? rObj.itemAId.trim() : '';
+        const itemBId = typeof rObj.itemBId === 'string' ? rObj.itemBId.trim() : '';
+        const resultItemId = typeof rObj.resultItemId === 'string' ? rObj.resultItemId.trim() : '';
+
+        if (itemAId && itemBId && resultItemId && !recipeIds.has(rId)) {
+          recipeIds.add(rId);
+          itemRecipes.push({
+            id: rId,
+            itemAId,
+            itemBId,
+            resultItemId,
+            message: typeof rObj.message === 'string' ? rObj.message : undefined,
+            consumeIngredients: rObj.consumeIngredients !== false,
+            sfx: typeof rObj.sfx === 'string' ? rObj.sfx : 'chime',
           });
         }
       }
@@ -465,15 +555,47 @@ export function validateAndRepairVNProject(raw: unknown): VNValidationReport {
           });
         }
 
+        // Point and Click (PAC) mode & hotspots validation
+        const sceneMode: 'novel' | 'point_and_click' = sObj.mode === 'point_and_click' ? 'point_and_click' : 'novel';
+        const hotspots: VNHotspot[] = [];
+        if (Array.isArray(sObj.hotspots)) {
+          sObj.hotspots.forEach((hItem: unknown, hIdx: number) => {
+            if (typeof hItem === 'object' && hItem !== null) {
+              const hObj = hItem as Record<string, unknown>;
+              const hId = typeof hObj.id === 'string' && hObj.id.trim() ? hObj.id : `hotspot_${sId}_${hIdx + 1}`;
+              hotspots.push({
+                id: hId,
+                title: typeof hObj.title === 'string' && hObj.title.trim() ? hObj.title : `Ponto ${hIdx + 1}`,
+                x: typeof hObj.x === 'number' ? Math.max(0, Math.min(100, hObj.x)) : 50,
+                y: typeof hObj.y === 'number' ? Math.max(0, Math.min(100, hObj.y)) : 50,
+                radius: typeof hObj.radius === 'number' ? hObj.radius : 36,
+                actionType: (hObj.actionType as VNHotspotAction) || 'inspect_dialogue',
+                customDialogueText: typeof hObj.customDialogueText === 'string' ? hObj.customDialogueText : undefined,
+                speaker: typeof hObj.speaker === 'string' ? hObj.speaker : undefined,
+                targetSceneId: typeof hObj.targetSceneId === 'string' ? hObj.targetSceneId : undefined,
+                itemRewardId: typeof hObj.itemRewardId === 'string' ? hObj.itemRewardId : undefined,
+                consumedOnce: Boolean(hObj.consumedOnce),
+                variableEffects: (hObj.variableEffects as Record<string, number>) || undefined,
+                requiredItemId: typeof hObj.requiredItemId === 'string' && hObj.requiredItemId.trim() ? hObj.requiredItemId : undefined,
+                requiredItemFailedMessage: typeof hObj.requiredItemFailedMessage === 'string' ? hObj.requiredItemFailedMessage : undefined,
+                sfx: typeof hObj.sfx === 'string' ? hObj.sfx : undefined,
+                hintIcon: typeof hObj.hintIcon === 'string' ? hObj.hintIcon : undefined,
+              });
+            }
+          });
+        }
+
         scenes.push({
           id: sId,
           title: typeof sObj.title === 'string' && sObj.title.trim() ? sObj.title : `Cena ${sIdx + 1}`,
+          mode: sceneMode,
           background: bg,
           backgroundType: (sObj.backgroundType as VNScene['backgroundType']) || 'image',
           bgmTheme: typeof sObj.bgmTheme === 'string' ? sObj.bgmTheme : 'theme_mystery',
           weatherEffect: (sObj.weatherEffect as VNWeatherEffect) || 'none',
           charactersOnStage,
           customLayers,
+          hotspots,
           dialogues,
           choices,
           nextSceneId: typeof sObj.nextSceneId === 'string' ? sObj.nextSceneId : undefined,
@@ -600,6 +722,7 @@ export function validateAndRepairVNProject(raw: unknown): VNValidationReport {
     titleScreen,
     variables,
     items,
+    itemRecipes,
     scenes,
     endings,
     settings,
@@ -652,7 +775,8 @@ export function createMinimalFallbackProject(title: string): VNProject {
         color: '#f97316',
       },
     ],
-    items: PRESET_ITEMS.slice(0, 3),
+    items: PRESET_ITEMS.slice(0, 4),
+    itemRecipes: PRESET_ITEM_RECIPES.slice(0, 1),
     scenes: [
       {
         id: 'cena_1',

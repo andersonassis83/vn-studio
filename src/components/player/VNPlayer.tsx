@@ -13,6 +13,7 @@ import {
   VNSaveState,
   VNEnding,
   VNInventoryItem,
+  VNHotspot,
 } from '../../types/vn';
 import { audioEngine } from '../../utils/audioEngine';
 import {
@@ -51,6 +52,7 @@ import {
   Minimize2,
   CloudRain,
   Users,
+  MousePointer,
 } from 'lucide-react';
 import { WeatherLayer } from './WeatherLayer';
 import { StageLayerRenderer } from './StageLayerRenderer';
@@ -93,6 +95,16 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
   const [isMuted, setIsMuted] = useState<boolean>(audioEngine.getIsMuted());
   const [stageAspectMode, setStageAspectMode] = useState<'fluid' | 'cinema'>('fluid');
 
+  // Point and Click (PAC) state
+  const [triggeredHotspots, setTriggeredHotspots] = useState<string[]>([]);
+  const [activeObservation, setActiveObservation] = useState<{
+    title: string;
+    speaker?: string;
+    text: string;
+    targetSceneId?: string;
+  } | null>(null);
+  const [pacDialogueDismissed, setPacDialogueDismissed] = useState<boolean>(false);
+
   // Settings
   const [settings, setSettings] = useState({
     textSpeed: project.settings?.textSpeed || 25,
@@ -110,6 +122,14 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
   const currentScene: VNScene | undefined = useMemo(() => {
     return project.scenes.find((s) => s.id === currentSceneId) || project.scenes[0];
   }, [project.scenes, currentSceneId]);
+
+  const isPacMode = currentScene?.mode === 'point_and_click';
+
+  // Reset PAC observations on scene change
+  useEffect(() => {
+    setActiveObservation(null);
+    setPacDialogueDismissed(false);
+  }, [currentSceneId]);
 
   // Current dialogue lookup
   const currentDialogue: VNDialogue | undefined = useMemo(() => {
@@ -138,6 +158,9 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
     const freshVars = initVariables();
     setVariables(freshVars);
     setInventory([]);
+    setTriggeredHotspots([]);
+    setActiveObservation(null);
+    setPacDialogueDismissed(false);
     setCurrentSceneId(project.initialSceneId || project.scenes[0]?.id || '');
     setDialogueIndex(0);
     setHistory([]);
@@ -164,6 +187,128 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
 
     setFloatingNotification(item.useMessage || `Você utilizou ${item.name}!`);
     setTimeout(() => setFloatingNotification(null), 3500);
+  };
+
+  // Combine / Fuse Items (Drag and Drop in Inventory)
+  const handleCombineItems = (itemAId: string, itemBId: string) => {
+    const recipes = project.itemRecipes || [];
+    const recipe = recipes.find(
+      (r) =>
+        (r.itemAId === itemAId && r.itemBId === itemBId) ||
+        (r.itemAId === itemBId && r.itemBId === itemAId)
+    );
+
+    const catalog = project.items || [];
+    const itemA = catalog.find((i) => i.id === itemAId);
+    const itemB = catalog.find((i) => i.id === itemBId);
+
+    if (recipe) {
+      const resultItem = catalog.find((i) => i.id === recipe.resultItemId);
+      const sfx = (recipe.sfx as any) || 'sparkle';
+      audioEngine.playSfx(sfx);
+
+      setInventory((prev) => {
+        let next = [...prev];
+        if (recipe.consumeIngredients !== false) {
+          next = next.filter((id) => id !== itemAId && id !== itemBId);
+        }
+        if (!next.includes(recipe.resultItemId)) {
+          next.push(recipe.resultItemId);
+        }
+        return next;
+      });
+
+      const msg =
+        recipe.message ||
+        `✦ Fusão Realizada: ${itemA?.name || itemAId} + ${itemB?.name || itemBId} ➔ ${resultItem?.name || recipe.resultItemId}!`;
+      setFloatingNotification(msg);
+      setTimeout(() => setFloatingNotification(null), 4500);
+    } else {
+      audioEngine.playSfx('warning');
+      setFloatingNotification(
+        `Não é possível combinar "${itemA?.name || itemAId}" com "${itemB?.name || itemBId}".`
+      );
+      setTimeout(() => setFloatingNotification(null), 3000);
+    }
+  };
+
+  // Point and Click (PAC) Hotspot Interaction Handler
+  const handleTriggerHotspot = (hotspot: VNHotspot) => {
+    // 1. Check required item lock
+    if (hotspot.requiredItemId && !inventory.includes(hotspot.requiredItemId)) {
+      audioEngine.playSfx('warning');
+      const reqItem = (project.items || []).find((i) => i.id === hotspot.requiredItemId);
+      setFloatingNotification(
+        hotspot.requiredItemFailedMessage ||
+          `Trancado! Requer: ${reqItem?.name || 'Item Especial'}`
+      );
+      setTimeout(() => setFloatingNotification(null), 3500);
+      return;
+    }
+
+    // 2. Play sound effect
+    const sfxName =
+      (hotspot.sfx as any) ||
+      (hotspot.actionType === 'change_scene'
+        ? 'gate_creak'
+        : hotspot.actionType === 'collect_item'
+        ? 'chime'
+        : 'click');
+    audioEngine.playSfx(sfxName);
+
+    // 3. Item reward
+    if (hotspot.itemRewardId && !inventory.includes(hotspot.itemRewardId)) {
+      setInventory((prev) => [...prev, hotspot.itemRewardId!]);
+      const rewardItem = (project.items || []).find((i) => i.id === hotspot.itemRewardId);
+      setFloatingNotification(`✦ Item Encontrado: ${rewardItem?.name || hotspot.itemRewardId}!`);
+      setTimeout(() => setFloatingNotification(null), 4000);
+    }
+
+    // 4. Variables modification (+/-)
+    if (hotspot.variableEffects) {
+      const changes: string[] = [];
+      setVariables((prev) => {
+        const next = { ...prev };
+        Object.entries(hotspot.variableEffects!).forEach(([key, delta]) => {
+          const current = next[key] ?? 0;
+          next[key] = current + delta;
+          const varDef = project.variables.find((v) => v.key === key);
+          const sign = delta > 0 ? `+${delta}` : `${delta}`;
+          changes.push(`${sign} ${varDef?.name || key}`);
+        });
+        return next;
+      });
+
+      if (changes.length > 0 && !hotspot.itemRewardId) {
+        setFloatingNotification(changes.join('  ·  '));
+        setTimeout(() => setFloatingNotification(null), 3500);
+      }
+    }
+
+    // 5. Consumed once
+    if (hotspot.consumedOnce) {
+      setTriggeredHotspots((prev) => [...prev, hotspot.id]);
+    }
+
+    // 6. Observation dialogue speech or direct transition
+    if (hotspot.customDialogueText) {
+      setActiveObservation({
+        title: hotspot.title,
+        speaker: hotspot.speaker || currentDialogue?.speaker || 'Arthur',
+        text: hotspot.customDialogueText,
+        targetSceneId: hotspot.targetSceneId,
+      });
+
+      setHistory((prev) => [
+        ...prev,
+        {
+          speaker: hotspot.speaker || hotspot.title,
+          text: hotspot.customDialogueText!,
+        },
+      ]);
+    } else if (hotspot.targetSceneId) {
+      transitionToScene(hotspot.targetSceneId);
+    }
   };
 
   // Stop BGM when unmounting VNPlayer
@@ -292,6 +437,12 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
 
     if (!isEndOfDialogues) {
       setDialogueIndex((prev) => prev + 1);
+      return;
+    }
+
+    // In Point and Click mode, reaching end of dialogues unlocks stage exploration
+    if (isPacMode) {
+      setPacDialogueDismissed(true);
       return;
     }
 
@@ -475,6 +626,7 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
       dialogueIndex,
       variables,
       inventory,
+      triggeredHotspots,
       history,
       playTimeSeconds: 0,
     };
@@ -501,6 +653,9 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
     setDialogueIndex(slot.dialogueIndex);
     setVariables(slot.variables || {});
     setInventory(slot.inventory || []);
+    setTriggeredHotspots(slot.triggeredHotspots || []);
+    setActiveObservation(null);
+    setPacDialogueDismissed(false);
     setHistory(slot.history || []);
     setViewMode('PLAYING');
     setFloatingNotification(`Carregado: ${slot.sceneTitle}`);
@@ -780,7 +935,7 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
           stageAspectMode === 'cinema'
             ? 'max-w-6xl max-h-[92vh] aspect-[16/9] rounded-2xl border border-slate-800 shadow-[0_0_60px_rgba(0,0,0,0.9)] my-auto'
             : 'max-w-none max-h-none rounded-none border-0'
-        }`}
+        } ${isPacMode ? 'cursor-pointer' : ''}`}
       >
         {/* Layer 0: Background Base Graphic (Image / GIF / Video) */}
         <div className="absolute inset-0 z-0 overflow-hidden">
@@ -827,11 +982,104 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
           />
         )}
 
+        {/* Layer 4: Interactive Point & Click Hotspots (PAC Mode) */}
+        {isPacMode && !isUiHidden && (
+          <div className="absolute inset-0 z-20 pointer-events-auto">
+            {(currentScene?.hotspots || []).map((hotspot) => {
+              // If already triggered and consumed once, don't render
+              if (hotspot.consumedOnce && triggeredHotspots.includes(hotspot.id)) {
+                return null;
+              }
+
+              const radiusPx = hotspot.radius || 36;
+
+              return (
+                <div
+                  key={hotspot.id}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleTriggerHotspot(hotspot);
+                  }}
+                  style={{
+                    left: `${hotspot.x}%`,
+                    top: `${hotspot.y}%`,
+                    width: `${radiusPx * 2}px`,
+                    height: `${radiusPx * 2}px`,
+                  }}
+                  className="absolute -translate-x-1/2 -translate-y-1/2 rounded-full cursor-pointer group flex items-center justify-center select-none"
+                  title={hotspot.title}
+                >
+                  {/* Glowing Circle appearing smoothly on hover and disappearing on leave */}
+                  <div
+                    className="absolute inset-0 rounded-full border-2 border-amber-300 bg-amber-400/25 shadow-[0_0_28px_rgba(251,191,36,0.95),inset_0_0_12px_rgba(251,191,36,0.6)] opacity-0 scale-75 group-hover:opacity-100 group-hover:scale-100 transition-all duration-300 ease-out pointer-events-none flex items-center justify-center"
+                  >
+                    {/* Pulsing beacon dot */}
+                    <div className="w-2.5 h-2.5 rounded-full bg-amber-300 shadow-[0_0_8px_rgba(251,191,36,1)] animate-ping" />
+
+                    {/* Hover Title Tooltip */}
+                    <div className="absolute -top-9 left-1/2 -translate-x-1/2 bg-slate-950/95 border border-amber-400/80 text-amber-300 px-2.5 py-1 rounded-md text-[11px] font-semibold tracking-wide whitespace-nowrap shadow-2xl flex items-center gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none z-30">
+                      <Sparkles className="w-3 h-3 text-amber-400" />
+                      <span>{hotspot.title}</span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
         {/* Floating Variable Change Notification */}
         {floatingNotification && (
           <div className="absolute top-20 left-1/2 -translate-x-1/2 z-50 animate-bounce bg-slate-900/95 border border-amber-500/50 text-amber-300 px-5 py-2.5 rounded-full shadow-2xl text-xs font-semibold tracking-wide backdrop-blur-md flex items-center gap-2">
             <Sparkles className="w-4 h-4 text-amber-400" />
             <span>{floatingNotification}</span>
+          </div>
+        )}
+
+        {/* Floating PAC Observation / Inspection Speech Modal */}
+        {activeObservation && (
+          <div className="absolute bottom-24 left-1/2 -translate-x-1/2 z-40 w-full max-w-xl px-4 animate-fadeIn">
+            <div className="bg-slate-900/95 border-2 border-amber-500/80 rounded-2xl p-5 shadow-[0_0_40px_rgba(0,0,0,0.9)] backdrop-blur-md relative">
+              <div className="absolute -top-3.5 left-5 bg-amber-500 text-slate-950 font-bold px-3 py-0.5 rounded-full text-xs uppercase tracking-wider shadow-md flex items-center gap-1.5">
+                <Sparkles className="w-3 h-3" />
+                <span>{activeObservation.speaker || activeObservation.title}</span>
+              </div>
+
+              <div className="mt-1 space-y-3">
+                <p className="text-base text-slate-100 leading-relaxed font-normal">
+                  {activeObservation.text}
+                </p>
+
+                <div className="flex items-center justify-between pt-2 border-t border-slate-800 text-xs">
+                  <span className="text-[11px] text-slate-400">
+                    Ponto Inspecionado: <strong className="text-amber-300">{activeObservation.title}</strong>
+                  </span>
+
+                  <div className="flex items-center gap-2">
+                    {activeObservation.targetSceneId ? (
+                      <button
+                        onClick={() => {
+                          const target = activeObservation.targetSceneId!;
+                          setActiveObservation(null);
+                          transitionToScene(target);
+                        }}
+                        className="py-1.5 px-3.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs rounded-xl transition-colors flex items-center gap-1.5 shadow-md"
+                      >
+                        <span>Acessar Passagem</span>
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                    ) : (
+                      <button
+                        onClick={() => setActiveObservation(null)}
+                        className="py-1.5 px-3.5 bg-slate-800 hover:bg-slate-700 text-white font-medium text-xs rounded-xl transition-colors"
+                      >
+                        Entendido
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
         )}
 
@@ -856,6 +1104,12 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
                     <span className="hidden sm:inline-flex items-center gap-1 text-[10px] text-sky-300 bg-sky-950/60 border border-sky-800/40 px-1.5 py-0.2 rounded font-mono capitalize">
                       <CloudRain className="w-3 h-3 text-sky-400" />
                       <span>{currentScene.weatherEffect}</span>
+                    </span>
+                  )}
+                  {isPacMode && (
+                    <span className="inline-flex items-center gap-1 text-[10px] text-amber-300 bg-amber-950/70 border border-amber-500/40 px-1.5 py-0.2 rounded font-mono">
+                      <MousePointer className="w-3 h-3 text-amber-400" />
+                      <span>Point & Click</span>
                     </span>
                   )}
                 </div>
@@ -975,11 +1229,11 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
       {/* Bottom Area: Choices and Dialogue Box */}
       {!isUiHidden && (
         <div className="relative z-30 max-w-4xl w-full mx-auto px-4 pb-6 pt-2 flex flex-col gap-3">
-          {/* Choices Overlay (Appears when at the end of dialogues and choices exist) */}
-          {isEndOfDialogues && currentScene?.choices && currentScene.choices.length > 0 && (
+          {/* Choices Overlay (Appears when at the end of dialogues or in PAC mode when choices exist) */}
+          {((isEndOfDialogues || (isPacMode && pacDialogueDismissed)) && currentScene?.choices && currentScene.choices.length > 0) && (
             <div className="flex flex-col gap-2.5 animate-fadeIn mb-2">
               <div className="text-center text-xs font-semibold tracking-wider uppercase text-amber-400 drop-shadow">
-                Faça sua escolha para prosseguir
+                {isPacMode ? 'Caminhos & Ações Disponíveis' : 'Faça sua escolha para prosseguir'}
               </div>
               <div className="grid grid-cols-1 gap-2.5">
                 {currentScene.choices.map((choice) => {
@@ -1047,39 +1301,72 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
             </div>
           )}
 
-          {/* Main Dialogue Box */}
-          <div
-            onClick={handleAdvanceDialogue}
-            className="group cursor-pointer relative bg-slate-900/95 hover:bg-slate-900 border border-slate-700/80 hover:border-slate-600 rounded-2xl p-5 sm:p-6 shadow-2xl backdrop-blur-md transition-colors"
-          >
-            {/* Speaker Nameplate */}
-            {currentDialogue?.speaker && (
-              <div className="absolute -top-3.5 left-6 bg-amber-500 text-slate-950 font-bold px-4 py-0.5 rounded-full text-xs tracking-wide uppercase shadow-md flex items-center gap-1.5">
-                <span>{currentDialogue.speaker}</span>
-                {currentDialogue.expression && (
-                  <span className="text-[10px] font-normal opacity-80">({currentDialogue.expression})</span>
-                )}
+          {/* If in PAC mode and dialogue is dismissed: show minimal floating helper bar */}
+          {isPacMode && pacDialogueDismissed ? (
+            <div className="flex items-center justify-between bg-slate-950/90 border border-slate-800/80 px-4 py-2.5 rounded-xl backdrop-blur-md shadow-lg text-xs">
+              <div className="flex items-center gap-2 text-amber-300 font-medium">
+                <MousePointer className="w-3.5 h-3.5 text-amber-400 animate-pulse" />
+                <span>Modo Point & Click: Passe o cursor sobre o cenário para encontrar pontos interativos.</span>
               </div>
-            )}
+              {currentDialogue && (
+                <button
+                  onClick={() => setPacDialogueDismissed(false)}
+                  className="text-[11px] font-semibold text-slate-300 hover:text-white bg-slate-900 hover:bg-slate-800 px-3 py-1 rounded-lg transition-colors border border-slate-700"
+                >
+                  Ver Fala Inicial
+                </button>
+              )}
+            </div>
+          ) : (
+            /* Main Dialogue Box */
+            <div
+              onClick={handleAdvanceDialogue}
+              className="group cursor-pointer relative bg-slate-900/95 hover:bg-slate-900 border border-slate-700/80 hover:border-slate-600 rounded-2xl p-5 sm:p-6 shadow-2xl backdrop-blur-md transition-colors"
+            >
+              {/* Speaker Nameplate */}
+              {currentDialogue?.speaker && (
+                <div className="absolute -top-3.5 left-6 bg-amber-500 text-slate-950 font-bold px-4 py-0.5 rounded-full text-xs tracking-wide uppercase shadow-md flex items-center gap-1.5">
+                  <span>{currentDialogue.speaker}</span>
+                  {currentDialogue.expression && (
+                    <span className="text-[10px] font-normal opacity-80">({currentDialogue.expression})</span>
+                  )}
+                </div>
+              )}
 
-            {/* Dialogue Prose */}
-            <div className="mt-2 min-h-[4.5rem] flex flex-col justify-between">
-              <p className="text-base sm:text-lg text-slate-100 leading-relaxed font-normal">
-                {displayedText}
-                {isTyping && <span className="inline-block w-1.5 h-4 ml-1 bg-amber-400 animate-pulse" />}
-              </p>
+              {/* Dialogue Prose */}
+              <div className="mt-2 min-h-[4.5rem] flex flex-col justify-between">
+                <p className="text-base sm:text-lg text-slate-100 leading-relaxed font-normal">
+                  {displayedText}
+                  {isTyping && <span className="inline-block w-1.5 h-4 ml-1 bg-amber-400 animate-pulse" />}
+                </p>
 
-              {/* Advance Hint */}
-              <div className="flex items-center justify-between mt-3 pt-2 border-t border-slate-800/60 text-xs text-slate-400 select-none">
-                <span className="text-[11px] text-slate-400">
-                  {isEndOfDialogues && currentScene?.choices?.length ? 'Escolha uma opção acima' : 'Clique ou pressione [Espaço] para avançar'}
-                </span>
-                <span className="font-mono text-slate-400">
-                  {dialogueIndex + 1}/{currentScene?.dialogues.length || 1}
-                </span>
+                {/* Advance Hint & PAC Exploration Button */}
+                <div className="flex items-center justify-between mt-3 pt-2 border-t border-slate-800/60 text-xs text-slate-400 select-none">
+                  <span className="text-[11px] text-slate-400">
+                    {isEndOfDialogues && currentScene?.choices?.length ? 'Escolha uma opção acima' : 'Clique ou pressione [Espaço] para avançar'}
+                  </span>
+
+                  <div className="flex items-center gap-3">
+                    {isPacMode && (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setPacDialogueDismissed(true);
+                        }}
+                        className="py-1 px-3 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs rounded-lg transition-colors flex items-center gap-1 shadow-sm"
+                      >
+                        <span>Explorar Cenário (PAC)</span>
+                        <MousePointer className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <span className="font-mono text-slate-400">
+                      {dialogueIndex + 1}/{currentScene?.dialogues.length || 1}
+                    </span>
+                  </div>
+                </div>
               </div>
             </div>
-          </div>
+          )}
         </div>
       )}
 
@@ -1090,6 +1377,7 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
           inventory={inventory}
           variables={variables}
           onUseItem={handleUseItem}
+          onCombineItems={handleCombineItems}
           onOpenAttributesModal={() => setShowAttributesSheet(true)}
         />
       )}

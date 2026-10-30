@@ -10,13 +10,24 @@ export interface VNInventoryItem {
   id: string; // Unique identifier, e.g. "chave_bronze"
   name: string; // Display name, e.g. "Chave Antiga de Bronze"
   description: string; // Detailed lore description
-  icon: string; // Lucide icon key (Key, BookOpen, Compass, Search, Scroll, FlaskConical, Gem, Shield, Coins, Sparkles, etc.) or image URL
+  icon: string; // Lucide icon key (Key, BookOpen, Compass, Search, Scroll, FlaskConical, Gem, Shield, Coins, Sparkles, etc.)
+  imageUrl?: string; // Graphic image representing the item in the inventory (URL or Base64 / SVG data URI)
   category: VNItemCategory;
   quantity?: number;
   usable?: boolean; // Can be used directly from the inventory footer
   useMessage?: string; // Text notification displayed when used
   consumeOnUse?: boolean; // If true, item is removed from inventory upon usage
   variableEffectsOnUse?: Record<string, number>; // Effects on attributes when used e.g. { "sanidade": +3 }
+}
+
+export interface VNItemRecipe {
+  id: string; // Unique recipe ID
+  itemAId: string; // First ingredient item ID
+  itemBId: string; // Second ingredient item ID
+  resultItemId: string; // Resulting item ID (Item C produced by fusion)
+  message?: string; // Message shown when items are fused e.g. "Você combinou a Lupa com o Diário e descobriu um código oculto!"
+  consumeIngredients?: boolean; // If true, Item A and Item B are removed from inventory upon fusion (default: true)
+  sfx?: string; // Sound effect to play upon fusion, e.g. "chime", "sparkle", "choice"
 }
 
 export interface VNVariableCondition {
@@ -83,15 +94,38 @@ export interface VNDialogue {
   itemRewardId?: string; // Optional item acquired when this line is spoken
 }
 
+export type VNHotspotAction = 'collect_item' | 'change_scene' | 'inspect_dialogue' | 'modify_variables' | 'custom_trigger';
+
+export interface VNHotspot {
+  id: string;
+  title: string; // Display name e.g. "Quadro Torto", "Passagem Secreta", "Baú Antigo"
+  x: number; // 0 to 100 (% of stage width)
+  y: number; // 0 to 100 (% of stage height)
+  radius?: number; // Hitbox radius in pixels or % (default: 34px)
+  actionType: VNHotspotAction;
+  customDialogueText?: string; // Observation speech/text shown upon click
+  speaker?: string; // Speaker name, e.g. "Arthur" or "Narrador"
+  targetSceneId?: string; // Scene to jump to (e.g. secret passage)
+  itemRewardId?: string; // Collect item to inventory
+  consumedOnce?: boolean; // If true, hotspot disappears/deactivates after being triggered
+  variableEffects?: Record<string, number>; // Effects on attributes (+/-)
+  requiredItemId?: string; // Locked unless player holds this item
+  requiredItemFailedMessage?: string; // Message shown when locked
+  sfx?: string; // Sound effect to play, e.g. "door_creak", "chime", "click", "sparkle"
+  hintIcon?: string; // Optional icon hint (e.g. "Search", "Key", "Eye", "Sparkles")
+}
+
 export interface VNScene {
   id: string;
   title: string;
+  mode?: 'novel' | 'point_and_click'; // Scene gameplay mode: standard dialogue VN or interactive Point and Click (PAC)
   background: string; // preset ID ('mansion', 'cafe', etc.) or image URL or data URI
   backgroundType?: 'image' | 'video' | 'gif';
   bgmTheme?: string; // preset theme ID ('theme_mystery', 'theme_cafe', etc.) or audio URL
   weatherEffect?: VNWeatherEffect; // rain, snow, fog, embers, vignette
   charactersOnStage?: VNCharacterOnStage[]; // Multiple characters interacting on stage
   customLayers?: VNStageLayer[]; // Custom PNG/GIF/Video layers with alpha transparency
+  hotspots?: VNHotspot[]; // Interactive clickable points for Point and Click (PAC) mode
   dialogues: VNDialogue[];
   choices: VNChoice[];
   nextSceneId?: string; // Used if choices is empty and scene flows directly to another
@@ -158,6 +192,7 @@ export interface VNProject {
   titleScreen: VNTitleScreen;
   variables: VNVariable[];
   items?: VNInventoryItem[]; // Catalog of items that can be collected, inspected, and used
+  itemRecipes?: VNItemRecipe[]; // Fusion recipes (Item A + Item B = Item C)
   scenes: VNScene[];
   endings: VNEnding[];
   settings: VNProjectSettings;
@@ -174,6 +209,7 @@ export interface VNSaveState {
   dialogueIndex: number;
   variables: Record<string, number>;
   inventory?: string[]; // IDs of items in player's possession
+  triggeredHotspots?: string[]; // IDs of PAC hotspots already triggered
   history: Array<{ speaker: string; text: string }>;
   playTimeSeconds: number;
   thumbnail?: string;

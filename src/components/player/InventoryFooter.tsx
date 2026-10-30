@@ -1,9 +1,10 @@
 /**
  * VN Studio - Rodapé de Inventário & Atributos (Inventory Footer HUD)
- * Barra inferior interativa que exibe:
+ * Barra inferior interativa com suporte a:
  * 1. Atributos selecionados pelo admin (showInFooter: true) com contadores em tempo real
- * 2. Itens colhidos durante a história com slots interativos, inspeção detalhada e uso direto
- * 3. Atalhos para abrir mochila completa, recolher/expandir footer e visualizar atributos detalhados
+ * 2. Itens colhidos com artes gráficas e ícones nos slots
+ * 3. Fusão de itens via Drag and Drop nativo (Item A + Item B = Item C)
+ * 4. Inspeção detalhada, uso de consumíveis e mochila completa
  */
 
 import React, { useState } from 'react';
@@ -13,6 +14,7 @@ import {
   VNVariable,
 } from '../../types/vn';
 import { audioEngine } from '../../utils/audioEngine';
+import { resolveItemGraphicUrl } from '../../utils/itemArtwork';
 import {
   Package,
   Key,
@@ -35,9 +37,9 @@ import {
   Brain,
   Zap,
   Award,
-  Sparkle,
   Sliders,
-  Check,
+  Combine,
+  ArrowRight,
 } from 'lucide-react';
 
 interface InventoryFooterProps {
@@ -45,6 +47,7 @@ interface InventoryFooterProps {
   inventory: string[]; // List of item IDs currently held by player
   variables: Record<string, number>; // Current variable values in game
   onUseItem?: (item: VNInventoryItem) => void;
+  onCombineItems?: (itemAId: string, itemBId: string) => void;
   onOpenAttributesModal?: () => void;
 }
 
@@ -73,11 +76,17 @@ export const InventoryFooter: React.FC<InventoryFooterProps> = ({
   inventory,
   variables,
   onUseItem,
+  onCombineItems,
   onOpenAttributesModal,
 }) => {
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [selectedItemForInspect, setSelectedItemForInspect] = useState<VNInventoryItem | null>(null);
   const [showFullBackpackModal, setShowFullBackpackModal] = useState(false);
+  const [combiningWithItem, setCombiningWithItem] = useState<VNInventoryItem | null>(null);
+
+  // Drag and Drop State
+  const [draggedItemId, setDraggedItemId] = useState<string | null>(null);
+  const [dragOverItemId, setDragOverItemId] = useState<string | null>(null);
 
   // Filter variables that admin chose to show in footer
   const footerVariables: VNVariable[] = (project.variables || []).filter(
@@ -97,6 +106,21 @@ export const InventoryFooter: React.FC<InventoryFooterProps> = ({
     return <IconComp className={sizeClass} />;
   };
 
+  // Render item graphic or icon
+  const renderItemVisual = (item: VNInventoryItem, sizeClass = 'w-5 h-5') => {
+    const graphicUrl = resolveItemGraphicUrl(item);
+    if (graphicUrl) {
+      return (
+        <img
+          src={graphicUrl}
+          alt={item.name}
+          className={`${sizeClass} object-contain filter drop-shadow`}
+        />
+      );
+    }
+    return renderIcon(item.icon, 'Package', sizeClass);
+  };
+
   // Inspect an item
   const handleInspectItem = (item: VNInventoryItem) => {
     audioEngine.playSfx('choice');
@@ -111,6 +135,66 @@ export const InventoryFooter: React.FC<InventoryFooterProps> = ({
     }
   };
 
+  // Check if two items have a valid recipe
+  const hasFusionRecipe = (idA: string, idB: string): boolean => {
+    return (project.itemRecipes || []).some(
+      (r) =>
+        (r.itemAId === idA && r.itemBId === idB) ||
+        (r.itemAId === idB && r.itemBId === idA)
+    );
+  };
+
+  // Handle Drag Start
+  const handleDragStart = (e: React.DragEvent, item: VNInventoryItem) => {
+    e.dataTransfer.setData('text/plain', item.id);
+    e.dataTransfer.effectAllowed = 'copyMove';
+    setDraggedItemId(item.id);
+  };
+
+  const handleDragEnd = () => {
+    setDraggedItemId(null);
+    setDragOverItemId(null);
+  };
+
+  const handleDragOver = (e: React.DragEvent, item: VNInventoryItem) => {
+    e.preventDefault();
+    if (draggedItemId && draggedItemId !== item.id) {
+      e.dataTransfer.dropEffect = 'copy';
+      if (dragOverItemId !== item.id) {
+        setDragOverItemId(item.id);
+      }
+    }
+  };
+
+  const handleDragLeave = () => {
+    setDragOverItemId(null);
+  };
+
+  const handleDrop = (e: React.DragEvent, targetItem: VNInventoryItem) => {
+    e.preventDefault();
+    const sourceId = e.dataTransfer.getData('text/plain') || draggedItemId;
+    if (sourceId && sourceId !== targetItem.id) {
+      if (onCombineItems) {
+        onCombineItems(sourceId, targetItem.id);
+      }
+    }
+    setDraggedItemId(null);
+    setDragOverItemId(null);
+  };
+
+  // Manual Click-based combination (Mobile/Accessibility friendly)
+  const handleManualCombineSelect = (targetItem: VNInventoryItem) => {
+    if (!combiningWithItem) return;
+    if (combiningWithItem.id === targetItem.id) return;
+
+    if (onCombineItems) {
+      onCombineItems(combiningWithItem.id, targetItem.id);
+    }
+    setCombiningWithItem(null);
+    setSelectedItemForInspect(null);
+    setShowFullBackpackModal(false);
+  };
+
   // Collapsed Minimalist Pill
   if (isCollapsed) {
     return (
@@ -120,7 +204,7 @@ export const InventoryFooter: React.FC<InventoryFooterProps> = ({
             setIsCollapsed(false);
             audioEngine.playSfx('click');
           }}
-          className="px-3 py-1.5 bg-slate-950/90 hover:bg-slate-900 border border-amber-400/30 text-amber-300 hover:text-white rounded-full text-[11px] font-semibold backdrop-blur-md shadow-2xl flex items-center gap-2 transition-all group"
+          className="px-3.5 py-1.5 bg-slate-950/90 hover:bg-slate-900 border border-amber-400/40 text-amber-300 hover:text-white rounded-full text-[11px] font-semibold backdrop-blur-md shadow-2xl flex items-center gap-2 transition-all group"
           title="Expandir rodapé de inventário e atributos"
         >
           <Package className="w-3.5 h-3.5 text-amber-400 group-hover:scale-110 transition-transform" />
@@ -187,8 +271,8 @@ export const InventoryFooter: React.FC<InventoryFooterProps> = ({
             )}
           </div>
 
-          {/* Right Side: Inventory Item Slots */}
-          <div className="flex items-center gap-3 shrink-0 ml-auto">
+          {/* Right Side: Inventory Item Slots with Drag & Drop Fusion */}
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0 ml-auto">
             <div className="flex items-center gap-1.5 text-[11px] text-slate-400 uppercase font-bold tracking-wider shrink-0">
               <Package className="w-3.5 h-3.5 text-amber-400" />
               <span>Itens ({heldItems.length}):</span>
@@ -201,22 +285,54 @@ export const InventoryFooter: React.FC<InventoryFooterProps> = ({
                   Mochila vazia
                 </div>
               ) : (
-                heldItems.slice(0, 4).map((item) => (
-                  <button
-                    key={item.id}
-                    onClick={() => handleInspectItem(item)}
-                    className="group relative flex items-center gap-1.5 px-2.5 py-1 bg-slate-900 hover:bg-slate-850 border border-slate-800 hover:border-amber-400/60 rounded-xl text-xs text-slate-200 transition-all shadow-sm hover:shadow-amber-400/10 hover:scale-105"
-                    title={`Clique para inspecionar ${item.name}`}
-                  >
-                    <span className="text-amber-400 group-hover:scale-110 transition-transform">
-                      {renderIcon(item.icon, 'Package', 'w-3.5 h-3.5')}
-                    </span>
-                    <span className="max-w-[100px] truncate font-medium text-[11px]">{item.name}</span>
-                    {item.usable && (
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" title="Item Usável" />
-                    )}
-                  </button>
-                ))
+                heldItems.slice(0, 4).map((item) => {
+                  const isDragged = draggedItemId === item.id;
+                  const isDragOver = dragOverItemId === item.id;
+                  const canFuseWithDragged = Boolean(
+                    draggedItemId && draggedItemId !== item.id && hasFusionRecipe(draggedItemId, item.id)
+                  );
+
+                  return (
+                    <div
+                      key={item.id}
+                      draggable={true}
+                      onDragStart={(e) => handleDragStart(e, item)}
+                      onDragEnd={handleDragEnd}
+                      onDragOver={(e) => handleDragOver(e, item)}
+                      onDragLeave={handleDragLeave}
+                      onDrop={(e) => handleDrop(e, item)}
+                      onClick={() => handleInspectItem(item)}
+                      className={`group relative flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs text-slate-200 transition-all cursor-grab active:cursor-grabbing select-none ${
+                        isDragged ? 'opacity-40 scale-95 border-amber-400' : ''
+                      } ${
+                        isDragOver
+                          ? canFuseWithDragged
+                            ? 'bg-emerald-950/80 border-2 border-emerald-400 scale-105 shadow-[0_0_15px_rgba(52,211,153,0.5)]'
+                            : 'bg-amber-950/80 border-2 border-amber-400 scale-105 shadow-md'
+                          : 'bg-slate-900 hover:bg-slate-850 border border-slate-800 hover:border-amber-400/60'
+                      }`}
+                      title={`${item.name} · Arraste sobre outro item para fundir!`}
+                    >
+                      <span className="shrink-0 flex items-center justify-center">
+                        {renderItemVisual(item, 'w-4 h-4')}
+                      </span>
+                      <span className="max-w-[85px] sm:max-w-[110px] truncate font-medium text-[11px]">
+                        {item.name}
+                      </span>
+
+                      {/* Small Fusion Indicator if valid target */}
+                      {isDragOver && canFuseWithDragged && (
+                        <span className="absolute -top-3 left-1/2 -translate-x-1/2 bg-emerald-500 text-slate-950 font-bold text-[9px] px-1.5 py-0.2 rounded-full uppercase shadow">
+                          Fundir!
+                        </span>
+                      )}
+
+                      {item.usable && !isDragOver && (
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" title="Item Usável" />
+                      )}
+                    </div>
+                  );
+                })
               )}
 
               {/* View all items button if more than 4 */}
@@ -236,7 +352,7 @@ export const InventoryFooter: React.FC<InventoryFooterProps> = ({
                   audioEngine.playSfx('click');
                 }}
                 className="p-1.5 bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-white border border-slate-800 rounded-xl transition-colors ml-1"
-                title="Abrir Mochila Completa"
+                title="Abrir Mochila Completa & Fusão"
               >
                 <Package className="w-4 h-4" />
               </button>
@@ -257,7 +373,9 @@ export const InventoryFooter: React.FC<InventoryFooterProps> = ({
         </div>
       </footer>
 
-      {/* Item Detail / Inspect Modal */}
+      {/* ============================================================== */}
+      {/* ITEM DETAIL / INSPECT MODAL */}
+      {/* ============================================================== */}
       {selectedItemForInspect && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-150">
           <div className="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-md p-6 shadow-2xl relative space-y-4">
@@ -268,15 +386,15 @@ export const InventoryFooter: React.FC<InventoryFooterProps> = ({
               <X className="w-4 h-4" />
             </button>
 
-            {/* Item Artwork / Big Icon */}
+            {/* Item Artwork / Graphic */}
             <div className="flex flex-col items-center justify-center pt-2">
-              <div className="w-20 h-20 rounded-3xl bg-slate-950 border border-amber-400/40 flex items-center justify-center text-amber-400 shadow-xl mb-3">
-                {renderIcon(selectedItemForInspect.icon, 'Package', 'w-10 h-10')}
+              <div className="w-24 h-24 rounded-3xl bg-slate-950 border border-amber-400/40 p-3 flex items-center justify-center text-amber-400 shadow-2xl mb-3">
+                {renderItemVisual(selectedItemForInspect, 'w-16 h-16')}
               </div>
               <h3 className="text-base font-bold text-white text-center">
                 {selectedItemForInspect.name}
               </h3>
-              <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-slate-800 text-amber-400 font-semibold mt-1 uppercase tracking-wider">
+              <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-slate-800 text-amber-400 font-semibold mt-1 uppercase tracking-wider font-mono">
                 {selectedItemForInspect.category}
               </span>
             </div>
@@ -302,6 +420,12 @@ export const InventoryFooter: React.FC<InventoryFooterProps> = ({
               </div>
             )}
 
+            {/* Hint about Drag & Drop fusion */}
+            <div className="p-2.5 bg-amber-400/5 rounded-xl border border-amber-400/20 flex items-center gap-2 text-[11px] text-amber-300">
+              <Combine className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>Dica: Arraste este item sobre outro na barra inferior ou na mochila para fundi-los!</span>
+            </div>
+
             {/* Actions */}
             <div className="pt-2 flex items-center justify-end gap-2.5">
               <button
@@ -310,6 +434,21 @@ export const InventoryFooter: React.FC<InventoryFooterProps> = ({
               >
                 Guardar
               </button>
+
+              {/* Combine helper button for touch devices */}
+              {heldItems.length > 1 && (
+                <button
+                  onClick={() => {
+                    setCombiningWithItem(selectedItemForInspect);
+                    setSelectedItemForInspect(null);
+                    setShowFullBackpackModal(true);
+                  }}
+                  className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-400/30 text-xs font-semibold rounded-xl transition-all flex items-center gap-1.5"
+                >
+                  <Combine className="w-3.5 h-3.5" />
+                  <span>Combinar com...</span>
+                </button>
+              )}
 
               {selectedItemForInspect.usable && (
                 <button
@@ -325,7 +464,9 @@ export const InventoryFooter: React.FC<InventoryFooterProps> = ({
         </div>
       )}
 
-      {/* Full Backpack Grid Modal */}
+      {/* ============================================================== */}
+      {/* FULL BACKPACK GRID MODAL WITH DRAG & DROP FUSION */}
+      {/* ============================================================== */}
       {showFullBackpackModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md animate-in fade-in duration-150">
           <div className="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-2xl max-h-[85vh] flex flex-col shadow-2xl overflow-hidden">
@@ -338,17 +479,36 @@ export const InventoryFooter: React.FC<InventoryFooterProps> = ({
                 <div>
                   <h3 className="text-sm font-bold text-white">Mochila do Jogador</h3>
                   <p className="text-[11px] text-slate-400">
-                    Todos os itens e pistas coletados durante a história ({heldItems.length} itens)
+                    {combiningWithItem ? (
+                      <span className="text-amber-400 font-bold">
+                        Selecione outro item para combinar com &quot;{combiningWithItem.name}&quot;
+                      </span>
+                    ) : (
+                      'Arraste e solte um item sobre outro para fundir ou clique para inspecionar'
+                    )}
                   </p>
                 </div>
               </div>
 
-              <button
-                onClick={() => setShowFullBackpackModal(false)}
-                className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-2">
+                {combiningWithItem && (
+                  <button
+                    onClick={() => setCombiningWithItem(null)}
+                    className="px-2.5 py-1 text-[11px] bg-slate-800 text-slate-300 hover:text-white rounded-lg"
+                  >
+                    Cancelar Fusão
+                  </button>
+                )}
+                <button
+                  onClick={() => {
+                    setShowFullBackpackModal(false);
+                    setCombiningWithItem(null);
+                  }}
+                  className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             {/* Grid */}
@@ -360,31 +520,70 @@ export const InventoryFooter: React.FC<InventoryFooterProps> = ({
                 </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {heldItems.map((item) => (
-                    <div
-                      key={item.id}
-                      onClick={() => {
-                        setShowFullBackpackModal(false);
-                        handleInspectItem(item);
-                      }}
-                      className="p-3.5 bg-slate-950 hover:bg-slate-850 border border-slate-800 hover:border-amber-400/50 rounded-2xl flex items-center gap-3.5 cursor-pointer transition-all group"
-                    >
-                      <div className="w-12 h-12 rounded-xl bg-slate-900 border border-slate-800 group-hover:border-amber-400/40 flex items-center justify-center text-amber-400 shrink-0">
-                        {renderIcon(item.icon, 'Package', 'w-6 h-6')}
+                  {heldItems.map((item) => {
+                    const isSourceCombining = combiningWithItem?.id === item.id;
+                    const canFuseWithSource = Boolean(
+                      combiningWithItem && combiningWithItem.id !== item.id && hasFusionRecipe(combiningWithItem.id, item.id)
+                    );
+                    const isDragged = draggedItemId === item.id;
+                    const isDragOver = dragOverItemId === item.id;
+                    const canFuseWithDragged = Boolean(
+                      draggedItemId && draggedItemId !== item.id && hasFusionRecipe(draggedItemId, item.id)
+                    );
+
+                    return (
+                      <div
+                        key={item.id}
+                        draggable={!combiningWithItem}
+                        onDragStart={(e) => handleDragStart(e, item)}
+                        onDragEnd={handleDragEnd}
+                        onDragOver={(e) => handleDragOver(e, item)}
+                        onDragLeave={handleDragLeave}
+                        onDrop={(e) => handleDrop(e, item)}
+                        onClick={() => {
+                          if (combiningWithItem) {
+                            handleManualCombineSelect(item);
+                          } else {
+                            setShowFullBackpackModal(false);
+                            handleInspectItem(item);
+                          }
+                        }}
+                        className={`p-3.5 rounded-2xl flex items-center gap-3.5 cursor-pointer transition-all relative select-none ${
+                          isSourceCombining
+                            ? 'bg-amber-950/40 border-2 border-amber-400 shadow-md ring-2 ring-amber-400/20'
+                            : isDragOver
+                            ? canFuseWithDragged
+                              ? 'bg-emerald-950/80 border-2 border-emerald-400 scale-[1.02] shadow-[0_0_15px_rgba(52,211,153,0.4)]'
+                              : 'bg-amber-950/80 border-2 border-amber-400 scale-[1.02]'
+                            : canFuseWithSource
+                            ? 'bg-emerald-950/40 border-2 border-emerald-400 hover:scale-[1.02] animate-pulse'
+                            : 'bg-slate-950 hover:bg-slate-850 border border-slate-800 hover:border-amber-400/50'
+                        } ${isDragged ? 'opacity-40' : ''}`}
+                      >
+                        <div className="w-12 h-12 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-center shrink-0 p-1">
+                          {renderItemVisual(item, 'w-8 h-8')}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <h4 className="text-xs font-bold text-white group-hover:text-amber-400 transition-colors truncate">
+                            {item.name}
+                          </h4>
+                          <p className="text-[11px] text-slate-400 line-clamp-1 mt-0.5">
+                            {item.description}
+                          </p>
+                          <div className="flex items-center gap-2 mt-1">
+                            <span className="text-[9px] px-2 py-0.5 rounded-full bg-slate-900 text-slate-400 font-mono">
+                              {item.category}
+                            </span>
+                            {canFuseWithSource && (
+                              <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-emerald-500 text-slate-950 font-bold uppercase">
+                                Combinável!
+                              </span>
+                            )}
+                          </div>
+                        </div>
                       </div>
-                      <div className="min-w-0 flex-1">
-                        <h4 className="text-xs font-bold text-white group-hover:text-amber-400 transition-colors truncate">
-                          {item.name}
-                        </h4>
-                        <p className="text-[11px] text-slate-400 line-clamp-1 mt-0.5">
-                          {item.description}
-                        </p>
-                        <span className="text-[9px] px-2 py-0.5 rounded-full bg-slate-900 text-slate-400 font-mono mt-1 inline-block">
-                          {item.category}
-                        </span>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -392,10 +591,13 @@ export const InventoryFooter: React.FC<InventoryFooterProps> = ({
             {/* Footer */}
             <div className="p-4 border-t border-slate-800 bg-slate-900/60 flex items-center justify-between">
               <span className="text-xs text-slate-500">
-                Clique em qualquer item para inspecionar detalhes ou usá-lo.
+                Arraste um item sobre outro para fundir, ou clique para inspecionar.
               </span>
               <button
-                onClick={() => setShowFullBackpackModal(false)}
+                onClick={() => {
+                  setShowFullBackpackModal(false);
+                  setCombiningWithItem(null);
+                }}
                 className="px-4 py-1.5 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs font-semibold transition-colors"
               >
                 Fechar

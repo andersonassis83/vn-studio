@@ -217,6 +217,82 @@ export function generateStandaloneGameHtml(
       display: none !important;
     }
 
+    /* Point & Click (PAC) Mode Styles */
+    .pac-stage {
+      cursor: pointer !important;
+    }
+    #pac-hotspots-container {
+      position: absolute;
+      inset: 0;
+      z-index: 8;
+      pointer-events: auto;
+    }
+    .pac-hotspot {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      border-radius: 9999px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      user-select: none;
+    }
+    .pac-glow {
+      position: absolute;
+      inset: 0;
+      border-radius: 9999px;
+      border: 2px solid #fcd34d;
+      background: rgba(251, 191, 36, 0.22);
+      box-shadow: 0 0 28px rgba(251, 191, 36, 0.95), inset 0 0 12px rgba(251, 191, 36, 0.6);
+      opacity: 0;
+      transform: scale(0.75);
+      transition: all 0.3s ease-out;
+      pointer-events: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .pac-hotspot:hover .pac-glow {
+      opacity: 1;
+      transform: scale(1);
+    }
+    .pac-pulse-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 9999px;
+      background: #fcd34d;
+      box-shadow: 0 0 10px #f59e0b;
+      animation: pac-ping 1.5s cubic-bezier(0, 0, 0.2, 1) infinite;
+    }
+    .pac-tooltip {
+      position: absolute;
+      top: -34px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(2, 6, 23, 0.95);
+      border: 1px solid rgba(251, 191, 36, 0.8);
+      color: #fde68a;
+      padding: 3px 8px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.8);
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.2s ease;
+      z-index: 10;
+    }
+    .pac-hotspot:hover .pac-tooltip {
+      opacity: 1;
+    }
+    @keyframes pac-ping {
+      75%, 100% {
+        transform: scale(2.2);
+        opacity: 0;
+      }
+    }
+
     /* Inventory & Variables Footer HUD */
     #inventory-footer {
       position: absolute;
@@ -641,6 +717,9 @@ export function generateStandaloneGameHtml(
 
       <!-- Characters on Stage -->
       <div id="characters-stage"></div>
+
+      <!-- Point & Click Interactive Hotspots Layer -->
+      <div id="pac-hotspots-container"></div>
 
       <!-- Top Controls HUD -->
       <div id="hud-top-bar">
@@ -1178,6 +1257,16 @@ export function generateStandaloneGameHtml(
       // Render Custom Layers
       renderCustomLayers(scene.customLayers || []);
 
+      // Point & Click Mode support
+      const stageEl = document.getElementById('vn-stage');
+      const isPac = scene.mode === 'point_and_click';
+      if (isPac && stageEl) {
+        stageEl.classList.add('pac-stage');
+      } else if (stageEl) {
+        stageEl.classList.remove('pac-stage');
+      }
+      renderPacHotspots(scene.hotspots || [], isPac);
+
       updateInventoryFooter();
       renderDialogue();
     }
@@ -1222,6 +1311,124 @@ export function generateStandaloneGameHtml(
         }
         cont.appendChild(el);
       });
+    }
+
+    let triggeredHotspots = [];
+
+    function renderPacHotspots(hotspots, isPac) {
+      const container = document.getElementById('pac-hotspots-container');
+      if (!container) return;
+      container.innerHTML = '';
+      if (!isPac || !hotspots) return;
+
+      hotspots.forEach(h => {
+        if (h.consumedOnce && triggeredHotspots.includes(h.id)) return;
+
+        const radius = h.radius || 36;
+        const el = document.createElement('div');
+        el.className = 'pac-hotspot';
+        el.id = 'hotspot-' + h.id;
+        el.style.left = h.x + '%';
+        el.style.top = h.y + '%';
+        el.style.width = (radius * 2) + 'px';
+        el.style.height = (radius * 2) + 'px';
+        el.title = h.title;
+
+        // Inner glowing circle (Smoothly appears on hover and disappears on leave)
+        const glow = document.createElement('div');
+        glow.className = 'pac-glow';
+
+        const dot = document.createElement('div');
+        dot.className = 'pac-pulse-dot';
+        glow.appendChild(dot);
+
+        const tooltip = document.createElement('div');
+        tooltip.className = 'pac-tooltip';
+        tooltip.innerText = '✦ ' + h.title;
+
+        el.appendChild(tooltip);
+        el.appendChild(glow);
+
+        el.onclick = (e) => {
+          e.stopPropagation();
+          handleHotspotClick(h);
+        };
+
+        container.appendChild(el);
+      });
+    }
+
+    function handleHotspotClick(h) {
+      if (h.requiredItemId && !inventory.includes(h.requiredItemId)) {
+        playSfx('warning');
+        const reqItem = (PROJECT.items || []).find(i => i.id === h.requiredItemId);
+        showToast(h.requiredItemFailedMessage || ('Trancado! Requer: ' + (reqItem ? reqItem.name : 'Item Especial')));
+        return;
+      }
+
+      // SFX
+      playSfx(h.sfx || (h.actionType === 'change_scene' ? 'gate_creak' : h.actionType === 'collect_item' ? 'chime' : 'click'));
+
+      // Item reward
+      if (h.itemRewardId && !inventory.includes(h.itemRewardId)) {
+        inventory.push(h.itemRewardId);
+        const itemObj = (PROJECT.items || []).find(i => i.id === h.itemRewardId);
+        showToast('✦ Item Encontrado: ' + (itemObj ? itemObj.name : h.itemRewardId));
+        updateInventoryFooter();
+      }
+
+      // Variable effects
+      if (h.variableEffects) {
+        const changes = [];
+        Object.entries(h.variableEffects).forEach(([k, delta]) => {
+          variables[k] = (variables[k] || 0) + delta;
+          const vDef = (PROJECT.variables || []).find(v => v.key === k);
+          const sign = delta > 0 ? '+' + delta : delta;
+          changes.push(sign + ' ' + (vDef ? vDef.name : k));
+        });
+        if (changes.length > 0 && !h.itemRewardId) {
+          showToast(changes.join('  ·  '));
+        }
+        updateInventoryFooter();
+      }
+
+      // Consumed once
+      if (h.consumedOnce) {
+        triggeredHotspots.push(h.id);
+        const el = document.getElementById('hotspot-' + h.id);
+        if (el) el.remove();
+      }
+
+      // Dialogue text observation or scene transition
+      if (h.customDialogueText) {
+        showObservationDialog(h.title, h.speaker || 'Arthur', h.customDialogueText, h.targetSceneId);
+      } else if (h.targetSceneId) {
+        loadScene(h.targetSceneId);
+      }
+    }
+
+    function showObservationDialog(title, speaker, text, targetSceneId) {
+      const hud = document.getElementById('dialogue-hud');
+      document.getElementById('speaker-name').innerText = speaker || title;
+      const contentEl = document.getElementById('dialogue-content');
+      contentEl.innerText = text;
+      hud.style.display = 'flex';
+      hud.classList.remove('hud-collapsed');
+
+      const choicesCont = document.getElementById('choices-container');
+      choicesCont.innerHTML = '';
+      if (targetSceneId) {
+        choicesCont.style.display = 'flex';
+        const btn = document.createElement('button');
+        btn.className = 'choice-btn';
+        btn.innerHTML = '<span>Acessar Passagem Secreta ➔</span>';
+        btn.onclick = (e) => {
+          e.stopPropagation();
+          choicesCont.style.display = 'none';
+          loadScene(targetSceneId);
+        };
+        choicesCont.appendChild(btn);
+      }
     }
 
     function renderDialogue() {
@@ -1704,8 +1911,36 @@ export function generateStandaloneGameHtml(
             if (!item) return;
             const slot = document.createElement('div');
             slot.className = 'inv-slot';
-            slot.title = item.description || item.name;
-            slot.innerHTML = '<span>📦</span> <span>' + escapeHtml(item.name) + '</span>';
+            slot.title = item.name + ' · Arraste sobre outro item para fundir!';
+            slot.draggable = true;
+
+            const iconHtml = item.imageUrl
+              ? '<img src="' + escapeHtml(item.imageUrl) + '" style="width:16px; height:16px; object-fit:contain;" />'
+              : '<span>📦</span>';
+
+            slot.innerHTML = iconHtml + ' <span>' + escapeHtml(item.name) + '</span>';
+
+            // Drag and drop events for item fusion
+            slot.ondragstart = (e) => {
+              e.dataTransfer.setData('text/plain', item.id);
+            };
+            slot.ondragover = (e) => {
+              e.preventDefault();
+              slot.style.borderColor = '#34d399';
+              slot.style.transform = 'scale(1.05)';
+            };
+            slot.ondragleave = () => {
+              slot.style.borderColor = '';
+              slot.style.transform = '';
+            };
+            slot.ondrop = (e) => {
+              e.preventDefault();
+              slot.style.borderColor = '';
+              slot.style.transform = '';
+              const draggedId = e.dataTransfer.getData('text/plain');
+              tryFuseItems(draggedId, item.id);
+            };
+
             slot.onclick = () => inspectItem(item.id);
             itemsCont.appendChild(slot);
           });
@@ -1720,6 +1955,34 @@ export function generateStandaloneGameHtml(
       }
     }
 
+    // Try item fusion (Item A + Item B = Item C)
+    function tryFuseItems(idA, idB) {
+      if (!idA || !idB || idA === idB) return;
+      const recipes = PROJECT.itemRecipes || [];
+      const recipe = recipes.find(r => (r.itemAId === idA && r.itemBId === idB) || (r.itemAId === idB && r.itemBId === idA));
+      const itemA = (PROJECT.items || []).find(i => i.id === idA);
+      const itemB = (PROJECT.items || []).find(i => i.id === idB);
+
+      if (recipe) {
+        playSfx('choice');
+        if (recipe.consumeIngredients !== false) {
+          inventory = inventory.filter(id => id !== idA && id !== idB);
+        }
+        if (!inventory.includes(recipe.resultItemId)) {
+          inventory.push(recipe.resultItemId);
+        }
+        const resItem = (PROJECT.items || []).find(i => i.id === recipe.resultItemId);
+        const msg = recipe.message || ('✦ Fusão Concluída: ' + (itemA ? itemA.name : idA) + ' + ' + (itemB ? itemB.name : idB) + ' ➔ ' + (resItem ? resItem.name : recipe.resultItemId) + '!');
+        showToast(msg);
+        updateInventoryFooter();
+        if (document.getElementById('modal-backpack').style.display !== 'none') {
+          openBackpackModal();
+        }
+      } else {
+        showToast('Estes itens não podem ser combinados.');
+      }
+    }
+
     function inspectItem(itemId) {
       const item = (PROJECT.items || []).find(i => i.id === itemId);
       if (!item) return;
@@ -1727,6 +1990,13 @@ export function generateStandaloneGameHtml(
       document.getElementById('inspect-item-name').innerText = item.name;
       document.getElementById('inspect-item-category').innerText = (item.category || 'Item').toUpperCase();
       document.getElementById('inspect-item-desc').innerText = item.description || 'Sem descrição detalhada.';
+
+      const iconEl = document.getElementById('inspect-item-icon');
+      if (item.imageUrl) {
+        iconEl.innerHTML = '<img src="' + escapeHtml(item.imageUrl) + '" style="width:72px; height:72px; object-fit:contain; filter: drop-shadow(0 4px 10px rgba(0,0,0,0.6)); margin:0 auto;" />';
+      } else {
+        iconEl.innerText = '📦';
+      }
 
       const effectsBox = document.getElementById('inspect-item-effects');
       if (item.variableEffectsOnUse && Object.keys(item.variableEffectsOnUse).length > 0) {
@@ -1789,11 +2059,38 @@ export function generateStandaloneGameHtml(
           card.style.border = '1px solid #334155';
           card.style.borderRadius = '0.75rem';
           card.style.padding = '0.75rem';
-          card.style.cursor = 'pointer';
+          card.style.cursor = 'grab';
           card.style.display = 'flex';
           card.style.alignItems = 'center';
-          card.style.gap = '0.5rem';
-          card.innerHTML = '<div style="font-size: 1.5rem;">📦</div><div><div style="font-weight: 700; color: #fff; font-size: 0.85rem;">' + escapeHtml(item.name) + '</div><div style="font-size: 0.75rem; color: #94a3b8;">' + escapeHtml(item.category || 'Geral') + '</div></div>';
+          card.style.gap = '0.75rem';
+          card.draggable = true;
+
+          const graphicEl = item.imageUrl
+            ? '<img src="' + escapeHtml(item.imageUrl) + '" style="width:36px; height:36px; object-fit:contain;" />'
+            : '<div style="font-size: 1.5rem;">📦</div>';
+
+          card.innerHTML = graphicEl + '<div><div style="font-weight: 700; color: #fff; font-size: 0.85rem;">' + escapeHtml(item.name) + '</div><div style="font-size: 0.75rem; color: #94a3b8;">' + escapeHtml(item.category || 'Geral') + '</div></div>';
+
+          card.ondragstart = (e) => {
+            e.dataTransfer.setData('text/plain', item.id);
+          };
+          card.ondragover = (e) => {
+            e.preventDefault();
+            card.style.borderColor = '#34d399';
+            card.style.background = '#064e3b';
+          };
+          card.ondragleave = () => {
+            card.style.borderColor = '#334155';
+            card.style.background = '#1e293b';
+          };
+          card.ondrop = (e) => {
+            e.preventDefault();
+            card.style.borderColor = '#334155';
+            card.style.background = '#1e293b';
+            const draggedId = e.dataTransfer.getData('text/plain');
+            tryFuseItems(draggedId, item.id);
+          };
+
           card.onclick = () => {
             closeModal('modal-backpack');
             inspectItem(item.id);
