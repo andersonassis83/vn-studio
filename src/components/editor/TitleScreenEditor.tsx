@@ -6,7 +6,7 @@ import React from 'react';
 import { VNProject } from '../../types/vn';
 import { PRESET_BACKGROUNDS, BGM_THEMES, ASSET_MANSION } from '../../utils/fallbackRegistry';
 import { audioEngine } from '../../utils/audioEngine';
-import { Play, Volume2, Sparkles, Image, Palette } from 'lucide-react';
+import { Play, Volume2, Sparkles, Image, Palette, Gauge, ShieldAlert } from 'lucide-react';
 
 interface TitleScreenEditorProps {
   project: VNProject;
@@ -267,6 +267,79 @@ export const TitleScreenEditor: React.FC<TitleScreenEditorProps> = ({ project, o
                 <span>Exibir Botão de Configurações</span>
               </label>
             </div>
+
+            {/* Difficulty System Configuration */}
+            <div className="pt-4 border-t border-slate-800 space-y-3">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h4 className="text-xs font-semibold text-white flex items-center gap-1.5">
+                    <Gauge className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Seletor de Dificuldade da Apresentação</span>
+                  </h4>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    Permite ao jogador escolher entre Modo Fácil ou Difícil antes de iniciar a história.
+                  </p>
+                </div>
+                <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={titleScreen.showDifficultySelector !== false}
+                    onChange={(e) => updateTitleScreen({ showDifficultySelector: e.target.checked })}
+                    className="rounded border-slate-700 text-amber-500 focus:ring-amber-500"
+                  />
+                  <span>Habilitar no Menu</span>
+                </label>
+              </div>
+
+              {titleScreen.showDifficultySelector !== false && (
+                <div className="p-3 bg-slate-950/80 rounded-xl border border-slate-800 space-y-2.5">
+                  <div className="text-[11px] font-medium text-slate-300">
+                    Dificuldade Padrão Pré-selecionada:
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => updateTitleScreen({ defaultDifficulty: 'easy' })}
+                      className={`p-2.5 rounded-xl border text-left transition-all ${
+                        (titleScreen.defaultDifficulty || 'easy') === 'easy'
+                          ? 'border-emerald-500/80 bg-emerald-950/30 ring-1 ring-emerald-500/50'
+                          : 'border-slate-800 bg-slate-900/60 opacity-60 hover:opacity-100'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between text-xs font-semibold text-emerald-300 mb-1">
+                        <span>🟢 Modo Fácil (Normal)</span>
+                        {(titleScreen.defaultDifficulty || 'easy') === 'easy' && (
+                          <span className="text-[10px] bg-emerald-500/20 px-1.5 py-0.2 rounded font-mono">Padrão</span>
+                        )}
+                      </div>
+                      <p className="text-[10px] text-slate-400 leading-tight">
+                        Círculos brilhantes visíveis no Point & Click e notificações de atributos ganhos/perdidos.
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => updateTitleScreen({ defaultDifficulty: 'hard' })}
+                      className={`p-2.5 rounded-xl border text-left transition-all ${
+                        titleScreen.defaultDifficulty === 'hard'
+                          ? 'border-rose-500/80 bg-rose-950/30 ring-1 ring-rose-500/50'
+                          : 'border-slate-800 bg-slate-900/60 opacity-60 hover:opacity-100'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between text-xs font-semibold text-rose-300 mb-1">
+                        <span>🔴 Modo Difícil (Hardcore)</span>
+                        {titleScreen.defaultDifficulty === 'hard' && (
+                          <span className="text-[10px] bg-rose-500/20 px-1.5 py-0.2 rounded font-mono">Padrão</span>
+                        )}
+                      </div>
+                      <p className="text-[10px] text-slate-400 leading-tight">
+                        Círculos brilhantes suprimidos no Point & Click e prévia/notificação de atributos ocultada.
+                      </p>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </div>
@@ -316,6 +389,12 @@ export const TitleScreenEditor: React.FC<TitleScreenEditorProps> = ({ project, o
 
               {/* Simulated Buttons */}
               <div className="mt-3 flex flex-col gap-1.5 w-36 mx-auto">
+                {titleScreen.showDifficultySelector !== false && (
+                  <div className="inline-flex items-center justify-center gap-1 bg-slate-900/90 border border-slate-700/80 rounded-full px-2 py-0.5 text-[9px] font-mono text-slate-300 mb-0.5">
+                    <span className="text-amber-400">Dificuldade:</span>
+                    <span>{titleScreen.defaultDifficulty === 'hard' ? '🔴 Difícil' : '🟢 Fácil'}</span>
+                  </div>
+                )}
                 <div
                   className="py-1 px-3 rounded-md text-[11px] font-semibold text-white shadow"
                   style={{ backgroundColor: titleScreen.themeColor || '#f59e0b' }}

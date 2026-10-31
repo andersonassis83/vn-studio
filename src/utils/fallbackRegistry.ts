@@ -308,6 +308,8 @@ export function validateAndRepairVNProject(raw: unknown): VNValidationReport {
     continueButtonText: typeof rawTitleScreen.continueButtonText === 'string' ? rawTitleScreen.continueButtonText : 'Continuar Jogo',
     showEndingsGallery: rawTitleScreen.showEndingsGallery !== false,
     showSettings: rawTitleScreen.showSettings !== false,
+    showDifficultySelector: rawTitleScreen.showDifficultySelector !== false,
+    defaultDifficulty: (rawTitleScreen.defaultDifficulty === 'hard' ? 'hard' : 'easy') as 'easy' | 'hard',
     themeColor: typeof rawTitleScreen.themeColor === 'string' ? rawTitleScreen.themeColor : '#f59e0b',
   };
 

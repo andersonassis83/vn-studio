@@ -293,6 +293,68 @@ export function generateStandaloneGameHtml(
       }
     }
 
+    /* Hard Mode Visual Aids Suppression */
+    body.difficulty-hard .pac-glow,
+    body.difficulty-hard .pac-tooltip,
+    #app-container.difficulty-hard .pac-glow,
+    #app-container.difficulty-hard .pac-tooltip {
+      display: none !important;
+      opacity: 0 !important;
+      visibility: hidden !important;
+      pointer-events: none !important;
+    }
+    body.difficulty-hard .choice-badge,
+    #app-container.difficulty-hard .choice-badge {
+      display: none !important;
+    }
+
+    /* Difficulty Mode Selector Menu Widget */
+    .difficulty-selector {
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+      margin-bottom: 0.85rem;
+      width: 100%;
+      max-width: 320px;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      border-radius: 0.85rem;
+      padding: 0.65rem 0.85rem;
+      backdrop-filter: blur(8px);
+    }
+    .difficulty-buttons {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0.4rem;
+    }
+    .btn-diff {
+      padding: 0.45rem 0.6rem;
+      border-radius: 0.5rem;
+      font-size: 0.8rem;
+      font-weight: 700;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(2, 6, 23, 0.6);
+      color: #94a3b8;
+      cursor: pointer;
+      transition: all 0.2s ease;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.35rem;
+    }
+    .btn-diff.active-easy {
+      background: #059669;
+      color: #ffffff;
+      border-color: #10b981;
+      box-shadow: 0 4px 12px rgba(16, 185, 129, 0.3);
+    }
+    .btn-diff.active-hard {
+      background: #e11d48;
+      color: #ffffff;
+      border-color: #f43f5e;
+      box-shadow: 0 4px 12px rgba(244, 63, 94, 0.3);
+    }
+
     /* Inventory & Variables Footer HUD */
     #inventory-footer {
       position: absolute;
@@ -727,6 +789,9 @@ export function generateStandaloneGameHtml(
           <button class="btn-icon" onclick="openMenuModal()">Menu</button>
           <button class="btn-icon" onclick="openBacklogModal()">Histórico</button>
           <button class="btn-icon" onclick="toggleAttributesModal()">Atributos</button>
+          <span id="hud-difficulty-badge" style="font-size: 0.72rem; font-weight: 700; padding: 0.35rem 0.6rem; border-radius: 0.5rem; background: rgba(2, 6, 23, 0.85); border: 1px solid rgba(16, 185, 129, 0.4); color: #6ee7b7; display: inline-flex; align-items: center; gap: 0.35rem; pointer-events: auto;">
+            🟢 Fácil
+          </span>
         </div>
         <div class="hud-btn-group">
           <button class="btn-icon" id="btn-auto" onclick="toggleAutoPlay()">Auto: OFF</button>
@@ -787,6 +852,27 @@ export function generateStandaloneGameHtml(
           <p class="title-sub">${escapeHtml(cleanProject.titleScreen?.subtitle || cleanProject.description)}</p>
         </div>
         <div class="title-menu">
+          ${cleanProject.titleScreen?.showDifficultySelector !== false ? `
+          <div class="difficulty-selector">
+            <div style="display: flex; justify-content: space-between; font-size: 0.75rem; color: #cbd5e1; font-weight: 600;">
+              <span>Dificuldade do Jogo</span>
+              <span id="label-difficulty-current">${cleanProject.titleScreen?.defaultDifficulty === 'hard' ? '🔴 Difícil' : '🟢 Fácil'}</span>
+            </div>
+            <div class="difficulty-buttons">
+              <button type="button" class="btn-diff ${cleanProject.titleScreen?.defaultDifficulty === 'hard' ? '' : 'active-easy'}" id="btn-diff-easy" onclick="setGameDifficulty('easy')">
+                <span>🟢 Fácil</span>
+              </button>
+              <button type="button" class="btn-diff ${cleanProject.titleScreen?.defaultDifficulty === 'hard' ? 'active-hard' : ''}" id="btn-diff-hard" onclick="setGameDifficulty('hard')">
+                <span>🔴 Difícil</span>
+              </button>
+            </div>
+            <p id="label-diff-desc" style="margin: 0; font-size: 0.68rem; color: #94a3b8; line-height: 1.3;">
+              ${cleanProject.titleScreen?.defaultDifficulty === 'hard'
+                ? 'Modo Difícil: Círculos brilhantes do Point & Click e avisos de atributos ocultados.'
+                : 'Modo Fácil: Pistas visuais com círculos brilhantes e previsão de atributos ativadas.'}
+            </p>
+          </div>
+          ` : ''}
           <button class="title-btn title-btn-primary" onclick="startGame()">
             ${escapeHtml(cleanProject.titleScreen?.startButtonText || 'Novo Jogo')}
           </button>
@@ -864,6 +950,20 @@ export function generateStandaloneGameHtml(
           <label style="display: block; font-size: 0.85rem; color: #94a3b8; margin-bottom: 0.35rem;">Volume dos Efeitos Sonoros (SFX):</label>
           <input type="range" id="setting-sfx-volume" min="0" max="100" value="${(cleanProject.settings?.sfxVolume || 0.5) * 100}" onchange="updateSettings()" style="width: 100%;">
         </div>
+        <div style="border-top: 1px solid rgba(255,255,255,0.1); padding-top: 0.85rem;">
+          <label style="display: block; font-size: 0.85rem; color: #94a3b8; margin-bottom: 0.5rem;">Dificuldade da Campanha:</label>
+          <div class="difficulty-buttons">
+            <button type="button" class="btn-diff ${cleanProject.titleScreen?.defaultDifficulty === 'hard' ? '' : 'active-easy'}" id="setting-diff-easy" onclick="setGameDifficulty('easy')">
+              <span>🟢 Fácil</span>
+            </button>
+            <button type="button" class="btn-diff ${cleanProject.titleScreen?.defaultDifficulty === 'hard' ? 'active-hard' : ''}" id="setting-diff-hard" onclick="setGameDifficulty('hard')">
+              <span>🔴 Difícil</span>
+            </button>
+          </div>
+          <p style="margin-top: 0.4rem; font-size: 0.7rem; color: #64748b; line-height: 1.3;">
+            No modo difícil, pistas visuais (círculos brilhantes do PAC) e prévias de atributos são ocultadas.
+          </p>
+        </div>
       </div>
     </div>
   </div>
@@ -921,6 +1021,60 @@ export function generateStandaloneGameHtml(
     let textSpeed = PROJECT.settings?.textSpeed ?? 25;
     let autoSpeed = PROJECT.settings?.autoSpeed ?? 2000;
     let isFluidAspect = false;
+    let currentDifficulty = PROJECT.titleScreen?.defaultDifficulty || 'easy';
+
+    function setGameDifficulty(mode) {
+      currentDifficulty = mode;
+      applyDifficulty();
+      playSfx('choice');
+    }
+
+    function applyDifficulty() {
+      const app = document.getElementById('app-container');
+      const body = document.body;
+      if (currentDifficulty === 'hard') {
+        if (app) app.classList.add('difficulty-hard');
+        if (body) body.classList.add('difficulty-hard');
+      } else {
+        if (app) app.classList.remove('difficulty-hard');
+        if (body) body.classList.remove('difficulty-hard');
+      }
+
+      const badge = document.getElementById('hud-difficulty-badge');
+      if (badge) {
+        badge.innerHTML = currentDifficulty === 'hard' ? '🔴 Difícil' : '🟢 Fácil';
+        badge.style.borderColor = currentDifficulty === 'hard' ? 'rgba(244, 63, 94, 0.4)' : 'rgba(16, 185, 129, 0.4)';
+        badge.style.color = currentDifficulty === 'hard' ? '#fda4af' : '#6ee7b7';
+      }
+
+      const labelCur = document.getElementById('label-difficulty-current');
+      if (labelCur) {
+        labelCur.innerText = currentDifficulty === 'hard' ? '🔴 Difícil' : '🟢 Fácil';
+      }
+
+      const labelDesc = document.getElementById('label-diff-desc');
+      if (labelDesc) {
+        labelDesc.innerText = currentDifficulty === 'hard'
+          ? 'Modo Difícil: Círculos brilhantes do Point & Click e avisos de atributos ocultados.'
+          : 'Modo Fácil: Pistas visuais com círculos brilhantes e previsão de atributos ativadas.';
+      }
+
+      ['btn-diff-easy', 'setting-diff-easy'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) {
+          if (currentDifficulty === 'easy') el.classList.add('active-easy');
+          else el.classList.remove('active-easy');
+        }
+      });
+
+      ['btn-diff-hard', 'setting-diff-hard'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) {
+          if (currentDifficulty === 'hard') el.classList.add('active-hard');
+          else el.classList.remove('active-hard');
+        }
+      });
+    }
 
     // Web Audio Synthesizer
     let audioCtx = null;
@@ -1332,7 +1486,7 @@ export function generateStandaloneGameHtml(
         el.style.top = h.y + '%';
         el.style.width = (radius * 2) + 'px';
         el.style.height = (radius * 2) + 'px';
-        el.title = h.title;
+        el.title = currentDifficulty === 'hard' ? '' : h.title;
 
         // Inner glowing circle (Smoothly appears on hover and disappears on leave)
         const glow = document.createElement('div');
@@ -1386,7 +1540,7 @@ export function generateStandaloneGameHtml(
           const sign = delta > 0 ? '+' + delta : delta;
           changes.push(sign + ' ' + (vDef ? vDef.name : k));
         });
-        if (changes.length > 0 && !h.itemRewardId) {
+        if (changes.length > 0 && !h.itemRewardId && currentDifficulty !== 'hard') {
           showToast(changes.join('  ·  '));
         }
         updateInventoryFooter();
@@ -1589,7 +1743,7 @@ export function generateStandaloneGameHtml(
         btn.disabled = isLocked;
         btn.innerHTML = '<span>' + escapeHtml(ch.text) + (lockReason ? '<small style="color: #f87171; margin-left: 0.4rem;">' + escapeHtml(lockReason) + '</small>' : '') + '</span>';
 
-        if (ch.previewEffectText) {
+        if (ch.previewEffectText && currentDifficulty !== 'hard') {
           const badge = document.createElement('span');
           badge.className = 'choice-badge';
           badge.innerText = ch.previewEffectText;
@@ -1822,6 +1976,7 @@ export function generateStandaloneGameHtml(
               dialogueIndex: dialogueIndex,
               variables: variables,
               inventory: inventory,
+              difficulty: currentDifficulty,
               timestamp: Date.now()
             };
             localStorage.setItem(key, JSON.stringify(saveObj));
@@ -1833,6 +1988,10 @@ export function generateStandaloneGameHtml(
               inventory = data.inventory || [];
               currentSceneId = data.sceneId;
               dialogueIndex = data.dialogueIndex || 0;
+              if (data.difficulty) {
+                currentDifficulty = data.difficulty;
+                applyDifficulty();
+              }
               document.getElementById('title-screen').style.display = 'none';
               closeModal('modal-saves');
               updateInventoryFooter();
@@ -2115,6 +2274,7 @@ export function generateStandaloneGameHtml(
     // Booting the game
     window.addEventListener('DOMContentLoaded', () => {
       YT.init();
+      applyDifficulty();
       // Apply initial title background
       const titleScreen = document.getElementById('title-screen');
       if (PROJECT.titleScreen?.background) {

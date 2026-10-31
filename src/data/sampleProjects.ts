@@ -25,6 +25,8 @@ export const SAMPLE_PROJECT_VESPER: VNProject = {
     continueButtonText: 'Continuar Caso',
     showEndingsGallery: true,
     showSettings: true,
+    showDifficultySelector: true,
+    defaultDifficulty: 'easy',
     themeColor: '#f59e0b',
   },
   settings: {
@@ -647,6 +649,8 @@ export const SAMPLE_PROJECT_CAFE: VNProject = {
     continueButtonText: 'Continuar História',
     showEndingsGallery: true,
     showSettings: true,
+    showDifficultySelector: true,
+    defaultDifficulty: 'easy',
     themeColor: '#f43f5e',
   },
   settings: {

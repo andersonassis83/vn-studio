@@ -158,6 +158,8 @@ export interface VNVariable {
   color?: string;
 }
 
+export type VNDifficultyMode = 'easy' | 'hard';
+
 export interface VNTitleScreen {
   title: string;
   subtitle: string;
@@ -167,6 +169,8 @@ export interface VNTitleScreen {
   continueButtonText: string;
   showEndingsGallery: boolean;
   showSettings: boolean;
+  showDifficultySelector?: boolean; // Admin can add a difficulty selector on the title screen
+  defaultDifficulty?: VNDifficultyMode; // Default difficulty: 'easy' or 'hard'
   themeColor: string; // Hex or color key
 }
 
@@ -210,6 +214,7 @@ export interface VNSaveState {
   variables: Record<string, number>;
   inventory?: string[]; // IDs of items in player's possession
   triggeredHotspots?: string[]; // IDs of PAC hotspots already triggered
+  difficulty?: VNDifficultyMode; // Difficulty mode chosen for this game session
   history: Array<{ speaker: string; text: string }>;
   playTimeSeconds: number;
   thumbnail?: string;

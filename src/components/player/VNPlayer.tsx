@@ -14,6 +14,7 @@ import {
   VNEnding,
   VNInventoryItem,
   VNHotspot,
+  VNDifficultyMode,
 } from '../../types/vn';
 import { audioEngine } from '../../utils/audioEngine';
 import {
@@ -53,6 +54,7 @@ import {
   CloudRain,
   Users,
   MousePointer,
+  Gauge,
 } from 'lucide-react';
 import { WeatherLayer } from './WeatherLayer';
 import { StageLayerRenderer } from './StageLayerRenderer';
@@ -94,6 +96,11 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
   const [unlockedEndings, setUnlockedEndings] = useState<string[]>([]);
   const [isMuted, setIsMuted] = useState<boolean>(audioEngine.getIsMuted());
   const [stageAspectMode, setStageAspectMode] = useState<'fluid' | 'cinema'>('fluid');
+
+  // Game Difficulty: 'easy' vs 'hard' (suppressed glowing circles & attribute hints)
+  const [difficulty, setDifficulty] = useState<VNDifficultyMode>(
+    project.titleScreen?.defaultDifficulty || 'easy'
+  );
 
   // Point and Click (PAC) state
   const [triggeredHotspots, setTriggeredHotspots] = useState<string[]>([]);
@@ -279,7 +286,7 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
         return next;
       });
 
-      if (changes.length > 0 && !hotspot.itemRewardId) {
+      if (changes.length > 0 && !hotspot.itemRewardId && difficulty !== 'hard') {
         setFloatingNotification(changes.join('  ·  '));
         setTimeout(() => setFloatingNotification(null), 3500);
       }
@@ -506,7 +513,7 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
         return next;
       });
 
-      if (changes.length > 0) {
+      if (changes.length > 0 && difficulty !== 'hard') {
         setFloatingNotification(changes.join('  ·  '));
         setTimeout(() => setFloatingNotification(null), 3200);
       }
@@ -627,6 +634,7 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
       variables,
       inventory,
       triggeredHotspots,
+      difficulty,
       history,
       playTimeSeconds: 0,
     };
@@ -654,6 +662,9 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
     setVariables(slot.variables || {});
     setInventory(slot.inventory || []);
     setTriggeredHotspots(slot.triggeredHotspots || []);
+    if (slot.difficulty) {
+      setDifficulty(slot.difficulty);
+    }
     setActiveObservation(null);
     setPacDialogueDismissed(false);
     setHistory(slot.history || []);
@@ -761,9 +772,61 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
             {project.titleScreen?.title || project.title}
           </h1>
 
-          <p className="text-base sm:text-lg text-slate-300 max-w-2xl font-light mb-10 drop-shadow">
+          <p className="text-base sm:text-lg text-slate-300 max-w-2xl font-light mb-8 drop-shadow">
             {project.titleScreen?.subtitle || project.description}
           </p>
+
+          {/* Difficulty Mode Selector */}
+          {project.titleScreen?.showDifficultySelector !== false && (
+            <div className="mb-6 w-full max-w-xs bg-slate-900/85 border border-slate-700/80 rounded-2xl p-2.5 backdrop-blur-md shadow-xl flex flex-col gap-2">
+              <div className="flex items-center justify-between px-1.5 text-[11px] text-slate-400 font-medium">
+                <span className="flex items-center gap-1">
+                  <Gauge className="w-3.5 h-3.5 text-amber-400" />
+                  Dificuldade da Campanha
+                </span>
+                <span className="font-semibold text-slate-300">
+                  {difficulty === 'hard' ? 'Hardcore' : 'Normal'}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-950/80 rounded-xl border border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDifficulty('easy');
+                    audioEngine.playSfx('choice');
+                  }}
+                  className={`py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all ${
+                    difficulty === 'easy'
+                      ? 'bg-emerald-600 text-white shadow-md shadow-emerald-950 scale-[1.02]'
+                      : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'
+                  }`}
+                >
+                  <span className="text-sm">🟢</span>
+                  <span>Fácil</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDifficulty('hard');
+                    audioEngine.playSfx('choice');
+                  }}
+                  className={`py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all ${
+                    difficulty === 'hard'
+                      ? 'bg-rose-600 text-white shadow-md shadow-rose-950 scale-[1.02]'
+                      : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'
+                  }`}
+                >
+                  <span className="text-sm">🔴</span>
+                  <span>Difícil</span>
+                </button>
+              </div>
+              <p className="text-[10px] text-slate-400 px-1 text-center leading-tight">
+                {difficulty === 'hard'
+                  ? 'Modo Difícil: Círculos brilhantes do Point & Click e avisos de atributos ficam ocultos.'
+                  : 'Modo Fácil: Pistas visuais com círculos brilhantes e previsão de atributos ativadas.'}
+              </p>
+            </div>
+          )}
 
           {/* Title Menu Buttons */}
           <div className="flex flex-col gap-3.5 w-full max-w-xs">
@@ -1007,21 +1070,23 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
                     height: `${radiusPx * 2}px`,
                   }}
                   className="absolute -translate-x-1/2 -translate-y-1/2 rounded-full cursor-pointer group flex items-center justify-center select-none"
-                  title={hotspot.title}
+                  title={difficulty === 'hard' ? undefined : hotspot.title}
                 >
-                  {/* Glowing Circle appearing smoothly on hover and disappearing on leave */}
-                  <div
-                    className="absolute inset-0 rounded-full border-2 border-amber-300 bg-amber-400/25 shadow-[0_0_28px_rgba(251,191,36,0.95),inset_0_0_12px_rgba(251,191,36,0.6)] opacity-0 scale-75 group-hover:opacity-100 group-hover:scale-100 transition-all duration-300 ease-out pointer-events-none flex items-center justify-center"
-                  >
-                    {/* Pulsing beacon dot */}
-                    <div className="w-2.5 h-2.5 rounded-full bg-amber-300 shadow-[0_0_8px_rgba(251,191,36,1)] animate-ping" />
+                  {/* Glowing Circle appearing smoothly on hover and disappearing on leave (suppressed in Hard Mode) */}
+                  {difficulty !== 'hard' && (
+                    <div
+                      className="absolute inset-0 rounded-full border-2 border-amber-300 bg-amber-400/25 shadow-[0_0_28px_rgba(251,191,36,0.95),inset_0_0_12px_rgba(251,191,36,0.6)] opacity-0 scale-75 group-hover:opacity-100 group-hover:scale-100 transition-all duration-300 ease-out pointer-events-none flex items-center justify-center"
+                    >
+                      {/* Pulsing beacon dot */}
+                      <div className="w-2.5 h-2.5 rounded-full bg-amber-300 shadow-[0_0_8px_rgba(251,191,36,1)] animate-ping" />
 
-                    {/* Hover Title Tooltip */}
-                    <div className="absolute -top-9 left-1/2 -translate-x-1/2 bg-slate-950/95 border border-amber-400/80 text-amber-300 px-2.5 py-1 rounded-md text-[11px] font-semibold tracking-wide whitespace-nowrap shadow-2xl flex items-center gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none z-30">
-                      <Sparkles className="w-3 h-3 text-amber-400" />
-                      <span>{hotspot.title}</span>
+                      {/* Hover Title Tooltip */}
+                      <div className="absolute -top-9 left-1/2 -translate-x-1/2 bg-slate-950/95 border border-amber-400/80 text-amber-300 px-2.5 py-1 rounded-md text-[11px] font-semibold tracking-wide whitespace-nowrap shadow-2xl flex items-center gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none z-30">
+                        <Sparkles className="w-3 h-3 text-amber-400" />
+                        <span>{hotspot.title}</span>
+                      </div>
                     </div>
-                  </div>
+                  )}
                 </div>
               );
             })}
@@ -1110,6 +1175,23 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
                     <span className="inline-flex items-center gap-1 text-[10px] text-amber-300 bg-amber-950/70 border border-amber-500/40 px-1.5 py-0.2 rounded font-mono">
                       <MousePointer className="w-3 h-3 text-amber-400" />
                       <span>Point & Click</span>
+                    </span>
+                  )}
+                  {difficulty === 'hard' ? (
+                    <span
+                      className="inline-flex items-center gap-1 text-[10px] text-rose-300 bg-rose-950/70 border border-rose-500/40 px-1.5 py-0.2 rounded font-mono font-medium"
+                      title="Modo Difícil ativo (sem pistas visuais)"
+                    >
+                      <span>🔴</span>
+                      <span>Difícil</span>
+                    </span>
+                  ) : (
+                    <span
+                      className="inline-flex items-center gap-1 text-[10px] text-emerald-300 bg-emerald-950/70 border border-emerald-500/40 px-1.5 py-0.2 rounded font-mono font-medium"
+                      title="Modo Fácil ativo"
+                    >
+                      <span>🟢</span>
+                      <span>Fácil</span>
                     </span>
                   )}
                 </div>
@@ -1282,7 +1364,7 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
                           </span>
                         )}
 
-                        {choice.previewEffectText && (
+                        {choice.previewEffectText && difficulty !== 'hard' && (
                           <span
                             className={`text-xs font-medium px-2 py-0.5 rounded ${
                               isEnabled
@@ -1658,6 +1740,56 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
                 }}
                 className="w-full accent-amber-500"
               />
+            </div>
+
+            {/* Difficulty Setting */}
+            <div className="pt-2 border-t border-slate-800">
+              <div className="flex justify-between text-xs text-slate-300 mb-2">
+                <span className="flex items-center gap-1.5 font-medium">
+                  <Gauge className="w-3.5 h-3.5 text-amber-400" />
+                  Dificuldade do Jogo
+                </span>
+                <span className="font-semibold text-slate-200">
+                  {difficulty === 'hard' ? '🔴 Difícil' : '🟢 Fácil'}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDifficulty('easy');
+                    audioEngine.playSfx('choice');
+                  }}
+                  className={`py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors border ${
+                    difficulty === 'easy'
+                      ? 'bg-emerald-600 text-white border-emerald-500 shadow-sm'
+                      : 'bg-slate-800/80 text-slate-400 border-slate-700/60 hover:text-white hover:bg-slate-800'
+                  }`}
+                >
+                  <span>🟢</span>
+                  <span>Fácil</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDifficulty('hard');
+                    audioEngine.playSfx('choice');
+                  }}
+                  className={`py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors border ${
+                    difficulty === 'hard'
+                      ? 'bg-rose-600 text-white border-rose-500 shadow-sm'
+                      : 'bg-slate-800/80 text-slate-400 border-slate-700/60 hover:text-white hover:bg-slate-800'
+                  }`}
+                >
+                  <span>🔴</span>
+                  <span>Difícil</span>
+                </button>
+              </div>
+              <p className="text-[10px] text-slate-400 mt-1.5">
+                {difficulty === 'hard'
+                  ? 'No modo difícil, pistas visuais (círculos brilhantes do PAC) e prévias de atributos são ocultadas.'
+                  : 'No modo fácil, círculos brilhantes e previsão de atributos nas escolhas ficam visíveis.'}
+              </p>
             </div>
           </div>
 
