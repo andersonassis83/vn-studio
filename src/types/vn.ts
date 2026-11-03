@@ -160,6 +160,15 @@ export interface VNVariable {
 
 export type VNDifficultyMode = 'easy' | 'hard';
 
+export interface VNStudioIntroConfig {
+  enabled: boolean;
+  videoUrl?: string; // Video URL or path (e.g. '/assets/aistudio/abrain-presentation_a83c4ce6.mp4')
+  fallbackDuration?: number; // Duration in ms for default presentation if video fails (default: 3800)
+  allowSkip?: boolean; // Can user skip the intro with click or keypress (default: true)
+}
+
+export const DEFAULT_STUDIO_INTRO_VIDEO = '/assets/aistudio/abrain-presentation_a83c4ce6.mp4';
+
 export interface VNTitleScreen {
   title: string;
   subtitle: string;
@@ -172,6 +181,7 @@ export interface VNTitleScreen {
   showDifficultySelector?: boolean; // Admin can add a difficulty selector on the title screen
   defaultDifficulty?: VNDifficultyMode; // Default difficulty: 'easy' or 'hard'
   themeColor: string; // Hex or color key
+  studioIntro?: VNStudioIntroConfig; // Presentation shown before the title screen
 }
 
 export interface VNProjectSettings {

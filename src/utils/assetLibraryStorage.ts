@@ -20,6 +20,7 @@ import {
   PRESET_BACKGROUNDS,
   PRESET_CHARACTERS,
   BGM_THEMES,
+  normalizeAssetPath,
 } from './fallbackRegistry';
 
 const STORAGE_KEY = 'vn_studio_asset_library_v1';
@@ -291,6 +292,31 @@ export function getAssetLibrary(): VNAssetLibrary {
       saveAssetLibrary(fixed);
       return fixed;
     }
+
+    // Auto-migrate characters and backgrounds to new directories and transparent PNGs
+    let hasMigration = false;
+    parsed.characters = (parsed.characters || []).map((c) => {
+      const nextAvatar = normalizeAssetPath(c.avatar);
+      if (nextAvatar !== c.avatar) {
+        hasMigration = true;
+        return { ...c, avatar: nextAvatar };
+      }
+      return c;
+    });
+
+    parsed.backgrounds = (parsed.backgrounds || []).map((b) => {
+      const nextUrl = normalizeAssetPath(b.url);
+      if (nextUrl !== b.url) {
+        hasMigration = true;
+        return { ...b, url: nextUrl };
+      }
+      return b;
+    });
+
+    if (hasMigration) {
+      saveAssetLibrary(parsed);
+    }
+
     return parsed;
   } catch (err) {
     console.error('Error loading asset library:', err);

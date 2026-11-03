@@ -662,6 +662,116 @@ export function generateStandaloneGameHtml(
       filter: brightness(1.1);
     }
 
+    /* Studio Presentation Splash Screen (a-brain GAMES) */
+    #studio-intro {
+      position: absolute;
+      inset: 0;
+      z-index: 120;
+      background: #000;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      transition: opacity 0.6s ease;
+    }
+    #studio-intro-video {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      background: #000;
+    }
+    #studio-intro-fallback {
+      position: absolute;
+      inset: 0;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at center, #082f49 0%, #020617 80%);
+      text-align: center;
+      padding: 1.5rem;
+    }
+    .studio-emblem-wrap {
+      width: 110px;
+      height: 110px;
+      border-radius: 1.25rem;
+      background: rgba(15, 23, 42, 0.9);
+      border: 1.5px solid rgba(56, 189, 248, 0.5);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 0 60px rgba(6, 182, 212, 0.4);
+      margin-bottom: 1.5rem;
+      animation: pulse-emblem 2s infinite ease-in-out;
+    }
+    @keyframes pulse-emblem {
+      0%, 100% { transform: scale(1); box-shadow: 0 0 45px rgba(6, 182, 212, 0.35); }
+      50% { transform: scale(1.05); box-shadow: 0 0 75px rgba(245, 158, 11, 0.5); }
+    }
+    .studio-brand-title {
+      display: flex;
+      align-items: baseline;
+      justify-content: center;
+      gap: 0.5rem;
+      font-weight: 900;
+    }
+    .brand-abrain {
+      color: #38bdf8;
+      font-size: clamp(2.2rem, 6vw, 3.8rem);
+      letter-spacing: -0.04em;
+      text-shadow: 0 0 30px rgba(56, 189, 248, 0.8);
+    }
+    .brand-games {
+      color: #f59e0b;
+      font-size: clamp(1.8rem, 5vw, 3rem);
+      letter-spacing: 0.22em;
+      text-shadow: 0 0 30px rgba(245, 158, 11, 0.8);
+      margin-left: 0.4rem;
+    }
+    .studio-sub-badge {
+      margin-top: 0.75rem;
+      font-family: monospace;
+      font-size: 0.8rem;
+      letter-spacing: 0.35em;
+      text-transform: uppercase;
+      color: #94a3b8;
+      font-weight: 700;
+    }
+    .studio-skip-btn {
+      position: absolute;
+      bottom: 2rem;
+      right: 2rem;
+      z-index: 130;
+      padding: 0.6rem 1.25rem;
+      background: rgba(15, 23, 42, 0.88);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      border-radius: 0.75rem;
+      color: #cbd5e1;
+      font-size: 0.8rem;
+      font-weight: 600;
+      cursor: pointer;
+      backdrop-filter: blur(8px);
+      transition: all 0.2s ease;
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+    .studio-skip-btn:hover {
+      background: rgba(30, 41, 59, 0.95);
+      color: #fff;
+      border-color: #f59e0b;
+    }
+    .studio-progress-bar {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      height: 4px;
+      width: 0%;
+      background: linear-gradient(to right, #06b6d4, #f59e0b);
+      transition: width 0.05s linear;
+    }
+
     /* Modal dialogs */
     .modal-overlay {
       position: absolute;
@@ -881,7 +991,36 @@ export function generateStandaloneGameHtml(
           </button>
           <button class="title-btn" onclick="openEndingsModal()">Galeria de Finais</button>
           <button class="title-btn" onclick="openSettingsModal()">Configurações</button>
+          <button class="title-btn" style="font-size: 0.8rem; padding: 0.7rem; background: rgba(8, 47, 73, 0.8); border-color: rgba(56, 189, 248, 0.4); color: #38bdf8;" onclick="replayStudioIntro()">
+            📺 Apresentação do Estúdio
+          </button>
         </div>
+      </div>
+
+      <!-- Studio Presentation Splash Screen (a-brain GAMES) -->
+      <div id="studio-intro">
+        <video id="studio-intro-video" playsinline></video>
+        <div id="studio-intro-fallback">
+          <div class="studio-emblem-wrap">
+            <svg viewBox="0 0 100 100" style="width: 68px; height: 68px;" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M 50 20 C 35 20, 22 30, 22 45 C 22 55, 27 63, 33 68 C 30 73, 32 82, 40 82 C 45 82, 48 78, 50 75" stroke="#38bdf8" />
+              <path d="M 32 36 C 40 38, 42 48, 38 54 C 36 57, 44 64, 46 60" stroke="#38bdf8" stroke-width="2.5" />
+              <path d="M 50 20 C 65 20, 78 30, 78 45 C 78 55, 73 63, 67 68 C 70 73, 68 82, 60 82 C 55 82, 52 78, 50 75" stroke="#f59e0b" />
+              <path d="M 68 36 C 60 38, 58 48, 62 54 C 64 57, 56 64, 54 60" stroke="#f59e0b" stroke-width="2.5" />
+              <circle cx="50" cy="20" r="3" fill="#38bdf8" />
+              <circle cx="50" cy="75" r="3" fill="#f59e0b" />
+            </svg>
+          </div>
+          <div class="studio-brand-title">
+            <span class="brand-abrain">a-brain</span>
+            <span class="brand-games">GAMES</span>
+          </div>
+          <div class="studio-sub-badge">Studio Presentation</div>
+          <div class="studio-progress-bar" id="studio-progress"></div>
+        </div>
+        <button class="studio-skip-btn" id="studio-skip-btn" onclick="finishStudioIntro()">
+          <span>Pular Apresentação</span> ⏩
+        </button>
       </div>
     </div>
   </div>
@@ -1394,7 +1533,7 @@ export function generateStandaloneGameHtml(
       // Update background
       const bgImg = document.getElementById('stage-bg');
       if (scene.background) {
-        bgImg.src = scene.background;
+        bgImg.src = resolveAssetUrl(scene.background);
       }
 
       // Update BGM
@@ -1435,7 +1574,7 @@ export function generateStandaloneGameHtml(
 
         const img = document.createElement('img');
         img.className = 'actor-img';
-        img.src = actor.characterImage || '';
+        img.src = resolveAssetUrl(actor.characterImage || '');
         img.alt = actor.name;
 
         if (actor.isFlipped) img.style.transform = 'scaleX(-1)';
@@ -2271,6 +2410,129 @@ export function generateStandaloneGameHtml(
         .replace(/'/g, '&#039;');
     }
 
+    function resolveAssetUrl(url) {
+      if (!url) return '';
+      if (url.startsWith('data:') || url.startsWith('http://') || url.startsWith('https://')) return url;
+      if (url.startsWith('/')) {
+        return url.substring(1);
+      }
+      return url;
+    }
+
+    // Studio Intro Presentation Engine
+    let studioIntroCompleted = false;
+    let studioIntroFallbackTimer = null;
+
+    function finishStudioIntro() {
+      if (studioIntroCompleted) return;
+      studioIntroCompleted = true;
+      if (studioIntroFallbackTimer) clearTimeout(studioIntroFallbackTimer);
+      const video = document.getElementById('studio-intro-video');
+      if (video) video.pause();
+
+      const introEl = document.getElementById('studio-intro');
+      if (introEl) {
+        introEl.style.opacity = '0';
+        introEl.style.pointerEvents = 'none';
+        setTimeout(() => {
+          introEl.style.display = 'none';
+          // Start Title Screen BGM
+          if (PROJECT.titleScreen?.bgmTheme && !currentBgmInterval && !customAudio) {
+            playBgm(PROJECT.titleScreen.bgmTheme);
+          }
+        }, 600);
+      }
+    }
+
+    function runStudioIntroFallback() {
+      const vid = document.getElementById('studio-intro-video');
+      if (vid) {
+        vid.pause();
+        vid.style.display = 'none';
+      }
+      const fb = document.getElementById('studio-intro-fallback');
+      if (fb) fb.style.display = 'flex';
+
+      try { playSfx('dramatic'); } catch(e) {}
+
+      const duration = (PROJECT.titleScreen?.studioIntro?.fallbackDuration) || 3800;
+      const start = Date.now();
+      const pBar = document.getElementById('studio-progress');
+      const pInterval = setInterval(() => {
+        const elapsed = Date.now() - start;
+        const pct = Math.min(100, (elapsed / duration) * 100);
+        if (pBar) pBar.style.width = pct + '%';
+        if (pct >= 100) clearInterval(pInterval);
+      }, 50);
+
+      studioIntroFallbackTimer = setTimeout(() => {
+        finishStudioIntro();
+      }, duration);
+    }
+
+    function replayStudioIntro() {
+      stopBgm();
+      studioIntroCompleted = false;
+      const introEl = document.getElementById('studio-intro');
+      if (introEl) {
+        introEl.style.display = 'flex';
+        introEl.style.pointerEvents = 'auto';
+        introEl.style.opacity = '1';
+      }
+      startStudioIntro();
+    }
+
+    function startStudioIntro() {
+      const introConf = PROJECT.titleScreen?.studioIntro;
+      if (introConf && introConf.enabled === false) {
+        const introEl = document.getElementById('studio-intro');
+        if (introEl) introEl.style.display = 'none';
+        studioIntroCompleted = true;
+        return;
+      }
+
+      const video = document.getElementById('studio-intro-video');
+      const videoSrc = resolveAssetUrl(introConf?.videoUrl || '/assets/aistudio/abrain-presentation_a83c4ce6.mp4');
+
+      if (!video) {
+        runStudioIntroFallback();
+        return;
+      }
+
+      video.style.display = 'block';
+      const fb = document.getElementById('studio-intro-fallback');
+      if (fb) fb.style.display = 'none';
+
+      video.src = videoSrc;
+      video.onended = () => finishStudioIntro();
+      video.onerror = () => runStudioIntroFallback();
+
+      window.addEventListener('keydown', (e) => {
+        if (!studioIntroCompleted && (e.code === 'Space' || e.code === 'Enter' || e.code === 'Escape')) {
+          e.preventDefault();
+          finishStudioIntro();
+        }
+      });
+
+      const timeoutCheck = setTimeout(() => {
+        if (!studioIntroCompleted && video.paused) {
+          runStudioIntroFallback();
+        }
+      }, 6500);
+
+      video.muted = true;
+      video.play().then(() => {
+        clearTimeout(timeoutCheck);
+        // Attempt unmuting if allowed
+        setTimeout(() => {
+          try { video.muted = false; } catch(e) { video.muted = true; }
+        }, 200);
+      }).catch(() => {
+        clearTimeout(timeoutCheck);
+        runStudioIntroFallback();
+      });
+    }
+
     // Booting the game
     window.addEventListener('DOMContentLoaded', () => {
       YT.init();
@@ -2278,12 +2540,16 @@ export function generateStandaloneGameHtml(
       // Apply initial title background
       const titleScreen = document.getElementById('title-screen');
       if (PROJECT.titleScreen?.background) {
-        titleScreen.style.backgroundImage = 'url("' + PROJECT.titleScreen.background + '")';
+        titleScreen.style.backgroundImage = 'url("' + resolveAssetUrl(PROJECT.titleScreen.background) + '")';
       }
-      // Play title BGM on first interaction
+
+      // Launch Studio Intro presentation before title screen
+      startStudioIntro();
+
+      // Audio unlock on user interaction
       window.addEventListener('click', () => {
         initAudio();
-        if (PROJECT.titleScreen?.bgmTheme && !currentBgmInterval && !customAudio) {
+        if (studioIntroCompleted && PROJECT.titleScreen?.bgmTheme && !currentBgmInterval && !customAudio) {
           playBgm(PROJECT.titleScreen.bgmTheme);
         }
       }, { once: true });
@@ -2303,6 +2569,23 @@ function escapeHtml(str: string): string {
     .replace(/'/g, '&#039;');
 }
 
+async function bundleMediaAssets(zip: JSZip, videoUrl?: string): Promise<void> {
+  const targetVideo = videoUrl || '/assets/aistudio/abrain-presentation_a83c4ce6.mp4';
+  try {
+    const res = await fetch(targetVideo);
+    if (res.ok) {
+      const blob = await res.blob();
+      const cleanPath = targetVideo.startsWith('/') ? targetVideo.substring(1) : targetVideo;
+      zip.file(cleanPath, blob);
+      zip.file('assets/aistudio/abrain-presentation_a83c4ce6.mp4', blob);
+      // For scaffold-electron
+      zip.file(`scaffold-electron/src/${cleanPath}`, blob);
+    }
+  } catch (err) {
+    console.warn('Could not bundle media into zip, offline fallback animation will ensure zero interruptions:', err);
+  }
+}
+
 /**
  * 1. Export for PC Local Installer / Offline Desktop Package
  * Generates:
@@ -2317,6 +2600,9 @@ export async function exportForLocalPc(project: VNProject): Promise<Blob> {
   const zip = new JSZip();
   const slug = sanitizeProjectSlug(project.title);
   const standaloneHtml = generateStandaloneGameHtml(project, 'desktop');
+
+  // Bundle studio presentation video
+  await bundleMediaAssets(zip, project.titleScreen?.studioIntro?.videoUrl);
 
   // Main standalone offline playable file
   zip.file(`${slug}_offline.html`, standaloneHtml);
@@ -2514,6 +2800,9 @@ export async function exportForWebStores(project: VNProject, storeType: 'itch' |
   const slug = sanitizeProjectSlug(project.title);
   const standaloneHtml = generateStandaloneGameHtml(project, 'itch');
 
+  // Bundle studio presentation video
+  await bundleMediaAssets(zip, project.titleScreen?.studioIntro?.videoUrl);
+
   // Root index.html (mandatory for Itch.io & Click Jogos web uploads)
   zip.file('index.html', standaloneHtml);
 
@@ -2587,6 +2876,9 @@ export async function exportForYouTubePlayables(project: VNProject): Promise<Blo
   const zip = new JSZip();
   const slug = sanitizeProjectSlug(project.title);
   const playablesHtml = generateStandaloneGameHtml(project, 'youtube');
+
+  // Bundle studio presentation video
+  await bundleMediaAssets(zip, project.titleScreen?.studioIntro?.videoUrl);
 
   // Root index.html with YouTube Playables hooks
   zip.file('index.html', playablesHtml);

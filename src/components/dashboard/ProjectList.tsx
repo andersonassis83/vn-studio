@@ -17,6 +17,7 @@ import {
   createMinimalFallbackProject,
   ASSET_MANSION,
   ASSET_CAFE,
+  DEFAULT_STUDIO_INTRO_VIDEO,
 } from '../../utils/fallbackRegistry';
 import { audioEngine } from '../../utils/audioEngine';
 import { AssetLibraryManager } from '../assets/AssetLibraryManager';
@@ -87,6 +88,12 @@ export const ProjectList: React.FC<ProjectListProps> = ({
           showEndingsGallery: true,
           showSettings: true,
           themeColor: '#f43f5e',
+          studioIntro: {
+            enabled: true,
+            videoUrl: DEFAULT_STUDIO_INTRO_VIDEO,
+            allowSkip: true,
+            fallbackDuration: 3800,
+          },
         },
         variables: [
           {
@@ -118,6 +125,12 @@ export const ProjectList: React.FC<ProjectListProps> = ({
           showEndingsGallery: true,
           showSettings: true,
           themeColor: '#f59e0b',
+          studioIntro: {
+            enabled: true,
+            videoUrl: DEFAULT_STUDIO_INTRO_VIDEO,
+            allowSkip: true,
+            fallbackDuration: 3800,
+          },
         },
       };
     }

@@ -36,7 +36,8 @@ export function getStoredProjects(): VNProject[] {
       saveStoredProjects(INITIAL_SAMPLE_PROJECTS);
       return INITIAL_SAMPLE_PROJECTS;
     }
-    return parsed;
+    const repaired = parsed.map((p) => validateAndRepairVNProject(p).fixedProject);
+    return repaired;
   } catch {
     return INITIAL_SAMPLE_PROJECTS;
   }

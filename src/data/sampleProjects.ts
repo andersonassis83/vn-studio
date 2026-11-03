@@ -3,7 +3,7 @@
  */
 
 import { VNProject } from '../types/vn';
-import { ASSET_MANSION, ASSET_CAFE, ASSET_DETECTIVE, ASSET_HELENA } from '../utils/fallbackRegistry';
+import { ASSET_MANSION, ASSET_CAFE, ASSET_DETECTIVE, ASSET_HELENA, DEFAULT_STUDIO_INTRO_VIDEO } from '../utils/fallbackRegistry';
 import { ITEM_ARTWORKS } from '../utils/itemArtwork';
 
 export const SAMPLE_PROJECT_VESPER: VNProject = {
@@ -28,6 +28,12 @@ export const SAMPLE_PROJECT_VESPER: VNProject = {
     showDifficultySelector: true,
     defaultDifficulty: 'easy',
     themeColor: '#f59e0b',
+    studioIntro: {
+      enabled: true,
+      videoUrl: DEFAULT_STUDIO_INTRO_VIDEO,
+      allowSkip: true,
+      fallbackDuration: 3800,
+    },
   },
   settings: {
     textSpeed: 24,
@@ -652,6 +658,12 @@ export const SAMPLE_PROJECT_CAFE: VNProject = {
     showDifficultySelector: true,
     defaultDifficulty: 'easy',
     themeColor: '#f43f5e',
+    studioIntro: {
+      enabled: true,
+      videoUrl: DEFAULT_STUDIO_INTRO_VIDEO,
+      allowSkip: true,
+      fallbackDuration: 3800,
+    },
   },
   settings: {
     textSpeed: 22,

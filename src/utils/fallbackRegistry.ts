@@ -19,14 +19,37 @@ import {
   VNItemRecipe,
   VNHotspot,
   VNHotspotAction,
+  VNStudioIntroConfig,
+  DEFAULT_STUDIO_INTRO_VIDEO,
 } from '../types/vn';
 import { ITEM_ARTWORKS } from './itemArtwork';
 
+export { DEFAULT_STUDIO_INTRO_VIDEO };
+
+// Categorized image asset directories in src/images/
+export const DIR_CHARACTERS = '/src/images/characters';
+export const DIR_ENVIRONMENTS = '/src/images/environments';
+
 // High-fidelity image assets generated for VN Studio
-export const ASSET_MANSION = '/src/assets/images/vn_mystery_mansion_1793207565747.jpg';
-export const ASSET_CAFE = '/src/assets/images/vn_cafe_evening_1793207566384.jpg';
-export const ASSET_DETECTIVE = '/src/assets/images/vn_character_detective_1793207566680.jpg';
-export const ASSET_HELENA = '/src/assets/images/vn_character_helena_1793207567285.jpg';
+// Characters use background-removed transparent PNGs
+export const ASSET_MANSION = '/src/images/environments/vn_mystery_mansion_1793207565747.jpg';
+export const ASSET_CAFE = '/src/images/environments/vn_cafe_evening_1793207566384.jpg';
+export const ASSET_DETECTIVE = '/src/images/characters/vn_character_detective_1793207566680.png';
+export const ASSET_HELENA = '/src/images/characters/vn_character_helena_1793207567285.png';
+
+/**
+ * Normalizes legacy asset paths to the categorized directory structure:
+ * - Characters -> /src/images/characters/ (Transparent PNG)
+ * - Environments -> /src/images/environments/
+ */
+export function normalizeAssetPath(url?: string): string {
+  if (!url) return '';
+  if (url.includes('vn_character_detective')) return ASSET_DETECTIVE;
+  if (url.includes('vn_character_helena')) return ASSET_HELENA;
+  if (url.includes('vn_mystery_mansion')) return ASSET_MANSION;
+  if (url.includes('vn_cafe_evening')) return ASSET_CAFE;
+  return url;
+}
 
 // Preset Inventory Items Library
 export const PRESET_ITEMS: VNInventoryItem[] = [
@@ -272,7 +295,7 @@ export function validateAndRepairVNProject(raw: unknown): VNValidationReport {
   // 2. Title screen validation & fallback
   const rawTitleScreen = (obj.titleScreen as Record<string, unknown>) || {};
   let titleScreenBg = typeof rawTitleScreen.background === 'string' && rawTitleScreen.background.trim()
-    ? rawTitleScreen.background
+    ? normalizeAssetPath(rawTitleScreen.background)
     : '';
 
   if (!titleScreenBg) {
@@ -311,6 +334,19 @@ export function validateAndRepairVNProject(raw: unknown): VNValidationReport {
     showDifficultySelector: rawTitleScreen.showDifficultySelector !== false,
     defaultDifficulty: (rawTitleScreen.defaultDifficulty === 'hard' ? 'hard' : 'easy') as 'easy' | 'hard',
     themeColor: typeof rawTitleScreen.themeColor === 'string' ? rawTitleScreen.themeColor : '#f59e0b',
+    studioIntro: {
+      enabled: (rawTitleScreen.studioIntro as VNStudioIntroConfig)?.enabled !== false,
+      videoUrl:
+        typeof (rawTitleScreen.studioIntro as VNStudioIntroConfig)?.videoUrl === 'string' &&
+        (rawTitleScreen.studioIntro as VNStudioIntroConfig)?.videoUrl?.trim()
+          ? (rawTitleScreen.studioIntro as VNStudioIntroConfig).videoUrl
+          : DEFAULT_STUDIO_INTRO_VIDEO,
+      fallbackDuration:
+        typeof (rawTitleScreen.studioIntro as VNStudioIntroConfig)?.fallbackDuration === 'number'
+          ? (rawTitleScreen.studioIntro as VNStudioIntroConfig).fallbackDuration
+          : 3800,
+      allowSkip: (rawTitleScreen.studioIntro as VNStudioIntroConfig)?.allowSkip !== false,
+    },
   };
 
   // 3. Settings validation
@@ -420,7 +456,7 @@ export function validateAndRepairVNProject(raw: unknown): VNValidationReport {
         sceneIds.add(sId);
 
         // Fallback for background
-        let bg = typeof sObj.background === 'string' && sObj.background.trim() ? sObj.background : '';
+        let bg = typeof sObj.background === 'string' && sObj.background.trim() ? normalizeAssetPath(sObj.background) : '';
         if (!bg) {
           bg = sIdx % 2 === 0 ? ASSET_MANSION : ASSET_CAFE;
           fallbacksApplied.push({
@@ -440,7 +476,7 @@ export function validateAndRepairVNProject(raw: unknown): VNValidationReport {
               let speaker = typeof dObj.speaker === 'string' && dObj.speaker.trim() ? dObj.speaker : 'Narrador';
               const text = typeof dObj.text === 'string' && dObj.text.trim() ? dObj.text : '...';
 
-              let characterImage = typeof dObj.characterImage === 'string' ? dObj.characterImage : undefined;
+              let characterImage = typeof dObj.characterImage === 'string' ? normalizeAssetPath(dObj.characterImage) : undefined;
               let characterId = typeof dObj.characterId === 'string' ? dObj.characterId : undefined;
 
               // Auto-assign character portrait fallback if characterId known
@@ -516,7 +552,7 @@ export function validateAndRepairVNProject(raw: unknown): VNValidationReport {
             if (typeof charItem === 'object' && charItem !== null) {
               const cObj = charItem as Record<string, unknown>;
               const cId = typeof cObj.characterId === 'string' ? cObj.characterId : `char_${cIdx}`;
-              let cImg = typeof cObj.characterImage === 'string' ? cObj.characterImage : undefined;
+              let cImg = typeof cObj.characterImage === 'string' ? normalizeAssetPath(cObj.characterImage) : undefined;
               if (!cImg && cId) {
                 const preset = PRESET_CHARACTERS.find((p) => p.id === cId);
                 if (preset) cImg = preset.avatar;
@@ -693,7 +729,7 @@ export function validateAndRepairVNProject(raw: unknown): VNValidationReport {
           title: typeof eObj.title === 'string' && eObj.title.trim() ? eObj.title : `Final ${eIdx + 1}`,
           type: (eObj.type as VNEnding['type']) || 'good',
           description: typeof eObj.description === 'string' ? eObj.description : 'Desfecho alcançado pelas suas escolhas.',
-          image: typeof eObj.image === 'string' ? eObj.image : ASSET_MANSION,
+          image: typeof eObj.image === 'string' ? normalizeAssetPath(eObj.image) : ASSET_MANSION,
           requiredConditions: Array.isArray(eObj.requiredConditions) ? (eObj.requiredConditions as VNEnding['requiredConditions']) : undefined,
         });
       }
@@ -759,7 +795,15 @@ export function createMinimalFallbackProject(title: string): VNProject {
       continueButtonText: 'Continuar',
       showEndingsGallery: true,
       showSettings: true,
+      showDifficultySelector: true,
+      defaultDifficulty: 'easy',
       themeColor: '#f59e0b',
+      studioIntro: {
+        enabled: true,
+        videoUrl: DEFAULT_STUDIO_INTRO_VIDEO,
+        allowSkip: true,
+        fallbackDuration: 3800,
+      },
     },
     variables: [
       {

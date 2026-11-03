@@ -60,6 +60,7 @@ import { WeatherLayer } from './WeatherLayer';
 import { StageLayerRenderer } from './StageLayerRenderer';
 import { StageCharacters } from './StageCharacters';
 import { InventoryFooter } from './InventoryFooter';
+import { StudioIntroScreen } from './StudioIntroScreen';
 
 interface VNPlayerProps {
   project: VNProject;
@@ -70,8 +71,8 @@ interface VNPlayerProps {
 export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEditor }) => {
   // Navigation / View modes
   const [viewMode, setViewMode] = useState<
-    'TITLE' | 'PLAYING' | 'ENDING' | 'SAVES_MODAL' | 'SETTINGS_MODAL' | 'ENDINGS_GALLERY'
-  >('TITLE');
+    'STUDIO_INTRO' | 'TITLE' | 'PLAYING' | 'ENDING' | 'SAVES_MODAL' | 'SETTINGS_MODAL' | 'ENDINGS_GALLERY'
+  >(project.titleScreen?.studioIntro?.enabled !== false ? 'STUDIO_INTRO' : 'TITLE');
 
   // Game state
   const [currentSceneId, setCurrentSceneId] = useState<string>(project.initialSceneId || project.scenes[0]?.id || '');
@@ -701,6 +702,18 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [viewMode, isTyping, currentDialogue, currentScene]);
 
+  // Render Studio Presentation (a-brain GAMES Intro)
+  if (viewMode === 'STUDIO_INTRO') {
+    return (
+      <StudioIntroScreen
+        studioIntro={project.titleScreen?.studioIntro}
+        onComplete={() => {
+          setViewMode('TITLE');
+        }}
+      />
+    );
+  }
+
   // Render Title Screen
   if (viewMode === 'TITLE') {
     const bgUrl = getSceneBackground(project.titleScreen?.background);
@@ -869,6 +882,21 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
               >
                 <Sliders className="w-3.5 h-3.5 text-slate-400" />
                 <span>Preferências de Áudio & Texto</span>
+              </button>
+            )}
+
+            {/* Replay Studio Presentation */}
+            {project.titleScreen?.studioIntro?.enabled !== false && (
+              <button
+                onClick={() => {
+                  audioEngine.stopBgm();
+                  setViewMode('STUDIO_INTRO');
+                }}
+                className="w-full py-2 px-6 rounded-xl font-medium text-[11px] text-cyan-300/80 hover:text-cyan-200 bg-slate-950/70 hover:bg-slate-900 border border-cyan-900/40 hover:border-cyan-700/60 transition-all flex items-center justify-center gap-2"
+                title="Rever apresentação de abertura do estúdio a-brain GAMES"
+              >
+                <Tv className="w-3 h-3 text-cyan-400" />
+                <span>Apresentação do Estúdio (a-brain)</span>
               </button>
             )}
           </div>
