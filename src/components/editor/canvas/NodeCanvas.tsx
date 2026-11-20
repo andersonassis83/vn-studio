@@ -4,7 +4,7 @@
  * undo/redo history, auto-layout, mini-map, and quick inspector.
  */
 
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { VNScene, VNProject, VNChoice } from '../../../types/vn';
 import {
   computeCanvasAutoLayout,
@@ -17,6 +17,7 @@ import { CanvasConnectionLines, DraggingWireState } from './CanvasConnectionLine
 import { CanvasNodeCard } from './CanvasNodeCard';
 import { SceneQuickInspector } from './SceneQuickInspector';
 import { audioEngine } from '../../../utils/audioEngine';
+import { analyzeStoryGraph } from '../../../utils/storyAnalyzer';
 import {
   Undo2,
   Redo2,
@@ -31,18 +32,23 @@ import {
   Layers,
   ArrowRight,
   HelpCircle,
+  ShieldCheck,
+  AlertTriangle,
+  X,
 } from 'lucide-react';
 
 interface NodeCanvasProps {
   project: VNProject;
   onChange: (updated: VNProject) => void;
   onOpenScriptEditor: (sceneId: string) => void;
+  onPlayFromScene?: (sceneId: string) => void;
 }
 
 export const NodeCanvas: React.FC<NodeCanvasProps> = ({
   project,
   onChange,
   onOpenScriptEditor,
+  onPlayFromScene,
 }) => {
   // --- Viewport Pan & Zoom State ---
   const [pan, setPan] = useState<CanvasPoint>({ x: 80, y: 80 });
@@ -128,8 +134,10 @@ export const NodeCanvas: React.FC<NodeCanvasProps> = ({
   const [draggingWire, setDraggingWire] = useState<DraggingWireState | null>(null);
   const [hoveredInputSceneId, setHoveredInputSceneId] = useState<string | null>(null);
 
-  // Search Filter
+  // Search Filter & QA Panel
   const [sceneFilter, setSceneFilter] = useState('');
+  const [showQADrawer, setShowQADrawer] = useState(false);
+  const qaReport = useMemo(() => analyzeStoryGraph(project), [project]);
 
   // Viewport dimensions
   const [dimensions, setDimensions] = useState({ width: 1200, height: 800 });
@@ -217,11 +225,18 @@ export const NodeCanvas: React.FC<NodeCanvasProps> = ({
     });
   };
 
-  // Center on a specific scene by ID
+  // Center on a specific scene by ID (ensuring legible zoom)
   const handleLocateScene = (sceneId: string) => {
     const pos = nodePositions[sceneId];
-    if (pos) {
-      handleCenterAt(pos.x + NODE_WIDTH / 2, pos.y + NODE_HEIGHT / 2);
+    if (pos && containerRef.current) {
+      const targetZoom = Math.max(zoom, 0.85);
+      const viewW = containerRef.current.clientWidth;
+      const viewH = containerRef.current.clientHeight;
+      setZoom(targetZoom);
+      setPan({
+        x: Math.round(viewW / 2 - (pos.x + NODE_WIDTH / 2) * targetZoom),
+        y: Math.round(viewH / 2 - (pos.y + NODE_HEIGHT / 2) * targetZoom),
+      });
       setSelectedSceneId(sceneId);
       audioEngine.playSfx('choice');
     }
@@ -737,6 +752,28 @@ export const NodeCanvas: React.FC<NodeCanvasProps> = ({
           <Grid className="w-4 h-4" />
         </button>
 
+        {/* QA Health Badge Button */}
+        <button
+          onClick={() => setShowQADrawer((v) => !v)}
+          className={`px-2.5 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+            qaReport.totalIssues === 0
+              ? 'bg-emerald-950/60 border-emerald-700/50 text-emerald-300 hover:bg-emerald-900/60'
+              : 'bg-amber-950/60 border-amber-600/50 text-amber-300 hover:bg-amber-900/60'
+          }`}
+          title="Abrir auditoria do fluxo narrativo (QA)"
+        >
+          {qaReport.totalIssues === 0 ? (
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+          ) : (
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
+          )}
+          <span>
+            {qaReport.totalIssues === 0
+              ? 'Fluxo 100%'
+              : `${qaReport.totalIssues} ${qaReport.totalIssues === 1 ? 'alerta' : 'alertas'}`}
+          </span>
+        </button>
+
         {/* Search Input */}
         <div className="relative ml-1 hidden sm:block">
           <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -769,6 +806,98 @@ export const NodeCanvas: React.FC<NodeCanvasProps> = ({
         </div>
       </div>
 
+      {/* --- QA DIAGNOSTICS FLOATING DRAWER --- */}
+      {showQADrawer && (
+        <div
+          onMouseDown={(e) => e.stopPropagation()}
+          className="absolute top-20 left-4 z-30 w-80 max-h-[65vh] overflow-y-auto bg-slate-900/95 backdrop-blur-xl border border-slate-700 rounded-2xl shadow-2xl p-4 space-y-3 text-xs"
+        >
+          <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+            <span className="font-bold text-white flex items-center gap-1.5">
+              <ShieldCheck className="w-4 h-4 text-amber-400" />
+              <span>Saúde do Fluxo ({qaReport.healthScore}%)</span>
+            </span>
+            <button
+              onClick={() => setShowQADrawer(false)}
+              className="p-1 text-slate-400 hover:text-white rounded hover:bg-slate-800"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {qaReport.totalIssues === 0 ? (
+            <p className="text-emerald-300 text-[11px] leading-relaxed">
+              Todas as cenas são alcançáveis, todos os links existem e não há becos sem saída ou itens bloqueados.
+            </p>
+          ) : (
+            <div className="space-y-2.5 text-[11px]">
+              {qaReport.brokenLinks.length > 0 && (
+                <div className="space-y-1">
+                  <div className="font-bold text-rose-400">Links Quebrados ({qaReport.brokenLinks.length})</div>
+                  {qaReport.brokenLinks.map((b, i) => (
+                    <button
+                      key={i}
+                      onClick={() => handleLocateScene(b.sourceSceneId)}
+                      className="w-full text-left p-2 rounded-lg bg-rose-950/30 border border-rose-800/40 hover:border-rose-500 text-slate-200"
+                    >
+                      <span className="font-semibold">{b.sourceSceneTitle}</span>: "{b.label}" aponta para{' '}
+                      <span className="font-mono text-rose-300">#{b.missingTargetId}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {qaReport.orphanScenes.length > 0 && (
+                <div className="space-y-1">
+                  <div className="font-bold text-amber-400">Cenas Órfãs / Isoladas ({qaReport.orphanScenes.length})</div>
+                  {qaReport.orphanScenes.map((s) => (
+                    <button
+                      key={s.id}
+                      onClick={() => handleLocateScene(s.id)}
+                      className="w-full text-left p-2 rounded-lg bg-amber-950/25 border border-amber-800/40 hover:border-amber-500 text-slate-200 flex items-center justify-between"
+                    >
+                      <span className="truncate">{s.title}</span>
+                      <span className="font-mono text-[10px] text-amber-300">#{s.id}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {qaReport.deadEndScenes.length > 0 && (
+                <div className="space-y-1">
+                  <div className="font-bold text-amber-300">Cenas sem Saída ({qaReport.deadEndScenes.length})</div>
+                  {qaReport.deadEndScenes.map((s) => (
+                    <button
+                      key={s.id}
+                      onClick={() => handleLocateScene(s.id)}
+                      className="w-full text-left p-2 rounded-lg bg-slate-950 border border-slate-800 hover:border-amber-400 text-slate-200 flex items-center justify-between"
+                    >
+                      <span className="truncate">{s.title}</span>
+                      <span className="text-[10px] text-slate-400">Sem opções/final</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {qaReport.itemSoftLocks.length > 0 && (
+                <div className="space-y-1">
+                  <div className="font-bold text-orange-400">Possíveis Soft-Locks de Item ({qaReport.itemSoftLocks.length})</div>
+                  {qaReport.itemSoftLocks.map((l, i) => (
+                    <button
+                      key={i}
+                      onClick={() => handleLocateScene(l.usedInSceneId)}
+                      className="w-full text-left p-2 rounded-lg bg-orange-950/25 border border-orange-800/40 text-slate-200"
+                    >
+                      Item <span className="font-mono text-orange-300">{l.itemId}</span> exigido em {l.usedInSceneTitle} ({l.context}), mas nunca concedido no roteiro.
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* --- HELP / HINT BADGE --- */}
       <div className="absolute top-4 right-4 z-20 hidden md:flex items-center gap-2 bg-slate-900/80 backdrop-blur-md px-3 py-1.5 rounded-full border border-slate-800 text-[11px] text-slate-400">
         <HelpCircle className="w-3.5 h-3.5 text-amber-400" />
@@ -796,6 +925,9 @@ export const NodeCanvas: React.FC<NodeCanvasProps> = ({
         <div className="absolute inset-0 pointer-events-auto">
           {project.scenes.map((scene) => {
             const pos = nodePositions[scene.id] || { x: 100, y: 100 };
+            const isOrphan = qaReport.orphanScenes.some((o) => o.id === scene.id);
+            const isDeadEnd = qaReport.deadEndScenes.some((d) => d.id === scene.id);
+            const hasBrokenLink = qaReport.brokenLinks.some((b) => b.sourceSceneId === scene.id);
             return (
               <CanvasNodeCard
                 key={scene.id}
@@ -804,6 +936,9 @@ export const NodeCanvas: React.FC<NodeCanvasProps> = ({
                 isSelected={selectedSceneId === scene.id}
                 isInitial={project.initialSceneId === scene.id}
                 isWireTarget={hoveredInputSceneId === scene.id}
+                isOrphan={isOrphan}
+                isDeadEnd={isDeadEnd}
+                hasBrokenLink={hasBrokenLink}
                 onSelect={setSelectedSceneId}
                 onStartDragNode={handleStartDragNode}
                 onStartConnecting={handleStartConnecting}
@@ -812,6 +947,7 @@ export const NodeCanvas: React.FC<NodeCanvasProps> = ({
                 onDeleteScene={handleDeleteScene}
                 onAddChoice={handleAddChoice}
                 onHoverInputPort={setHoveredInputSceneId}
+                onPlayFromScene={onPlayFromScene}
               />
             );
           })}
@@ -842,6 +978,7 @@ export const NodeCanvas: React.FC<NodeCanvasProps> = ({
             onUpdateScene={handleUpdateScene}
             onClose={() => setSelectedSceneId(null)}
             onOpenFullScript={(sceneId) => onOpenScriptEditor(sceneId)}
+            onPlayFromScene={onPlayFromScene}
           />
         </div>
       )}

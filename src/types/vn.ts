@@ -41,7 +41,9 @@ export interface VNChoice {
   text: string;
   targetSceneId: string;
   variableEffects?: Record<string, number>; // e.g. { "coragem": 2, "percepcao": -1 }
-  condition?: VNVariableCondition; // If set, only selectable if condition met
+  condition?: VNVariableCondition; // Legacy single condition
+  conditions?: VNVariableCondition[]; // Multi-condition rules
+  conditionLogic?: 'all' | 'any'; // Whether all or any condition must match (default: 'all')
   conditionFailedMessage?: string; // Optional tooltip explaining why choice is locked
   previewEffectText?: string; // Optional hint like "[+2 Coragem]"
   itemRewards?: string[]; // Item IDs granted to the player when this choice is selected
@@ -52,6 +54,12 @@ export interface VNChoice {
 
 export type VNWeatherEffect = 'none' | 'rain' | 'snow' | 'fog' | 'embers' | 'vignette';
 
+export type VNSceneTransition = 'none' | 'fade' | 'dissolve' | 'slide-left' | 'slide-right' | 'zoom';
+
+export type VNDialogueMode = 'adv' | 'nvl';
+
+export type VNDialogueBoxStyle = 'glass' | 'classic' | 'cyber' | 'minimal';
+
 export type StagePosition = 'far-left' | 'left' | 'center' | 'right' | 'far-right';
 
 export interface VNCharacterOnStage {
@@ -60,6 +68,8 @@ export interface VNCharacterOnStage {
   name: string;
   characterImage?: string;
   position: StagePosition;
+  customX?: number; // Custom percentage X (0 - 100) for drag-and-drop staging
+  customY?: number; // Custom bottom offset percentage (0 - 60)
   expression?: 'neutral' | 'happy' | 'serious' | 'shocked' | 'sad' | 'blush';
   isFlipped?: boolean; // Horizontal flip
   scale?: number; // 0.8 - 1.25
@@ -91,6 +101,12 @@ export interface VNDialogue {
   customSfxUrl?: string;
   textSpeedMultiplier?: number;
   cameraEffect?: 'none' | 'shake' | 'zoom' | 'flash';
+  characterAction?: 'none' | 'enter-left' | 'enter-right' | 'fade-in' | 'bounce' | 'shake' | 'exit';
+  backgroundOverride?: string; // Mid-scene background switch (TyranoBuilder / Ren'Py style)
+  bgmOverride?: string; // Mid-scene BGM switch
+  condition?: VNVariableCondition; // If set, dialogue is skipped unless condition is true
+  requiredItemId?: string; // If set, dialogue is skipped unless player holds this item
+  variableEffects?: Record<string, number>; // Side effects applied when reaching this line
   itemRewardId?: string; // Optional item acquired when this line is spoken
 }
 
@@ -119,6 +135,10 @@ export interface VNScene {
   id: string;
   title: string;
   mode?: 'novel' | 'point_and_click'; // Scene gameplay mode: standard dialogue VN or interactive Point and Click (PAC)
+  dialogueMode?: VNDialogueMode; // 'adv' (bottom box) or 'nvl' (full-screen literary log)
+  transition?: VNSceneTransition; // Entry transition animation
+  isCollectibleCG?: boolean; // Marks scene background as unlockable CG in gallery
+  cgTitle?: string; // Title shown in CG Gallery
   background: string; // preset ID ('mansion', 'cafe', etc.) or image URL or data URI
   backgroundType?: 'image' | 'video' | 'gif';
   bgmTheme?: string; // preset theme ID ('theme_mystery', 'theme_cafe', etc.) or audio URL
@@ -181,7 +201,14 @@ export interface VNTitleScreen {
   showDifficultySelector?: boolean; // Admin can add a difficulty selector on the title screen
   defaultDifficulty?: VNDifficultyMode; // Default difficulty: 'easy' or 'hard'
   themeColor: string; // Hex or color key
+  uiStyle?: VNDialogueBoxStyle; // Theme preset for in-game dialogue box
   studioIntro?: VNStudioIntroConfig; // Presentation shown before the title screen
+}
+
+export interface VNPlaytestStartTarget {
+  sceneId: string;
+  dialogueIndex?: number;
+  skipIntro?: boolean;
 }
 
 export interface VNProjectSettings {

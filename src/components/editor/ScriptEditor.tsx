@@ -3,7 +3,6 @@
  */
 
 import React, { useState } from 'react';
-import { VNProject, VNScene, VNDialogue, VNChoice } from '../../types/vn';
 import {
   PRESET_BACKGROUNDS,
   PRESET_CHARACTERS,
@@ -34,16 +33,34 @@ import {
   Music,
   MousePointer,
 } from 'lucide-react';
-import { VNCharacterOnStage, VNStageLayer, VNWeatherEffect, StagePosition } from '../../types/vn';
+import {
+  VNProject,
+  VNScene,
+  VNDialogue,
+  VNChoice,
+  VNCharacterOnStage,
+  VNStageLayer,
+  VNWeatherEffect,
+  StagePosition,
+  VNSceneTransition,
+  VNDialogueMode,
+  VNPlaytestStartTarget,
+  VNVariableCondition,
+  ComparisonOperator,
+} from '../../types/vn';
 import { getAssetLibrary } from '../../utils/assetLibraryStorage';
 import { AssetPickerModal, AssetPickerType } from '../assets/AssetPickerModal';
 import { HotspotPinEditor } from './HotspotPinEditor';
+import { LiveStagePreview } from './LiveStagePreview';
+import { serializeToQuickScript, parseQuickScript } from '../../utils/storyUtils';
+import { Play, Code2, LayoutList, SlidersHorizontal, ImagePlus } from 'lucide-react';
 
 interface ScriptEditorProps {
   project: VNProject;
   onChange: (updated: VNProject) => void;
   initialSelectedSceneId?: string;
   onOpenCanvas?: () => void;
+  onPlayFromHere?: (target: VNPlaytestStartTarget) => void;
 }
 
 export const ScriptEditor: React.FC<ScriptEditorProps> = ({
@@ -51,10 +68,15 @@ export const ScriptEditor: React.FC<ScriptEditorProps> = ({
   onChange,
   initialSelectedSceneId,
   onOpenCanvas,
+  onPlayFromHere,
 }) => {
   const [selectedSceneId, setSelectedSceneId] = useState<string>(
     initialSelectedSceneId || project.initialSceneId || project.scenes[0]?.id || ''
   );
+  const [activeDialogueIndex, setActiveDialogueIndex] = useState<number>(0);
+  const [scriptViewMode, setScriptViewMode] = useState<'blocks' | 'quick_script'>('blocks');
+  const [quickScriptDraft, setQuickScriptDraft] = useState<string>('');
+  const [expandedAdvancedDialogues, setExpandedAdvancedDialogues] = useState<Record<string, boolean>>({});
   const [sceneSearch, setSceneSearch] = useState<string>('');
   const [pickerConfig, setPickerConfig] = useState<{
     type: AssetPickerType;
@@ -68,8 +90,14 @@ export const ScriptEditor: React.FC<ScriptEditorProps> = ({
   React.useEffect(() => {
     if (initialSelectedSceneId) {
       setSelectedSceneId(initialSelectedSceneId);
+      setActiveDialogueIndex(0);
     }
   }, [initialSelectedSceneId]);
+
+  React.useEffect(() => {
+    setActiveDialogueIndex(0);
+    setScriptViewMode('blocks');
+  }, [selectedSceneId]);
 
   const currentSceneIndex = project.scenes.findIndex((s) => s.id === selectedSceneId);
   const currentScene = project.scenes[currentSceneIndex] || project.scenes[0];
@@ -427,6 +455,16 @@ export const ScriptEditor: React.FC<ScriptEditorProps> = ({
       <div className="lg:col-span-8 space-y-6">
         {currentScene ? (
           <>
+            {/* Live Interactive Stage Preview (TyranoBuilder / VNM style) */}
+            <LiveStagePreview
+              project={project}
+              scene={currentScene}
+              dialogueIndex={activeDialogueIndex}
+              onChangeDialogueIndex={(idx) => setActiveDialogueIndex(idx)}
+              onUpdateScene={updateCurrentScene}
+              onPlayFromHere={onPlayFromHere}
+            />
+
             {/* Scene Header & Background Settings */}
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-sm space-y-4">
               <div className="flex items-center justify-between pb-3 border-b border-slate-800">
@@ -658,6 +696,77 @@ export const ScriptEditor: React.FC<ScriptEditorProps> = ({
                     <option value="video">Vídeo em Loop (MP4/WebM com áudio mudo)</option>
                     <option value="gif">GIF Animado em Loop</option>
                   </select>
+                </div>
+              </div>
+
+              {/* Scene Transition, Dialogue Mode (ADV/NVL), & CG Unlock */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-slate-800/60">
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                    Transição de Entrada
+                  </label>
+                  <select
+                    value={currentScene.transition || 'fade'}
+                    onChange={(e) =>
+                      updateCurrentScene((p) => ({
+                        ...p,
+                        transition: e.target.value as VNSceneTransition,
+                      }))
+                    }
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
+                  >
+                    <option value="fade">Fade Suave (Padrão)</option>
+                    <option value="dissolve">Dissolve Cinematográfico</option>
+                    <option value="slide-left">Deslizar da Esquerda</option>
+                    <option value="slide-right">Deslizar da Direita</option>
+                    <option value="zoom">Zoom Dramático</option>
+                    <option value="none">Corte Seco (Instantâneo)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                    Formato de Texto
+                  </label>
+                  <select
+                    value={currentScene.dialogueMode || 'adv'}
+                    onChange={(e) =>
+                      updateCurrentScene((p) => ({
+                        ...p,
+                        dialogueMode: e.target.value as VNDialogueMode,
+                      }))
+                    }
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
+                  >
+                    <option value="adv">ADV (Caixa Inferior Clássica)</option>
+                    <option value="nvl">NVL (Narrativa em Tela Cheia)</option>
+                  </select>
+                </div>
+
+                <div className="flex flex-col justify-center">
+                  <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(currentScene.isCollectibleCG)}
+                      onChange={(e) =>
+                        updateCurrentScene((p) => ({ ...p, isCollectibleCG: e.target.checked }))
+                      }
+                      className="rounded border-slate-700 text-amber-500"
+                    />
+                    <ImagePlus className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Desbloquear Arte na Galeria CG</span>
+                  </label>
+                  {currentScene.isCollectibleCG && (
+                    <input
+                      type="text"
+                      value={currentScene.cgTitle || ''}
+                      onChange={(e) =>
+                        updateCurrentScene((p) => ({ ...p, cgTitle: e.target.value }))
+                      }
+                      placeholder="Título da CG (ex: O Baile)"
+                      className="mt-1.5 w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1 text-[11px] text-amber-300"
+                    />
+                  )}
                 </div>
               </div>
 
@@ -1032,244 +1141,568 @@ export const ScriptEditor: React.FC<ScriptEditorProps> = ({
 
             {/* Dialogues Sequence Section */}
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-sm space-y-4">
-              <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
                 <h4 className="text-sm font-semibold text-white flex items-center gap-2">
                   <MessageSquare className="w-4 h-4 text-amber-400" />
                   <span>Diálogos e Falas ({currentScene.dialogues.length})</span>
                 </h4>
-                <button
-                  onClick={handleAddDialogue}
-                  className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium rounded-lg border border-slate-700 transition-colors flex items-center gap-1"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Adicionar Fala</span>
-                </button>
+
+                <div className="flex items-center gap-2">
+                  {/* Visual Blocks vs Ren'Py-like Quick Script Toggle */}
+                  <div className="flex items-center bg-slate-950 border border-slate-800 rounded-lg p-0.5 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => setScriptViewMode('blocks')}
+                      className={`px-2.5 py-1 rounded-md flex items-center gap-1 font-semibold transition-colors ${
+                        scriptViewMode === 'blocks'
+                          ? 'bg-amber-400 text-slate-950'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      <LayoutList className="w-3 h-3" />
+                      <span>Blocos</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuickScriptDraft(serializeToQuickScript(currentScene.dialogues));
+                        setScriptViewMode('quick_script');
+                      }}
+                      className={`px-2.5 py-1 rounded-md flex items-center gap-1 font-semibold transition-colors ${
+                        scriptViewMode === 'quick_script'
+                          ? 'bg-amber-400 text-slate-950'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      <Code2 className="w-3 h-3" />
+                      <span>Roteiro Rápido</span>
+                    </button>
+                  </div>
+
+                  {scriptViewMode === 'blocks' && (
+                    <button
+                      onClick={handleAddDialogue}
+                      className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium rounded-lg border border-slate-700 transition-colors flex items-center gap-1"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Adicionar Fala</span>
+                    </button>
+                  )}
+                </div>
               </div>
 
-              <div className="space-y-4">
-                {currentScene.dialogues.map((dialogue, dIdx) => (
-                  <div
-                    key={dialogue.id || dIdx}
-                    className="p-4 bg-slate-950/70 border border-slate-800 rounded-xl space-y-3 relative group"
-                  >
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <span className="w-5 h-5 rounded-md bg-slate-800 text-slate-400 text-[10px] font-mono flex items-center justify-center">
-                          {dIdx + 1}
-                        </span>
-                        <input
-                          type="text"
-                          value={dialogue.speaker}
-                          onChange={(e) => handleUpdateDialogue(dIdx, { speaker: e.target.value })}
-                          placeholder="Nome do Personagem (ex: Arthur, Narrador)"
-                          className="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1 text-xs text-amber-300 font-semibold focus:outline-none focus:border-amber-400 w-48"
+              {scriptViewMode === 'quick_script' ? (
+                <div className="space-y-3">
+                  <div className="p-3 bg-slate-950 border border-slate-800 rounded-xl text-[11px] text-slate-400 space-y-1">
+                    <div className="font-semibold text-amber-300">
+                      Sintaxe Rápida Estilo Ren'Py (1 linha por fala, suporte a {'{variável}'}):
+                    </div>
+                    <div className="font-mono text-[10px] text-slate-300">
+                      Detetive Arthur (serious) [sfx: dramatic | cam: shake | bg: library]: Olhe as marcas na parede, sua coragem atual é {'{coragem}'}.
+                    </div>
+                  </div>
+                  <textarea
+                    rows={14}
+                    value={quickScriptDraft}
+                    onChange={(e) => setQuickScriptDraft(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl p-4 text-xs font-mono text-slate-100 leading-relaxed focus:outline-none focus:border-amber-400"
+                    placeholder="Narrador: O silêncio tomou conta do salão..."
+                  />
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setScriptViewMode('blocks')}
+                      className="px-3 py-1.5 text-xs text-slate-400 hover:text-white rounded-lg hover:bg-slate-800"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const parsed = parseQuickScript(
+                          quickScriptDraft,
+                          currentScene.dialogues,
+                          project
+                        );
+                        updateCurrentScene((p) => ({ ...p, dialogues: parsed }));
+                        setScriptViewMode('blocks');
+                        audioEngine.playSfx('choice');
+                      }}
+                      className="px-4 py-1.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs rounded-lg shadow-sm"
+                    >
+                      Sincronizar Roteiro nas Falas
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {currentScene.dialogues.map((dialogue, dIdx) => {
+                    const isFocused = activeDialogueIndex === dIdx;
+                    const showAdvanced = Boolean(expandedAdvancedDialogues[dialogue.id]);
+                    return (
+                      <div
+                        key={dialogue.id || dIdx}
+                        onClick={() => setActiveDialogueIndex(dIdx)}
+                        className={`p-4 bg-slate-950/70 border rounded-xl space-y-3 relative group transition-colors ${
+                          isFocused
+                            ? 'border-amber-400/70 ring-1 ring-amber-400/20'
+                            : 'border-slate-800 hover:border-slate-700'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`w-5 h-5 rounded-md text-[10px] font-mono flex items-center justify-center ${
+                                isFocused
+                                  ? 'bg-amber-400 text-slate-950 font-bold'
+                                  : 'bg-slate-800 text-slate-400'
+                              }`}
+                            >
+                              {dIdx + 1}
+                            </span>
+                            <input
+                              type="text"
+                              value={dialogue.speaker}
+                              onChange={(e) => handleUpdateDialogue(dIdx, { speaker: e.target.value })}
+                              placeholder="Nome do Personagem (ex: Arthur, Narrador)"
+                              className="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1 text-xs text-amber-300 font-semibold focus:outline-none focus:border-amber-400 w-48"
+                            />
+                          </div>
+
+                          {/* Controls: Play from line, Advanced, Reorder & Delete */}
+                          <div className="flex items-center gap-1">
+                            {onPlayFromHere && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onPlayFromHere({
+                                    sceneId: currentScene.id,
+                                    dialogueIndex: dIdx,
+                                    skipIntro: true,
+                                  });
+                                }}
+                                className="px-2 py-1 text-[10px] font-semibold text-amber-300 hover:text-slate-950 hover:bg-amber-400 rounded border border-amber-400/30 flex items-center gap-1 transition-colors"
+                                title="Testar jogo exatamente a partir desta fala"
+                              >
+                                <Play className="w-2.5 h-2.5 fill-current" />
+                                <span>Testar</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setExpandedAdvancedDialogues((prev) => ({
+                                  ...prev,
+                                  [dialogue.id]: !prev[dialogue.id],
+                                }));
+                              }}
+                              className={`p-1 rounded hover:bg-slate-800 ${
+                                showAdvanced ||
+                                dialogue.backgroundOverride ||
+                                dialogue.bgmOverride ||
+                                dialogue.condition ||
+                                dialogue.requiredItemId ||
+                                (dialogue.characterAction && dialogue.characterAction !== 'none')
+                                  ? 'text-amber-400'
+                                  : 'text-slate-400 hover:text-white'
+                              }`}
+                              title="Direção avançada: troca de cenário/BGM, ação de sprite e condição"
+                            >
+                              <SlidersHorizontal className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              disabled={dIdx === 0}
+                              onClick={() => handleMoveDialogue(dIdx, 'up')}
+                              className="p-1 text-slate-400 hover:text-white disabled:opacity-30 rounded hover:bg-slate-800"
+                            >
+                              <ChevronUp className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              disabled={dIdx === currentScene.dialogues.length - 1}
+                              onClick={() => handleMoveDialogue(dIdx, 'down')}
+                              className="p-1 text-slate-400 hover:text-white disabled:opacity-30 rounded hover:bg-slate-800"
+                            >
+                              <ChevronDown className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={() => handleDeleteDialogue(dIdx)}
+                              className="p-1 text-slate-500 hover:text-rose-400 rounded hover:bg-slate-800"
+                              title="Remover fala"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Character Sprite, SFX & Camera Effects */}
+                        <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 text-xs">
+                          <div>
+                            <div className="flex items-center justify-between mb-0.5">
+                              <label className="text-[10px] text-slate-400">Avatar / Sprite</label>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPickerConfig({
+                                    type: 'character',
+                                    title: 'Banco de Personagens',
+                                    currentValue: dialogue.characterId,
+                                    onSelect: (sel) =>
+                                      handleUpdateDialogue(dIdx, {
+                                        characterId: sel.id,
+                                        characterImage: sel.url,
+                                        speaker: sel.name,
+                                      }),
+                                  })
+                                }
+                                className="text-[9px] text-amber-400 hover:text-amber-300 font-semibold"
+                                title="Escolher do Banco de Personagens"
+                              >
+                                Banco
+                              </button>
+                            </div>
+                            <select
+                              value={dialogue.characterId || ''}
+                              onChange={(e) => {
+                                const found = assetLib.characters.find((c) => c.id === e.target.value);
+                                handleUpdateDialogue(dIdx, {
+                                  characterId: e.target.value || undefined,
+                                  characterImage: found?.avatar,
+                                  speaker: found?.name || dialogue.speaker,
+                                });
+                              }}
+                              className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2 py-1 text-[11px] text-white"
+                            >
+                              <option value="">Sem Avatar (Narrador)</option>
+                              <optgroup label="Personagens do Banco">
+                                {assetLib.characters.map((c) => (
+                                  <option key={c.id} value={c.id}>
+                                    {c.name}
+                                  </option>
+                                ))}
+                              </optgroup>
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="block text-[10px] text-slate-400 mb-0.5">Expressão</label>
+                            <select
+                              value={dialogue.expression || 'neutral'}
+                              onChange={(e) =>
+                                handleUpdateDialogue(dIdx, {
+                                  expression: e.target.value as VNDialogue['expression'],
+                                })
+                              }
+                              className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2 py-1 text-[11px] text-white"
+                            >
+                              <option value="neutral">Neutro</option>
+                              <option value="happy">Feliz / Sorrindo</option>
+                              <option value="serious">Sério / Tenso</option>
+                              <option value="shocked">Chocado / Surpreso</option>
+                              <option value="sad">Triste</option>
+                              <option value="blush">Envergonhado</option>
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="block text-[10px] text-slate-400 mb-0.5">Efeito de Câmera</label>
+                            <select
+                              value={dialogue.cameraEffect || 'none'}
+                              onChange={(e) =>
+                                handleUpdateDialogue(dIdx, {
+                                  cameraEffect: e.target.value as VNDialogue['cameraEffect'],
+                                })
+                              }
+                              className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2 py-1 text-[11px] text-amber-300"
+                            >
+                              <option value="none">Estável</option>
+                              <option value="shake">Tremor (Shake)</option>
+                              <option value="zoom">Zoom Dramático</option>
+                              <option value="flash">Clarão / Flash</option>
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="block text-[10px] text-slate-400 mb-0.5">Destaque no Palco</label>
+                            <select
+                              value={dialogue.activeCharacterId || ''}
+                              onChange={(e) =>
+                                handleUpdateDialogue(dIdx, {
+                                  activeCharacterId: e.target.value || undefined,
+                                })
+                              }
+                              className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2 py-1 text-[11px] text-white"
+                            >
+                              <option value="">Auto (Falante)</option>
+                              {(currentScene.charactersOnStage || []).map((c) => (
+                                <option key={c.id} value={c.characterId || c.id}>
+                                  {c.name} ({c.position})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div>
+                            <div className="flex items-center justify-between mb-0.5">
+                              <label className="text-[10px] text-slate-400">SFX</label>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPickerConfig({
+                                    type: 'sfx',
+                                    title: 'Banco de Efeitos Sonoros',
+                                    currentValue: dialogue.sfx,
+                                    onSelect: (sel) => {
+                                      handleUpdateDialogue(dIdx, { sfx: sel.id || sel.url });
+                                      audioEngine.playSfx(sel.url || sel.id);
+                                    },
+                                  })
+                                }
+                                className="text-[9px] text-emerald-400 hover:text-emerald-300 font-semibold"
+                              >
+                                Banco
+                              </button>
+                            </div>
+                            <select
+                              value={dialogue.sfx || 'none'}
+                              onChange={(e) => {
+                                const val = e.target.value as any;
+                                handleUpdateDialogue(dIdx, { sfx: val });
+                                if (val && val !== 'none') audioEngine.playSfx(val);
+                              }}
+                              className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2 py-1 text-[11px] text-white"
+                            >
+                              <option value="none">Sem Efeito</option>
+                              <optgroup label="Sons do Banco de SFX">
+                                {assetLib.sfx.map((s) => (
+                                  <option key={s.id} value={s.url || s.id}>
+                                    {s.name}
+                                  </option>
+                                ))}
+                              </optgroup>
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="text-[10px] text-slate-400 block mb-0.5">Item Concedido</label>
+                            <select
+                              value={dialogue.itemRewardId || ''}
+                              onChange={(e) => handleUpdateDialogue(dIdx, { itemRewardId: e.target.value || undefined })}
+                              className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2 py-1 text-[11px] text-white"
+                            >
+                              <option value="">Nenhum</option>
+                              {(project.items || []).map((it) => (
+                                <option key={it.id} value={it.id}>
+                                  🎁 {it.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+
+                        {/* Advanced Direction & Condition Drawer */}
+                        {showAdvanced && (
+                          <div className="p-3 bg-slate-900/90 border border-slate-800 rounded-xl grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-[11px]">
+                            <div>
+                              <label className="block text-[10px] text-slate-400 mb-0.5">
+                                Ação do Sprite
+                              </label>
+                              <select
+                                value={dialogue.characterAction || 'none'}
+                                onChange={(e) =>
+                                  handleUpdateDialogue(dIdx, {
+                                    characterAction: e.target.value as VNDialogue['characterAction'],
+                                  })
+                                }
+                                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-white"
+                              >
+                                <option value="none">Nenhuma</option>
+                                <option value="enter-left">Entrar pela Esquerda</option>
+                                <option value="enter-right">Entrar pela Direita</option>
+                                <option value="fade-in">Surgir (Fade-in)</option>
+                                <option value="bounce">Pulo / Ênfase</option>
+                                <option value="shake">Tremer Personagem</option>
+                                <option value="exit">Sair do Palco</option>
+                              </select>
+                            </div>
+
+                            <div>
+                              <label className="block text-[10px] text-slate-400 mb-0.5">
+                                Trocar Cenário Nesta Fala
+                              </label>
+                              <select
+                                value={dialogue.backgroundOverride || ''}
+                                onChange={(e) =>
+                                  handleUpdateDialogue(dIdx, {
+                                    backgroundOverride: e.target.value || undefined,
+                                  })
+                                }
+                                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-white"
+                              >
+                                <option value="">Manter cenário da cena</option>
+                                {assetLib.backgrounds.map((bg) => (
+                                  <option key={bg.id} value={bg.id}>
+                                    {bg.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+
+                            <div>
+                              <label className="block text-[10px] text-slate-400 mb-0.5">
+                                Trocar Música Nesta Fala
+                              </label>
+                              <select
+                                value={dialogue.bgmOverride || ''}
+                                onChange={(e) =>
+                                  handleUpdateDialogue(dIdx, {
+                                    bgmOverride: e.target.value || undefined,
+                                  })
+                                }
+                                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-white"
+                              >
+                                <option value="">Manter música da cena</option>
+                                {assetLib.audio.map((aud) => (
+                                  <option key={aud.id} value={aud.url}>
+                                    {aud.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+
+                            <div>
+                              <label className="block text-[10px] text-slate-400 mb-0.5">
+                                Exigir Variável (Fala Condicional)
+                              </label>
+                              <div className="flex items-center gap-1">
+                                <select
+                                  value={dialogue.condition?.variableKey || ''}
+                                  onChange={(e) => {
+                                    const key = e.target.value;
+                                    handleUpdateDialogue(dIdx, {
+                                      condition: key
+                                        ? {
+                                            variableKey: key,
+                                            operator: dialogue.condition?.operator || '>=',
+                                            value: dialogue.condition?.value ?? 1,
+                                          }
+                                        : undefined,
+                                    });
+                                  }}
+                                  className="flex-1 min-w-0 bg-slate-950 border border-slate-700 rounded px-1.5 py-1 text-white"
+                                >
+                                  <option value="">Sempre visível</option>
+                                  {project.variables.map((v) => (
+                                    <option key={v.id} value={v.key}>
+                                      {v.name}
+                                    </option>
+                                  ))}
+                                </select>
+                                {dialogue.condition && (
+                                  <>
+                                    <select
+                                      value={dialogue.condition.operator}
+                                      onChange={(e) =>
+                                        handleUpdateDialogue(dIdx, {
+                                          condition: {
+                                            ...dialogue.condition!,
+                                            operator: e.target.value as ComparisonOperator,
+                                          },
+                                        })
+                                      }
+                                      className="bg-slate-950 border border-slate-700 rounded px-1 py-1 text-amber-300 font-mono"
+                                    >
+                                      <option value=">=">&gt;=</option>
+                                      <option value="<=">&lt;=</option>
+                                      <option value="==">==</option>
+                                      <option value="!=">!=</option>
+                                      <option value=">">&gt;</option>
+                                      <option value="<">&lt;</option>
+                                    </select>
+                                    <input
+                                      type="number"
+                                      value={dialogue.condition.value}
+                                      onChange={(e) =>
+                                        handleUpdateDialogue(dIdx, {
+                                          condition: {
+                                            ...dialogue.condition!,
+                                            value: parseInt(e.target.value) || 0,
+                                          },
+                                        })
+                                      }
+                                      className="w-12 bg-slate-950 border border-slate-700 rounded px-1 py-1 text-center text-white font-mono"
+                                    />
+                                  </>
+                                )}
+                              </div>
+                            </div>
+
+                            <div>
+                              <label className="block text-[10px] text-slate-400 mb-0.5">
+                                Exigir Item para Exibir Fala
+                              </label>
+                              <select
+                                value={dialogue.requiredItemId || ''}
+                                onChange={(e) =>
+                                  handleUpdateDialogue(dIdx, {
+                                    requiredItemId: e.target.value || undefined,
+                                  })
+                                }
+                                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-white"
+                              >
+                                <option value="">Sem item exigido</option>
+                                {(project.items || []).map((it) => (
+                                  <option key={it.id} value={it.id}>
+                                    {it.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+
+                            <div>
+                              <label className="block text-[10px] text-slate-400 mb-0.5">
+                                Efeito de Atributo ao Ler
+                              </label>
+                              <div className="flex flex-wrap gap-1">
+                                {project.variables.slice(0, 2).map((v) => (
+                                  <label
+                                    key={v.id}
+                                    className="inline-flex items-center gap-1 bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5"
+                                  >
+                                    <span className="text-[10px] text-slate-400">{v.key}:</span>
+                                    <input
+                                      type="number"
+                                      value={dialogue.variableEffects?.[v.key] ?? 0}
+                                      onChange={(e) => {
+                                        const val = parseInt(e.target.value) || 0;
+                                        const next = { ...(dialogue.variableEffects || {}) };
+                                        if (val === 0) delete next[v.key];
+                                        else next[v.key] = val;
+                                        handleUpdateDialogue(dIdx, { variableEffects: next });
+                                      }}
+                                      className="w-10 bg-transparent text-amber-300 font-mono text-center focus:outline-none"
+                                    />
+                                  </label>
+                                ))}
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Dialogue Text Box */}
+                        <textarea
+                          rows={2}
+                          value={dialogue.text}
+                          onChange={(e) => handleUpdateDialogue(dIdx, { text: e.target.value })}
+                          placeholder="Digite o texto falado (dica: use {chave_variavel} para mostrar valores ao vivo)..."
+                          className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-amber-400"
                         />
                       </div>
-
-                      {/* Controls: Reorder & Delete */}
-                      <div className="flex items-center gap-1">
-                        <button
-                          disabled={dIdx === 0}
-                          onClick={() => handleMoveDialogue(dIdx, 'up')}
-                          className="p-1 text-slate-400 hover:text-white disabled:opacity-30 rounded hover:bg-slate-800"
-                        >
-                          <ChevronUp className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          disabled={dIdx === currentScene.dialogues.length - 1}
-                          onClick={() => handleMoveDialogue(dIdx, 'down')}
-                          className="p-1 text-slate-400 hover:text-white disabled:opacity-30 rounded hover:bg-slate-800"
-                        >
-                          <ChevronDown className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          onClick={() => handleDeleteDialogue(dIdx)}
-                          className="p-1 text-slate-500 hover:text-rose-400 rounded hover:bg-slate-800"
-                          title="Remover fala"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Character Sprite, SFX & Camera Effects */}
-                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
-                      <div>
-                        <div className="flex items-center justify-between mb-0.5">
-                          <label className="text-[10px] text-slate-400">Avatar / Sprite</label>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setPickerConfig({
-                                type: 'character',
-                                title: 'Banco de Personagens',
-                                currentValue: dialogue.characterId,
-                                onSelect: (sel) =>
-                                  handleUpdateDialogue(dIdx, {
-                                    characterId: sel.id,
-                                    characterImage: sel.url,
-                                    speaker: sel.name,
-                                  }),
-                              })
-                            }
-                            className="text-[9px] text-amber-400 hover:text-amber-300 font-semibold"
-                            title="Escolher do Banco de Personagens"
-                          >
-                            Banco
-                          </button>
-                        </div>
-                        <select
-                          value={dialogue.characterId || ''}
-                          onChange={(e) => {
-                            const found = assetLib.characters.find((c) => c.id === e.target.value);
-                            handleUpdateDialogue(dIdx, {
-                              characterId: e.target.value || undefined,
-                              characterImage: found?.avatar,
-                              speaker: found?.name || dialogue.speaker,
-                            });
-                          }}
-                          className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2 py-1 text-[11px] text-white"
-                        >
-                          <option value="">Sem Avatar (Narrador)</option>
-                          <optgroup label="Personagens do Banco">
-                            {assetLib.characters.map((c) => (
-                              <option key={c.id} value={c.id}>
-                                {c.name}
-                              </option>
-                            ))}
-                          </optgroup>
-                        </select>
-                      </div>
-
-                      <div>
-                        <label className="block text-[10px] text-slate-400 mb-0.5">Expressão</label>
-                        <select
-                          value={dialogue.expression || 'neutral'}
-                          onChange={(e) =>
-                            handleUpdateDialogue(dIdx, {
-                              expression: e.target.value as VNDialogue['expression'],
-                            })
-                          }
-                          className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2 py-1 text-[11px] text-white"
-                        >
-                          <option value="neutral">Neutro</option>
-                          <option value="happy">Feliz / Sorrindo</option>
-                          <option value="serious">Sério / Tenso</option>
-                          <option value="shocked">Chocado / Surpreso</option>
-                          <option value="sad">Triste</option>
-                          <option value="blush">Envergonhado</option>
-                        </select>
-                      </div>
-
-                      <div>
-                        <label className="block text-[10px] text-slate-400 mb-0.5">Efeito de Câmera</label>
-                        <select
-                          value={dialogue.cameraEffect || 'none'}
-                          onChange={(e) =>
-                            handleUpdateDialogue(dIdx, {
-                              cameraEffect: e.target.value as VNDialogue['cameraEffect'],
-                            })
-                          }
-                          className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2 py-1 text-[11px] text-amber-300"
-                        >
-                          <option value="none">Estável</option>
-                          <option value="shake">Tremor de Tela (Shake)</option>
-                          <option value="zoom">Zoom Dramático</option>
-                          <option value="flash">Clarão / Flash</option>
-                        </select>
-                      </div>
-
-                      <div>
-                        <label className="block text-[10px] text-slate-400 mb-0.5">Destaque no Palco</label>
-                        <select
-                          value={dialogue.activeCharacterId || ''}
-                          onChange={(e) =>
-                            handleUpdateDialogue(dIdx, {
-                              activeCharacterId: e.target.value || undefined,
-                            })
-                          }
-                          className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2 py-1 text-[11px] text-white"
-                        >
-                          <option value="">Auto (Pelo Falante)</option>
-                          {(currentScene.charactersOnStage || []).map((c) => (
-                            <option key={c.id} value={c.characterId || c.id}>
-                              {c.name} ({c.position})
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div>
-                        <div className="flex items-center justify-between mb-0.5">
-                          <label className="text-[10px] text-slate-400">Efeito Sonoro (SFX)</label>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setPickerConfig({
-                                type: 'sfx',
-                                title: 'Banco de Efeitos Sonoros',
-                                currentValue: dialogue.sfx,
-                                onSelect: (sel) => {
-                                  handleUpdateDialogue(dIdx, { sfx: sel.id || sel.url });
-                                  audioEngine.playSfx(sel.url || sel.id);
-                                },
-                              })
-                            }
-                            className="text-[9px] text-emerald-400 hover:text-emerald-300 font-semibold"
-                            title="Escolher do Banco de SFX"
-                          >
-                            Banco
-                          </button>
-                        </div>
-                        <select
-                          value={dialogue.sfx || 'none'}
-                          onChange={(e) => {
-                            const val = e.target.value as any;
-                            handleUpdateDialogue(dIdx, { sfx: val });
-                            if (val && val !== 'none') audioEngine.playSfx(val);
-                          }}
-                          className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2 py-1 text-[11px] text-white"
-                        >
-                          <option value="none">Sem Efeito</option>
-                          <optgroup label="Sons do Banco de SFX">
-                            {assetLib.sfx.map((s) => (
-                              <option key={s.id} value={s.url || s.id}>
-                                {s.name}
-                              </option>
-                            ))}
-                          </optgroup>
-                        </select>
-                      </div>
-
-                      {/* Item Reward on Dialogue */}
-                      <div>
-                        <label className="text-[10px] text-slate-400 block mb-0.5">Item Concedido</label>
-                        <select
-                          value={dialogue.itemRewardId || ''}
-                          onChange={(e) => handleUpdateDialogue(dIdx, { itemRewardId: e.target.value || undefined })}
-                          className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2 py-1 text-[11px] text-white"
-                        >
-                          <option value="">Nenhum Item</option>
-                          {(project.items || []).map((it) => (
-                            <option key={it.id} value={it.id}>
-                              🎁 {it.name}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    </div>
-
-                    {/* Dialogue Text Box */}
-                    <textarea
-                      rows={2}
-                      value={dialogue.text}
-                      onChange={(e) => handleUpdateDialogue(dIdx, { text: e.target.value })}
-                      placeholder="Digite o texto falado ou descrição dos acontecimentos..."
-                      className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:border-amber-400"
-                    />
-                  </div>
-                ))}
-              </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             {/* Branching Choices (Bifurcações de Desfecho) */}
@@ -1441,6 +1874,126 @@ export const ScriptEditor: React.FC<ScriptEditorProps> = ({
                               ))}
                             </select>
                           </div>
+                        </div>
+                      )}
+
+                      {/* Multi-Condition Variable Rules */}
+                      {project.variables.length > 0 && (
+                        <div className="pt-2 border-t border-slate-800/80 space-y-2">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[11px] font-semibold text-slate-300 flex items-center gap-1.5">
+                              <ShieldCheck className="w-3.5 h-3.5 text-sky-400" />
+                              <span>Condições de Desbloqueio ({(choice.conditions || (choice.condition ? [choice.condition] : [])).length})</span>
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <select
+                                value={choice.conditionLogic || 'all'}
+                                onChange={(e) =>
+                                  handleUpdateChoice(cIdx, {
+                                    conditionLogic: e.target.value as 'all' | 'any',
+                                  })
+                                }
+                                className="bg-slate-900 border border-slate-700 rounded px-2 py-0.5 text-[10px] text-slate-300"
+                              >
+                                <option value="all">Todas (E)</option>
+                                <option value="any">Qualquer uma (OU)</option>
+                              </select>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const existing: VNVariableCondition[] =
+                                    choice.conditions ||
+                                    (choice.condition ? [choice.condition] : []);
+                                  const firstVar = project.variables[0];
+                                  handleUpdateChoice(cIdx, {
+                                    condition: undefined,
+                                    conditions: [
+                                      ...existing,
+                                      {
+                                        variableKey: firstVar.key,
+                                        operator: '>=',
+                                        value: 1,
+                                      },
+                                    ],
+                                  });
+                                }}
+                                className="px-2 py-0.5 bg-slate-800 hover:bg-slate-700 text-sky-300 rounded text-[10px] font-semibold"
+                              >
+                                + Regra
+                              </button>
+                            </div>
+                          </div>
+
+                          {(choice.conditions || (choice.condition ? [choice.condition] : [])).map(
+                            (cond, rIdx) => {
+                              const currentList =
+                                choice.conditions || (choice.condition ? [choice.condition] : []);
+                              return (
+                                <div key={rIdx} className="flex flex-wrap items-center gap-1.5 text-xs">
+                                  <select
+                                    value={cond.variableKey}
+                                    onChange={(e) => {
+                                      const next = [...currentList];
+                                      next[rIdx] = { ...next[rIdx], variableKey: e.target.value };
+                                      handleUpdateChoice(cIdx, { condition: undefined, conditions: next });
+                                    }}
+                                    className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-white"
+                                  >
+                                    {project.variables.map((v) => (
+                                      <option key={v.id} value={v.key}>
+                                        {v.name}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <select
+                                    value={cond.operator}
+                                    onChange={(e) => {
+                                      const next = [...currentList];
+                                      next[rIdx] = {
+                                        ...next[rIdx],
+                                        operator: e.target.value as ComparisonOperator,
+                                      };
+                                      handleUpdateChoice(cIdx, { condition: undefined, conditions: next });
+                                    }}
+                                    className="bg-slate-900 border border-slate-700 rounded px-1.5 py-1 text-amber-300 font-mono"
+                                  >
+                                    <option value=">=">&gt;=</option>
+                                    <option value="<=">&lt;=</option>
+                                    <option value="==">==</option>
+                                    <option value="!=">!=</option>
+                                    <option value=">">&gt;</option>
+                                    <option value="<">&lt;</option>
+                                  </select>
+                                  <input
+                                    type="number"
+                                    value={cond.value}
+                                    onChange={(e) => {
+                                      const next = [...currentList];
+                                      next[rIdx] = {
+                                        ...next[rIdx],
+                                        value: parseInt(e.target.value) || 0,
+                                      };
+                                      handleUpdateChoice(cIdx, { condition: undefined, conditions: next });
+                                    }}
+                                    className="w-16 bg-slate-900 border border-slate-700 rounded px-2 py-1 text-center text-amber-400 font-mono"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const next = currentList.filter((_, idx) => idx !== rIdx);
+                                      handleUpdateChoice(cIdx, {
+                                        condition: undefined,
+                                        conditions: next.length > 0 ? next : undefined,
+                                      });
+                                    }}
+                                    className="p-1 text-slate-500 hover:text-rose-400"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              );
+                            }
+                          )}
                         </div>
                       )}
                     </div>

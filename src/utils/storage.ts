@@ -199,3 +199,28 @@ export function recordUnlockedEnding(projectId: string, endingId: string): void 
     // ignore
   }
 }
+
+const STORAGE_KEY_UNLOCKED_CGS = 'vn_studio_unlocked_cgs_';
+
+// Unlocked CG Gallery
+export function getUnlockedCGs(projectId: string): string[] {
+  try {
+    const raw = localStorage.getItem(`${STORAGE_KEY_UNLOCKED_CGS}${projectId}`);
+    if (!raw) return [];
+    return JSON.parse(raw);
+  } catch {
+    return [];
+  }
+}
+
+export function recordUnlockedCG(projectId: string, sceneId: string): void {
+  try {
+    const current = getUnlockedCGs(projectId);
+    if (!current.includes(sceneId)) {
+      current.push(sceneId);
+      localStorage.setItem(`${STORAGE_KEY_UNLOCKED_CGS}${projectId}`, JSON.stringify(current));
+    }
+  } catch {
+    // ignore
+  }
+}

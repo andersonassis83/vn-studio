@@ -20,6 +20,8 @@ import {
   ArrowRight,
   GripHorizontal,
   Lock,
+  Play,
+  AlertTriangle,
 } from 'lucide-react';
 
 interface CanvasNodeCardProps {
@@ -28,6 +30,9 @@ interface CanvasNodeCardProps {
   isSelected: boolean;
   isInitial: boolean;
   isWireTarget: boolean;
+  isOrphan?: boolean;
+  isDeadEnd?: boolean;
+  hasBrokenLink?: boolean;
   onSelect: (sceneId: string) => void;
   onStartDragNode: (sceneId: string, e: React.MouseEvent) => void;
   onStartConnecting: (
@@ -43,6 +48,7 @@ interface CanvasNodeCardProps {
   onDeleteScene: (sceneId: string) => void;
   onAddChoice: (sceneId: string) => void;
   onHoverInputPort: (sceneId: string | null) => void;
+  onPlayFromScene?: (sceneId: string) => void;
 }
 
 export const CanvasNodeCard: React.FC<CanvasNodeCardProps> = ({
@@ -51,6 +57,9 @@ export const CanvasNodeCard: React.FC<CanvasNodeCardProps> = ({
   isSelected,
   isInitial,
   isWireTarget,
+  isOrphan,
+  isDeadEnd,
+  hasBrokenLink,
   onSelect,
   onStartDragNode,
   onStartConnecting,
@@ -59,6 +68,7 @@ export const CanvasNodeCard: React.FC<CanvasNodeCardProps> = ({
   onDeleteScene,
   onAddChoice,
   onHoverInputPort,
+  onPlayFromScene,
 }) => {
   // Resolve background thumbnail
   const bgPreset = PRESET_BACKGROUNDS.find((b) => b.id === scene.background);
@@ -150,6 +160,27 @@ export const CanvasNodeCard: React.FC<CanvasNodeCardProps> = ({
               title={`Efeito Climático: ${scene.weatherEffect}`}
             >
               <CloudRain className="w-3 h-3" />
+            </span>
+          )}
+
+          {/* QA Health Indicator */}
+          {(hasBrokenLink || isOrphan || isDeadEnd) && (
+            <span
+              className={`px-1.5 py-0.5 rounded text-[9px] font-bold border flex items-center gap-0.5 ${
+                hasBrokenLink
+                  ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                  : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+              }`}
+              title={
+                hasBrokenLink
+                  ? 'Link quebrado para cena inexistente'
+                  : isOrphan
+                  ? 'Cena órfã (inalcançável a partir do início)'
+                  : 'Beco sem saída (sem continuação nem marcado como Final)'
+              }
+            >
+              <AlertTriangle className="w-2.5 h-2.5" />
+              <span>{hasBrokenLink ? 'Link' : isOrphan ? 'Órfã' : 'Sem saída'}</span>
             </span>
           )}
         </div>
@@ -339,16 +370,32 @@ export const CanvasNodeCard: React.FC<CanvasNodeCardProps> = ({
           </button>
         </div>
 
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            onSelect(scene.id);
-          }}
-          className="px-2 py-1 text-[10px] font-semibold text-slate-300 hover:text-white bg-slate-800/80 hover:bg-slate-700/80 rounded flex items-center gap-1 transition-colors"
-        >
-          <Edit3 className="w-3 h-3 text-amber-400" />
-          <span>Editar</span>
-        </button>
+        <div className="flex items-center gap-1">
+          {onPlayFromScene && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                onPlayFromScene(scene.id);
+              }}
+              className="px-2 py-1 text-[10px] font-bold text-slate-950 bg-amber-400 hover:bg-amber-300 rounded flex items-center gap-1 transition-colors"
+              title="Testar jogo a partir desta cena"
+            >
+              <Play className="w-2.5 h-2.5 fill-slate-950" />
+              <span>Testar</span>
+            </button>
+          )}
+
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelect(scene.id);
+            }}
+            className="px-2 py-1 text-[10px] font-semibold text-slate-300 hover:text-white bg-slate-800/80 hover:bg-slate-700/80 rounded flex items-center gap-1 transition-colors"
+          >
+            <Edit3 className="w-3 h-3 text-amber-400" />
+            <span>Editar</span>
+          </button>
+        </div>
       </div>
     </div>
   );

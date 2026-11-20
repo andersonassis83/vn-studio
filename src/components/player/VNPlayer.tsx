@@ -15,6 +15,9 @@ import {
   VNInventoryItem,
   VNHotspot,
   VNDifficultyMode,
+  VNPlaytestStartTarget,
+  VNSceneTransition,
+  VNDialogueBoxStyle,
 } from '../../types/vn';
 import { audioEngine } from '../../utils/audioEngine';
 import {
@@ -28,7 +31,14 @@ import {
   deleteSaveSlot,
   getUnlockedEndings,
   recordUnlockedEnding,
+  getUnlockedCGs,
+  recordUnlockedCG,
 } from '../../utils/storage';
+import {
+  interpolateVariables,
+  evaluateChoiceLock,
+  shouldDisplayDialogue,
+} from '../../utils/storyUtils';
 import {
   Play,
   RotateCcw,
@@ -50,11 +60,14 @@ import {
   FastForward,
   Tv,
   Maximize2,
-  Minimize2,
   CloudRain,
-  Users,
   MousePointer,
   Gauge,
+  Undo2,
+  Bug,
+  Image as ImageIcon,
+  Plus,
+  Minus,
 } from 'lucide-react';
 import { WeatherLayer } from './WeatherLayer';
 import { StageLayerRenderer } from './StageLayerRenderer';
@@ -66,21 +79,72 @@ interface VNPlayerProps {
   project: VNProject;
   onExit: () => void;
   onOpenEditor?: () => void;
+  initialTestTarget?: VNPlaytestStartTarget;
+  isEditorPlaytest?: boolean;
 }
 
-export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEditor }) => {
+interface RollbackSnapshot {
+  sceneId: string;
+  dialogueIndex: number;
+  variables: Record<string, number>;
+  inventory: string[];
+  triggeredHotspots: string[];
+  history: Array<{ speaker: string; text: string }>;
+}
+
+function buildInitialVariables(proj: VNProject): Record<string, number> {
+  const map: Record<string, number> = {};
+  (proj.variables || []).forEach((v) => {
+    map[v.key] = v.initialValue;
+  });
+  return map;
+}
+
+function findNextDisplayableDialogueIndex(
+  scene: VNScene | undefined,
+  startIdx: number,
+  vars: Record<string, number>,
+  inv: string[]
+): number {
+  if (!scene || !scene.dialogues || scene.dialogues.length === 0) return -1;
+  for (let i = Math.max(0, startIdx); i < scene.dialogues.length; i++) {
+    if (shouldDisplayDialogue(scene.dialogues[i], vars, inv)) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+export const VNPlayer: React.FC<VNPlayerProps> = ({
+  project,
+  onExit,
+  onOpenEditor,
+  initialTestTarget,
+  isEditorPlaytest = false,
+}) => {
   // Navigation / View modes
   const [viewMode, setViewMode] = useState<
     'STUDIO_INTRO' | 'TITLE' | 'PLAYING' | 'ENDING' | 'SAVES_MODAL' | 'SETTINGS_MODAL' | 'ENDINGS_GALLERY'
-  >(project.titleScreen?.studioIntro?.enabled !== false ? 'STUDIO_INTRO' : 'TITLE');
+  >(() => {
+    if (initialTestTarget) return 'PLAYING';
+    return project.titleScreen?.studioIntro?.enabled !== false ? 'STUDIO_INTRO' : 'TITLE';
+  });
 
   // Game state
-  const [currentSceneId, setCurrentSceneId] = useState<string>(project.initialSceneId || project.scenes[0]?.id || '');
-  const [dialogueIndex, setDialogueIndex] = useState<number>(0);
-  const [variables, setVariables] = useState<Record<string, number>>({});
+  const [currentSceneId, setCurrentSceneId] = useState<string>(
+    initialTestTarget?.sceneId || project.initialSceneId || project.scenes[0]?.id || ''
+  );
+  const [dialogueIndex, setDialogueIndex] = useState<number>(
+    initialTestTarget?.dialogueIndex ?? 0
+  );
+  const [variables, setVariables] = useState<Record<string, number>>(() =>
+    initialTestTarget ? buildInitialVariables(project) : {}
+  );
   const [inventory, setInventory] = useState<string[]>([]);
   const [history, setHistory] = useState<Array<{ speaker: string; text: string }>>([]);
   const [activeEnding, setActiveEnding] = useState<VNEnding | null>(null);
+  const [rollbackStack, setRollbackStack] = useState<RollbackSnapshot[]>([]);
+  const skipDialogueEffectsRef = useRef<boolean>(false);
 
   // Typewriter state
   const [displayedText, setDisplayedText] = useState<string>('');
@@ -93,10 +157,15 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
   const [isFastForward, setIsFastForward] = useState<boolean>(false);
   const [showBacklog, setShowBacklog] = useState<boolean>(false);
   const [showAttributesSheet, setShowAttributesSheet] = useState<boolean>(false);
+  const [showDebugHud, setShowDebugHud] = useState<boolean>(false);
   const [floatingNotification, setFloatingNotification] = useState<string | null>(null);
   const [unlockedEndings, setUnlockedEndings] = useState<string[]>([]);
+  const [unlockedCGs, setUnlockedCGs] = useState<string[]>([]);
+  const [galleryTab, setGalleryTab] = useState<'endings' | 'cgs'>('endings');
   const [isMuted, setIsMuted] = useState<boolean>(audioEngine.getIsMuted());
   const [stageAspectMode, setStageAspectMode] = useState<'fluid' | 'cinema'>('fluid');
+  const [sceneTransitionAnim, setSceneTransitionAnim] = useState<string>('');
+  const [sceneRenderKey, setSceneRenderKey] = useState<number>(0);
 
   // Game Difficulty: 'easy' vs 'hard' (suppressed glowing circles & attribute hints)
   const [difficulty, setDifficulty] = useState<VNDifficultyMode>(
@@ -121,10 +190,28 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
     sfxVolume: project.settings?.sfxVolume || 0.5,
   });
 
-  // Load unlocked endings on mount
+  // Load unlocked endings & CGs on mount
   useEffect(() => {
     setUnlockedEndings(getUnlockedEndings(project.id));
+    setUnlockedCGs(getUnlockedCGs(project.id));
   }, [project.id]);
+
+  // Sync playtest target if invoked dynamically
+  useEffect(() => {
+    if (initialTestTarget) {
+      setVariables(buildInitialVariables(project));
+      setInventory([]);
+      setTriggeredHotspots([]);
+      setHistory([]);
+      setRollbackStack([]);
+      setActiveEnding(null);
+      setActiveObservation(null);
+      setPacDialogueDismissed(false);
+      setCurrentSceneId(initialTestTarget.sceneId);
+      setDialogueIndex(initialTestTarget.dialogueIndex ?? 0);
+      setViewMode('PLAYING');
+    }
+  }, [initialTestTarget, project]);
 
   // Current scene lookup
   const currentScene: VNScene | undefined = useMemo(() => {
@@ -132,6 +219,16 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
   }, [project.scenes, currentSceneId]);
 
   const isPacMode = currentScene?.mode === 'point_and_click';
+  const isNvlMode = currentScene?.dialogueMode === 'nvl';
+  const uiStyle: VNDialogueBoxStyle = project.titleScreen?.uiStyle || 'glass';
+
+  // Record collectible CG when entering scene
+  useEffect(() => {
+    if (viewMode === 'PLAYING' && currentScene?.isCollectibleCG) {
+      recordUnlockedCG(project.id, currentScene.id);
+      setUnlockedCGs(getUnlockedCGs(project.id));
+    }
+  }, [viewMode, currentScene, project.id]);
 
   // Reset PAC observations on scene change
   useEffect(() => {
@@ -145,19 +242,72 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
     return currentScene.dialogues[dialogueIndex];
   }, [currentScene, dialogueIndex]);
 
-  // Are we at the end of dialogues in current scene?
+  // Effective background and BGM considering mid-scene overrides up to dialogueIndex
+  const effectiveBackgroundKey = useMemo(() => {
+    if (!currentScene) return undefined;
+    let bg = currentScene.background;
+    for (let i = 0; i <= dialogueIndex && i < (currentScene.dialogues || []).length; i++) {
+      const d = currentScene.dialogues[i];
+      if (d && shouldDisplayDialogue(d, variables, inventory) && d.backgroundOverride) {
+        bg = d.backgroundOverride;
+      }
+    }
+    return bg;
+  }, [currentScene, dialogueIndex, variables, inventory]);
+
+  const effectiveBgmTheme = useMemo(() => {
+    if (!currentScene) return project.titleScreen?.bgmTheme || 'theme_mystery';
+    let bgm = currentScene.bgmTheme || project.titleScreen?.bgmTheme || 'theme_mystery';
+    for (let i = 0; i <= dialogueIndex && i < (currentScene.dialogues || []).length; i++) {
+      const d = currentScene.dialogues[i];
+      if (d && shouldDisplayDialogue(d, variables, inventory) && d.bgmOverride) {
+        bgm = d.bgmOverride;
+      }
+    }
+    return bgm;
+  }, [currentScene, dialogueIndex, variables, inventory, project.titleScreen]);
+
+  // Are we at the end of displayable dialogues in current scene?
   const isEndOfDialogues = useMemo(() => {
     if (!currentScene) return true;
-    return dialogueIndex >= currentScene.dialogues.length - 1;
-  }, [currentScene, dialogueIndex]);
+    return (
+      findNextDisplayableDialogueIndex(currentScene, dialogueIndex + 1, variables, inventory) === -1
+    );
+  }, [currentScene, dialogueIndex, variables, inventory]);
 
   // Initialize variables map
-  const initVariables = () => {
-    const map: Record<string, number> = {};
-    project.variables.forEach((v) => {
-      map[v.key] = v.initialValue;
-    });
-    return map;
+  const initVariables = () => buildInitialVariables(project);
+
+  // Push rollback snapshot (up to 40 steps)
+  const pushRollbackSnapshot = () => {
+    const snap: RollbackSnapshot = {
+      sceneId: currentSceneId,
+      dialogueIndex,
+      variables: { ...variables },
+      inventory: [...inventory],
+      triggeredHotspots: [...triggeredHotspots],
+      history: [...history],
+    };
+    setRollbackStack((prev) => [...prev.slice(-39), snap]);
+  };
+
+  // Rollback one step (Ren'Py style Undo)
+  const handleRollback = () => {
+    if (rollbackStack.length === 0) return;
+    const prev = rollbackStack[rollbackStack.length - 1];
+    if (typewriterTimerRef.current) clearInterval(typewriterTimerRef.current);
+    skipDialogueEffectsRef.current = true;
+    setRollbackStack((s) => s.slice(0, -1));
+    setIsAutoPlay(false);
+    setActiveObservation(null);
+    setPacDialogueDismissed(false);
+    setVariables(prev.variables);
+    setInventory(prev.inventory);
+    setTriggeredHotspots(prev.triggeredHotspots);
+    setHistory(prev.history);
+    setCurrentSceneId(prev.sceneId);
+    setDialogueIndex(prev.dialogueIndex);
+    audioEngine.playSfx('click');
   };
 
   // Start new game
@@ -167,10 +317,14 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
     setVariables(freshVars);
     setInventory([]);
     setTriggeredHotspots([]);
+    setRollbackStack([]);
     setActiveObservation(null);
     setPacDialogueDismissed(false);
-    setCurrentSceneId(project.initialSceneId || project.scenes[0]?.id || '');
-    setDialogueIndex(0);
+    const firstSceneId = project.initialSceneId || project.scenes[0]?.id || '';
+    const firstScene = project.scenes.find((s) => s.id === firstSceneId) || project.scenes[0];
+    const startDialIdx = findNextDisplayableDialogueIndex(firstScene, 0, freshVars, []);
+    setCurrentSceneId(firstSceneId);
+    setDialogueIndex(startDialIdx >= 0 ? startDialIdx : 0);
     setHistory([]);
     setActiveEnding(null);
     setViewMode('PLAYING');
@@ -303,7 +457,7 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
       setActiveObservation({
         title: hotspot.title,
         speaker: hotspot.speaker || currentDialogue?.speaker || 'Arthur',
-        text: hotspot.customDialogueText,
+        text: interpolateVariables(hotspot.customDialogueText, variables, project.variables),
         targetSceneId: hotspot.targetSceneId,
       });
 
@@ -311,10 +465,11 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
         ...prev,
         {
           speaker: hotspot.speaker || hotspot.title,
-          text: hotspot.customDialogueText!,
+          text: interpolateVariables(hotspot.customDialogueText!, variables, project.variables),
         },
       ]);
     } else if (hotspot.targetSceneId) {
+      pushRollbackSnapshot();
       transitionToScene(hotspot.targetSceneId);
     }
   };
@@ -326,18 +481,17 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
     };
   }, []);
 
-  // Scene & BGM audio controller
+  // Scene & BGM audio controller (supports mid-scene bgmOverride)
   useEffect(() => {
     if (viewMode === 'TITLE') {
       const titleBgm = project.titleScreen?.bgmTheme || 'theme_mystery';
       audioEngine.playBgm(titleBgm);
     } else if (viewMode === 'PLAYING' && currentScene) {
-      const sceneBgm = currentScene.bgmTheme || project.titleScreen?.bgmTheme || 'theme_mystery';
-      audioEngine.playBgm(sceneBgm);
+      audioEngine.playBgm(effectiveBgmTheme);
     } else if (viewMode === 'ENDING') {
       audioEngine.playBgm('theme_peaceful');
     }
-  }, [viewMode, currentScene, project.titleScreen]);
+  }, [viewMode, currentScene, effectiveBgmTheme, project.titleScreen]);
 
   const handleSafeExit = () => {
     audioEngine.stopBgm();
@@ -349,7 +503,13 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
     if (onOpenEditor) onOpenEditor();
   };
 
-  // Typewriter effect when dialogue changes
+  // Resolved dialogue text with live {variable} interpolation
+  const resolvedDialogueText = useMemo(() => {
+    if (!currentDialogue) return '';
+    return interpolateVariables(currentDialogue.text || '', variables, project.variables);
+  }, [currentDialogue, variables, project.variables]);
+
+  // Typewriter effect & dialogue-level side effects when dialogue changes
   useEffect(() => {
     if (viewMode !== 'PLAYING' || !currentDialogue) return;
 
@@ -357,13 +517,42 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
       clearInterval(typewriterTimerRef.current);
     }
 
+    const suppressEffects = skipDialogueEffectsRef.current;
+    skipDialogueEffectsRef.current = false;
+
     // Play SFX on dialogue line
-    if (currentDialogue.sfx && currentDialogue.sfx !== 'none') {
+    if (!suppressEffects && currentDialogue.sfx && currentDialogue.sfx !== 'none') {
       audioEngine.playSfx(currentDialogue.sfx);
     }
 
+    // Apply dialogue-level variableEffects if configured
+    let updatedVarsForText = variables;
+    if (!suppressEffects && currentDialogue.variableEffects) {
+      const entries = Object.entries(currentDialogue.variableEffects);
+      if (entries.length > 0) {
+        const nextVars = { ...variables };
+        const changes: string[] = [];
+        entries.forEach(([key, delta]) => {
+          nextVars[key] = (nextVars[key] ?? 0) + delta;
+          const varDef = project.variables.find((v) => v.key === key);
+          const sign = delta > 0 ? `+${delta}` : `${delta}`;
+          changes.push(`${sign} ${varDef?.name || key}`);
+        });
+        updatedVarsForText = nextVars;
+        setVariables(nextVars);
+        if (difficulty !== 'hard') {
+          setFloatingNotification(changes.join('  ·  '));
+          setTimeout(() => setFloatingNotification(null), 3200);
+        }
+      }
+    }
+
     // Grant item reward on dialogue line if configured
-    if (currentDialogue.itemRewardId && !inventory.includes(currentDialogue.itemRewardId)) {
+    if (
+      !suppressEffects &&
+      currentDialogue.itemRewardId &&
+      !inventory.includes(currentDialogue.itemRewardId)
+    ) {
       const rewardItem = (project.items || []).find((i) => i.id === currentDialogue.itemRewardId);
       if (rewardItem) {
         setInventory((prev) => [...prev, rewardItem.id]);
@@ -373,7 +562,11 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
       }
     }
 
-    const fullText = currentDialogue.text || '';
+    const fullText = interpolateVariables(
+      currentDialogue.text || '',
+      updatedVarsForText,
+      project.variables
+    );
     if (isFastForward) {
       setDisplayedText(fullText);
       setIsTyping(false);
@@ -428,23 +621,31 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
     if (isTyping && currentDialogue) {
       // Instant reveal
       if (typewriterTimerRef.current) clearInterval(typewriterTimerRef.current);
-      setDisplayedText(currentDialogue.text);
+      setDisplayedText(resolvedDialogueText);
       setIsTyping(false);
       return;
     }
 
     if (!currentScene) return;
 
-    // Record into history
+    pushRollbackSnapshot();
+
+    // Record into history (interpolated)
     if (currentDialogue) {
       setHistory((prev) => [
         ...prev,
-        { speaker: currentDialogue.speaker, text: currentDialogue.text },
+        { speaker: currentDialogue.speaker, text: resolvedDialogueText },
       ]);
     }
 
-    if (!isEndOfDialogues) {
-      setDialogueIndex((prev) => prev + 1);
+    const nextDisplayIdx = findNextDisplayableDialogueIndex(
+      currentScene,
+      dialogueIndex + 1,
+      variables,
+      inventory
+    );
+    if (nextDisplayIdx !== -1) {
+      setDialogueIndex(nextDisplayIdx);
       return;
     }
 
@@ -471,48 +672,72 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
     }
   };
 
+  // Get CSS animation class for scene transition
+  const getTransitionAnimClass = (transition?: VNSceneTransition) => {
+    switch (transition) {
+      case 'fade':
+        return 'animate-vn-fade';
+      case 'dissolve':
+        return 'animate-vn-dissolve';
+      case 'slide-left':
+        return 'animate-vn-slide-left';
+      case 'slide-right':
+        return 'animate-vn-slide-right';
+      case 'zoom':
+        return 'animate-vn-zoom';
+      default:
+        return '';
+    }
+  };
+
   // Transition to target scene
-  const transitionToScene = (targetSceneId: string) => {
+  const transitionToScene = (
+    targetSceneId: string,
+    overrideVars?: Record<string, number>,
+    overrideInv?: string[]
+  ) => {
     const nextScene = project.scenes.find((s) => s.id === targetSceneId);
     if (!nextScene) {
-      // Graceful fallback to initial scene or ending
       console.warn(`Cena "${targetSceneId}" não encontrada. Retornando ao início.`);
       setCurrentSceneId(project.initialSceneId);
       setDialogueIndex(0);
       return;
     }
 
+    const nextVars = overrideVars || variables;
+    const nextInv = overrideInv || inventory;
+    const firstValidIdx = findNextDisplayableDialogueIndex(nextScene, 0, nextVars, nextInv);
+
     audioEngine.playSfx('page_turn');
+    setSceneTransitionAnim(getTransitionAnimClass(nextScene.transition || 'fade'));
+    setSceneRenderKey((k) => k + 1);
     setCurrentSceneId(targetSceneId);
-    setDialogueIndex(0);
+    setDialogueIndex(firstValidIdx >= 0 ? firstValidIdx : 0);
   };
 
   // Choice Selection
   const handleSelectChoice = (choice: VNChoice) => {
-    if (!checkChoiceCondition(choice)) {
+    const lockResult = evaluateChoiceLock(choice, variables, inventory);
+    if (lockResult.isLocked) {
       audioEngine.playSfx('warning');
       return;
     }
 
+    pushRollbackSnapshot();
     audioEngine.playSfx('choice');
 
-    // Apply variable changes
+    // Compute updated variables & inventory synchronously so next scene conditional lines evaluate immediately
+    let nextVars = { ...variables };
     if (choice.variableEffects) {
       const changes: string[] = [];
-      setVariables((prev) => {
-        const next = { ...prev };
-        Object.entries(choice.variableEffects!).forEach(([key, delta]) => {
-          const current = next[key] ?? 0;
-          next[key] = current + delta;
-
-          // Find display name
-          const varDef = project.variables.find((v) => v.key === key);
-          const varName = varDef?.name || key;
-          const sign = delta > 0 ? `+${delta}` : `${delta}`;
-          changes.push(`${sign} ${varName}`);
-        });
-        return next;
+      Object.entries(choice.variableEffects).forEach(([key, delta]) => {
+        nextVars[key] = (nextVars[key] ?? 0) + delta;
+        const varDef = project.variables.find((v) => v.key === key);
+        const varName = varDef?.name || key;
+        const sign = delta > 0 ? `+${delta}` : `${delta}`;
+        changes.push(`${sign} ${varName}`);
       });
+      setVariables(nextVars);
 
       if (changes.length > 0 && difficulty !== 'hard') {
         setFloatingNotification(changes.join('  ·  '));
@@ -520,11 +745,12 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
       }
     }
 
+    let nextInv = [...inventory];
     // Process Item Rewards
     if (choice.itemRewards && choice.itemRewards.length > 0) {
-      const newItems = choice.itemRewards.filter((id) => !inventory.includes(id));
+      const newItems = choice.itemRewards.filter((id) => !nextInv.includes(id));
       if (newItems.length > 0) {
-        setInventory((prev) => [...prev, ...newItems]);
+        nextInv = [...nextInv, ...newItems];
         const names = newItems
           .map((id) => (project.items || []).find((i) => i.id === id)?.name || id)
           .join(', ');
@@ -535,39 +761,15 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
 
     // Process Item Removals (e.g. key consumed)
     if (choice.itemRemovals && choice.itemRemovals.length > 0) {
-      setInventory((prev) => prev.filter((id) => !choice.itemRemovals!.includes(id)));
+      nextInv = nextInv.filter((id) => !choice.itemRemovals!.includes(id));
     }
+    setInventory(nextInv);
 
-    transitionToScene(choice.targetSceneId);
+    transitionToScene(choice.targetSceneId, nextVars, nextInv);
   };
 
-  // Verify condition for choice
-  const checkChoiceCondition = (choice: VNChoice): boolean => {
-    // Check item requirement first
-    if (choice.requiredItemId && !inventory.includes(choice.requiredItemId)) {
-      return false;
-    }
-
-    if (!choice.condition) return true;
-    const currentVal = variables[choice.condition.variableKey] ?? 0;
-    const targetVal = choice.condition.value;
-    switch (choice.condition.operator) {
-      case '>=':
-        return currentVal >= targetVal;
-      case '<=':
-        return currentVal <= targetVal;
-      case '>':
-        return currentVal > targetVal;
-      case '<':
-        return currentVal < targetVal;
-      case '==':
-        return currentVal === targetVal;
-      case '!=':
-        return currentVal !== targetVal;
-      default:
-        return true;
-    }
-  };
+  // Evaluate lock status using shared multi-condition evaluator
+  const getChoiceLock = (choice: VNChoice) => evaluateChoiceLock(choice, variables, inventory);
 
   // Trigger Ending sequence
   const triggerEnding = (endingId?: string) => {
@@ -685,10 +887,15 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (viewMode !== 'PLAYING') return;
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
 
       if (e.code === 'Space' || e.code === 'Enter') {
         e.preventDefault();
         handleAdvanceDialogue();
+      } else if (e.code === 'ArrowLeft' || e.code === 'PageUp') {
+        e.preventDefault();
+        handleRollback();
       } else if (e.code === 'KeyH') {
         setIsUiHidden((prev) => !prev);
       } else if (e.code === 'KeyL') {
@@ -700,7 +907,7 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [viewMode, isTyping, currentDialogue, currentScene]);
+  }, [viewMode, isTyping, currentDialogue, currentScene, rollbackStack]);
 
   // Render Studio Presentation (a-brain GAMES Intro)
   if (viewMode === 'STUDIO_INTRO') {
@@ -1016,13 +1223,33 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
   }
 
   // Active Play View (Gameplay)
-  const sceneBg = getSceneBackground(currentScene?.background);
+  const sceneBg = getSceneBackground(effectiveBackgroundKey);
+
+  // Dialogue Box style classes driven by TitleScreen.uiStyle preset
+  const dialogueBoxStyleClasses =
+    uiStyle === 'classic'
+      ? 'bg-stone-950/95 border-2 border-amber-500/75 rounded-lg font-serif-novel shadow-[0_12px_36px_rgba(0,0,0,0.85)]'
+      : uiStyle === 'cyber'
+      ? 'bg-slate-950/92 border border-cyan-400/60 rounded-sm shadow-[0_0_28px_rgba(34,211,238,0.22)]'
+      : uiStyle === 'minimal'
+      ? 'bg-gradient-to-t from-black/95 via-black/75 to-black/30 border-t border-white/20 rounded-none shadow-2xl'
+      : 'bg-slate-900/92 hover:bg-slate-900 border border-slate-700/80 hover:border-slate-600 rounded-2xl shadow-2xl backdrop-blur-md';
+
+  const speakerBadgeClasses =
+    uiStyle === 'cyber'
+      ? 'bg-cyan-400 text-slate-950 rounded-sm'
+      : uiStyle === 'classic'
+      ? 'bg-amber-600 text-white rounded border border-amber-300/60'
+      : uiStyle === 'minimal'
+      ? 'bg-white text-slate-950 rounded-sm'
+      : 'bg-amber-500 text-slate-950 rounded-full';
 
   return (
     <div className="relative w-full h-screen overflow-hidden bg-slate-950 flex items-center justify-center select-none">
       {/* Responsive Stage Container (Fluid or 16:9 Cinema Mode) */}
       <div
-        className={`relative w-full h-full overflow-hidden flex flex-col justify-between transition-all duration-500 ${
+        key={`stage-${sceneRenderKey}`}
+        className={`relative w-full h-full overflow-hidden flex flex-col justify-between transition-all duration-500 ${sceneTransitionAnim} ${
           stageAspectMode === 'cinema'
             ? 'max-w-6xl max-h-[92vh] aspect-[16/9] rounded-2xl border border-slate-800 shadow-[0_0_60px_rgba(0,0,0,0.9)] my-auto'
             : 'max-w-none max-h-none rounded-none border-0'
@@ -1231,6 +1458,45 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
 
             {/* Quick HUD Controls */}
             <div className="flex items-center gap-1 sm:gap-2">
+              {isEditorPlaytest && onOpenEditor && (
+                <button
+                  onClick={handleSafeOpenEditor}
+                  className="px-2.5 py-1.5 rounded-xl text-[11px] font-bold bg-amber-400 hover:bg-amber-300 text-slate-950 transition-colors shadow flex items-center gap-1"
+                  title="Retornar para o Editor de Cenas"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Voltar ao Editor</span>
+                </button>
+              )}
+
+              {/* Developer Debug HUD Toggle */}
+              <button
+                onClick={() => setShowDebugHud((p) => !p)}
+                className={`p-2 rounded-xl text-xs font-medium border transition-colors flex items-center gap-1 ${
+                  showDebugHud
+                    ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/60'
+                    : 'bg-slate-900/80 text-slate-300 border-slate-700/60 hover:text-white'
+                }`}
+                title="Debug HUD (Variáveis, Itens, Salto de Cenas)"
+              >
+                <Bug className="w-4 h-4" />
+                {isEditorPlaytest && <span className="hidden xl:inline">Debug</span>}
+              </button>
+
+              {/* Rollback (Ren'Py Style Undo) */}
+              <button
+                onClick={handleRollback}
+                disabled={rollbackStack.length === 0}
+                className={`p-2 rounded-xl text-xs font-medium border transition-colors flex items-center gap-1 ${
+                  rollbackStack.length > 0
+                    ? 'bg-slate-900/80 text-slate-200 border-slate-700/60 hover:text-white hover:border-amber-500/50'
+                    : 'bg-slate-950/60 text-slate-600 border-slate-800/50 cursor-not-allowed'
+                }`}
+                title="Voltar Fala Anterior (Seta Esquerda / Scroll Cima)"
+              >
+                <Undo2 className="w-4 h-4" />
+              </button>
+
               {/* Aspect Ratio Toggle (Fluid vs 16:9 Cinema) */}
               <button
                 onClick={() => setStageAspectMode((p) => (p === 'fluid' ? 'cinema' : 'fluid'))}
@@ -1336,8 +1602,91 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
           </button>
         )}
 
-      {/* Bottom Area: Choices and Dialogue Box */}
-      {!isUiHidden && (
+      {/* NVL Full-Screen Literary Mode OR Standard ADV Bottom Area */}
+      {!isUiHidden && isNvlMode && !(isPacMode && pacDialogueDismissed) ? (
+        <div
+          onClick={handleAdvanceDialogue}
+          onWheel={(e) => {
+            if (e.deltaY < -25 && rollbackStack.length > 0) handleRollback();
+          }}
+          className="relative z-30 flex-1 max-w-4xl w-full mx-auto px-4 sm:px-8 py-4 flex flex-col justify-center overflow-hidden cursor-pointer"
+        >
+          <div className="bg-slate-950/85 border border-slate-700/70 rounded-2xl p-6 sm:p-8 backdrop-blur-md shadow-2xl max-h-[68vh] overflow-y-auto space-y-5">
+            {(currentScene?.dialogues || [])
+              .slice(0, dialogueIndex + 1)
+              .filter((d) => shouldDisplayDialogue(d, variables, inventory))
+              .map((d, idx, arr) => {
+                const isLast = idx === arr.length - 1;
+                const textContent = isLast
+                  ? displayedText
+                  : interpolateVariables(d.text || '', variables, project.variables);
+                return (
+                  <div
+                    key={d.id}
+                    className={`transition-opacity ${
+                      isLast ? 'opacity-100' : 'opacity-65'
+                    }`}
+                  >
+                    {d.speaker && d.speaker.toLowerCase() !== 'narrador' && (
+                      <span className="text-xs font-bold uppercase tracking-wider text-amber-400 mr-2">
+                        {d.speaker}:
+                      </span>
+                    )}
+                    <p className="text-base sm:text-lg text-slate-100 leading-relaxed inline">
+                      {textContent}
+                      {isLast && isTyping && (
+                        <span className="inline-block w-1.5 h-4 ml-1 bg-amber-400 animate-pulse" />
+                      )}
+                    </p>
+                  </div>
+                );
+              })}
+
+            {/* Inline Choices in NVL Mode */}
+            {isEndOfDialogues && currentScene?.choices && currentScene.choices.length > 0 && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="pt-4 border-t border-slate-800 space-y-2.5 animate-fadeIn"
+              >
+                {currentScene.choices.map((choice) => {
+                  const lockEval = getChoiceLock(choice);
+                  const isEnabled = !lockEval.isLocked;
+                  return (
+                    <button
+                      key={choice.id}
+                      onClick={() => handleSelectChoice(choice)}
+                      disabled={!isEnabled}
+                      className={`w-full p-3.5 rounded-xl border text-left transition-all flex items-center justify-between gap-3 ${
+                        isEnabled
+                          ? 'bg-slate-900/90 hover:bg-slate-800 border-slate-700 hover:border-amber-400 text-slate-100 cursor-pointer'
+                          : 'bg-slate-950/70 border-slate-800 text-slate-500 cursor-not-allowed opacity-60'
+                      }`}
+                    >
+                      <span className="text-sm font-medium">
+                        {interpolateVariables(choice.text, variables, project.variables)}
+                      </span>
+                      {lockEval.reason && (
+                        <span className="text-[11px] text-rose-300 bg-rose-950/70 px-2 py-0.5 rounded flex items-center gap-1">
+                          <Lock className="w-3 h-3" />
+                          {lockEval.reason}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="flex items-center justify-between pt-3 border-t border-slate-800/70 text-[11px] text-slate-400">
+              <span>Modo Literário (NVL) · Clique ou [Espaço] para avançar · [←] Voltar</span>
+              <span className="font-mono">
+                {dialogueIndex + 1}/{currentScene?.dialogues.length || 1}
+              </span>
+            </div>
+          </div>
+        </div>
+      ) : (
+        !isUiHidden && (
         <div className="relative z-30 max-w-4xl w-full mx-auto px-4 pb-6 pt-2 flex flex-col gap-3">
           {/* Choices Overlay (Appears when at the end of dialogues or in PAC mode when choices exist) */}
           {((isEndOfDialogues || (isPacMode && pacDialogueDismissed)) && currentScene?.choices && currentScene.choices.length > 0) && (
@@ -1347,7 +1696,8 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
               </div>
               <div className="grid grid-cols-1 gap-2.5">
                 {currentScene.choices.map((choice) => {
-                  const isEnabled = checkChoiceCondition(choice);
+                  const lockEval = getChoiceLock(choice);
+                  const isEnabled = !lockEval.isLocked;
                   return (
                     <button
                       key={choice.id}
@@ -1370,19 +1720,16 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
                           {isEnabled ? <ChevronRight className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
                         </div>
                         <span className={`text-sm sm:text-base font-medium ${isEnabled ? 'text-slate-100 group-hover:text-white' : 'text-slate-500'}`}>
-                          {choice.text}
+                          {interpolateVariables(choice.text, variables, project.variables)}
                         </span>
                       </div>
 
                       {/* Preview effects or lock reason */}
                       <div className="flex items-center gap-2">
-                        {choice.requiredItemId && !inventory.includes(choice.requiredItemId) && (
+                        {!isEnabled && lockEval.reason && (
                           <span className="text-[11px] font-semibold px-2 py-0.5 rounded text-rose-300 bg-rose-950/80 border border-rose-800/40 flex items-center gap-1">
                             <Lock className="w-3 h-3" />
-                            <span>
-                              {choice.requiredItemFailedMessage ||
-                                `Requer: ${(project.items || []).find((i) => i.id === choice.requiredItemId)?.name || 'Item Especial'}`}
-                            </span>
+                            <span>{lockEval.reason}</span>
                           </span>
                         )}
 
@@ -1431,13 +1778,16 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
             /* Main Dialogue Box */
             <div
               onClick={handleAdvanceDialogue}
-              className="group cursor-pointer relative bg-slate-900/95 hover:bg-slate-900 border border-slate-700/80 hover:border-slate-600 rounded-2xl p-5 sm:p-6 shadow-2xl backdrop-blur-md transition-colors"
+              onWheel={(e) => {
+                if (e.deltaY < -25 && rollbackStack.length > 0) handleRollback();
+              }}
+              className={`group cursor-pointer relative p-5 sm:p-6 transition-colors ${dialogueBoxStyleClasses}`}
             >
               {/* Speaker Nameplate */}
               {currentDialogue?.speaker && (
-                <div className="absolute -top-3.5 left-6 bg-amber-500 text-slate-950 font-bold px-4 py-0.5 rounded-full text-xs tracking-wide uppercase shadow-md flex items-center gap-1.5">
+                <div className={`absolute -top-3.5 left-6 font-bold px-4 py-0.5 text-xs tracking-wide uppercase shadow-md flex items-center gap-1.5 ${speakerBadgeClasses}`}>
                   <span>{currentDialogue.speaker}</span>
-                  {currentDialogue.expression && (
+                  {currentDialogue.expression && currentDialogue.expression !== 'neutral' && (
                     <span className="text-[10px] font-normal opacity-80">({currentDialogue.expression})</span>
                   )}
                 </div>
@@ -1453,7 +1803,9 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
                 {/* Advance Hint & PAC Exploration Button */}
                 <div className="flex items-center justify-between mt-3 pt-2 border-t border-slate-800/60 text-xs text-slate-400 select-none">
                   <span className="text-[11px] text-slate-400">
-                    {isEndOfDialogues && currentScene?.choices?.length ? 'Escolha uma opção acima' : 'Clique ou pressione [Espaço] para avançar'}
+                    {isEndOfDialogues && currentScene?.choices?.length
+                      ? 'Escolha uma opção acima'
+                      : 'Clique ou [Espaço] para avançar · [←] Voltar'}
                   </span>
 
                   <div className="flex items-center gap-3">
@@ -1478,6 +1830,7 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
             </div>
           )}
         </div>
+        )
       )}
 
       {/* Interactive Inventory & Attributes Footer HUD */}
@@ -1592,6 +1945,149 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
                 Fechar
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Developer Debug HUD Drawer */}
+      {showDebugHud && (
+        <div className="fixed inset-y-0 left-0 z-50 w-80 sm:w-96 bg-slate-950/95 border-r border-cyan-800/60 p-5 shadow-2xl backdrop-blur-md flex flex-col overflow-y-auto">
+          <div className="flex items-center justify-between pb-3 mb-4 border-b border-slate-800">
+            <div className="flex items-center gap-2">
+              <Bug className="w-4 h-4 text-cyan-400" />
+              <h3 className="text-sm font-semibold text-white">Debug HUD (Playtest ao Vivo)</h3>
+            </div>
+            <button
+              onClick={() => setShowDebugHud(false)}
+              className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-slate-800"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="space-y-5 text-xs">
+            {/* Scene Jumper */}
+            <div>
+              <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                Saltar para Cena
+              </label>
+              <select
+                value={currentSceneId}
+                onChange={(e) => transitionToScene(e.target.value)}
+                className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-lg text-slate-100 outline-none focus:border-cyan-400"
+              >
+                {project.scenes.map((sc) => (
+                  <option key={sc.id} value={sc.id}>
+                    {sc.title} ({sc.id})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Variables Tweak */}
+            <div>
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
+                Variáveis em Tempo Real
+              </div>
+              <div className="space-y-2">
+                {project.variables.length === 0 ? (
+                  <p className="text-slate-500 italic">Nenhuma variável declarada.</p>
+                ) : (
+                  project.variables.map((v) => {
+                    const val = variables[v.key] ?? v.initialValue;
+                    return (
+                      <div
+                        key={v.id}
+                        className="flex items-center justify-between p-2 rounded-lg bg-slate-900 border border-slate-800"
+                      >
+                        <div>
+                          <div className="font-medium text-slate-200">{v.name}</div>
+                          <div className="text-[10px] font-mono text-slate-500">{v.key}</div>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            onClick={() =>
+                              setVariables((prev) => ({ ...prev, [v.key]: (prev[v.key] ?? v.initialValue) - 1 }))
+                            }
+                            className="p-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300"
+                          >
+                            <Minus className="w-3 h-3" />
+                          </button>
+                          <span className="font-mono font-bold text-amber-400 w-7 text-center">{val}</span>
+                          <button
+                            onClick={() =>
+                              setVariables((prev) => ({ ...prev, [v.key]: (prev[v.key] ?? v.initialValue) + 1 }))
+                            }
+                            className="p-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300"
+                          >
+                            <Plus className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            {/* Inventory Toggles */}
+            <div>
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
+                Itens do Inventário
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {(project.items || []).length === 0 ? (
+                  <p className="text-slate-500 italic">Nenhum item no catálogo.</p>
+                ) : (
+                  (project.items || []).map((item) => {
+                    const owned = inventory.includes(item.id);
+                    return (
+                      <button
+                        key={item.id}
+                        onClick={() =>
+                          setInventory((prev) =>
+                            owned ? prev.filter((id) => id !== item.id) : [...prev, item.id]
+                          )
+                        }
+                        className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors ${
+                          owned
+                            ? 'bg-emerald-500/20 border-emerald-500/60 text-emerald-300'
+                            : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {owned ? '✓ ' : '+ '}
+                        {item.name}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            {/* Choice Locks Diagnosis */}
+            {currentScene && currentScene.choices && currentScene.choices.length > 0 && (
+              <div>
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
+                  Estado das Escolhas desta Cena
+                </div>
+                <div className="space-y-1.5">
+                  {currentScene.choices.map((c) => {
+                    const evalRes = getChoiceLock(c);
+                    return (
+                      <div
+                        key={c.id}
+                        className="p-2 rounded-lg bg-slate-900 border border-slate-800 text-[11px]"
+                      >
+                        <div className="font-medium text-slate-200 truncate">{c.text}</div>
+                        <div className={evalRes.isLocked ? 'text-rose-400' : 'text-emerald-400'}>
+                          {evalRes.isLocked ? `Bloqueada: ${evalRes.reason}` : 'Desbloqueada'}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1834,9 +2330,11 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
     );
   }
 
-  // Helper Modal: Endings Gallery
+  // Helper Modal: Endings & Collectible CG Gallery
   function renderEndingsModal() {
     if (viewMode !== 'ENDINGS_GALLERY') return null;
+
+    const cgScenes = project.scenes.filter((s) => s.isCollectibleCG);
 
     return (
       <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
@@ -1845,7 +2343,7 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
             <div className="flex items-center gap-2">
               <Award className="w-4 h-4 text-amber-400" />
               <h3 className="text-sm font-semibold text-white">
-                Galeria de Finais ({unlockedEndings.length}/{project.endings.length})
+                Galeria do Jogo
               </h3>
             </div>
             <button
@@ -1856,38 +2354,109 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({ project, onExit, onOpenEdito
             </button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[60vh] overflow-y-auto">
-            {project.endings.map((ending) => {
-              const isUnlocked = unlockedEndings.includes(ending.id);
-              return (
-                <div
-                  key={ending.id}
-                  className={`p-4 rounded-xl border transition-all ${
-                    isUnlocked
-                      ? 'bg-slate-950/70 border-amber-500/40 shadow-sm'
-                      : 'bg-slate-950/30 border-slate-800/80 opacity-60'
-                  }`}
-                >
-                  <div className="flex items-center gap-2 mb-2">
-                    <span className={`w-2 h-2 rounded-full ${isUnlocked ? 'bg-amber-400' : 'bg-slate-700'}`} />
-                    <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                      {isUnlocked ? ending.type : 'Bloqueado'}
-                    </span>
-                  </div>
-
-                  <h4 className="text-sm font-semibold text-white mb-1">
-                    {isUnlocked ? ending.title : '??? Final Oculto'}
-                  </h4>
-
-                  <p className="text-xs text-slate-400 line-clamp-3">
-                    {isUnlocked
-                      ? ending.description
-                      : 'Jogue tomando decisões diferentes nas bifurcações para desbloquear este desfecho.'}
-                  </p>
-                </div>
-              );
-            })}
+          {/* Tabs: Finais vs CGs */}
+          <div className="flex items-center gap-2 mb-4">
+            <button
+              onClick={() => setGalleryTab('endings')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                galleryTab === 'endings'
+                  ? 'bg-amber-400 text-slate-950'
+                  : 'bg-slate-800 text-slate-300 hover:text-white'
+              }`}
+            >
+              <Award className="w-3.5 h-3.5" />
+              <span>Finais ({unlockedEndings.length}/{project.endings.length})</span>
+            </button>
+            <button
+              onClick={() => setGalleryTab('cgs')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                galleryTab === 'cgs'
+                  ? 'bg-amber-400 text-slate-950'
+                  : 'bg-slate-800 text-slate-300 hover:text-white'
+              }`}
+            >
+              <ImageIcon className="w-3.5 h-3.5" />
+              <span>Ilustrações / CGs ({unlockedCGs.length}/{cgScenes.length})</span>
+            </button>
           </div>
+
+          {galleryTab === 'endings' ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[60vh] overflow-y-auto">
+              {project.endings.map((ending) => {
+                const isUnlocked = unlockedEndings.includes(ending.id);
+                return (
+                  <div
+                    key={ending.id}
+                    className={`p-4 rounded-xl border transition-all ${
+                      isUnlocked
+                        ? 'bg-slate-950/70 border-amber-500/40 shadow-sm'
+                        : 'bg-slate-950/30 border-slate-800/80 opacity-60'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 mb-2">
+                      <span className={`w-2 h-2 rounded-full ${isUnlocked ? 'bg-amber-400' : 'bg-slate-700'}`} />
+                      <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                        {isUnlocked ? ending.type : 'Bloqueado'}
+                      </span>
+                    </div>
+
+                    <h4 className="text-sm font-semibold text-white mb-1">
+                      {isUnlocked ? ending.title : '??? Final Oculto'}
+                    </h4>
+
+                    <p className="text-xs text-slate-400 line-clamp-3">
+                      {isUnlocked
+                        ? ending.description
+                        : 'Jogue tomando decisões diferentes nas bifurcações para desbloquear este desfecho.'}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[60vh] overflow-y-auto">
+              {cgScenes.length === 0 ? (
+                <div className="col-span-full text-center text-xs text-slate-500 py-10">
+                  Nenhuma cena marcada como CG Colecionável neste projeto.
+                </div>
+              ) : (
+                cgScenes.map((cg) => {
+                  const isUnlocked = unlockedCGs.includes(cg.id);
+                  const cgImg = getSceneBackground(cg.background);
+                  return (
+                    <div
+                      key={cg.id}
+                      className={`rounded-xl border overflow-hidden ${
+                        isUnlocked
+                          ? 'bg-slate-950/80 border-amber-500/40'
+                          : 'bg-slate-950/30 border-slate-800 opacity-60'
+                      }`}
+                    >
+                      <div className="aspect-video bg-slate-950 flex items-center justify-center relative">
+                        {isUnlocked ? (
+                          <img
+                            src={cgImg}
+                            alt={cg.cgTitle || cg.title}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <Lock className="w-6 h-6 text-slate-600" />
+                        )}
+                      </div>
+                      <div className="p-3">
+                        <div className="text-xs font-semibold text-white">
+                          {isUnlocked ? cg.cgTitle || cg.title : '??? CG Bloqueada'}
+                        </div>
+                        <div className="text-[11px] text-slate-400">
+                          {isUnlocked ? cg.title : 'Visite esta cena durante a história para desbloquear.'}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          )}
 
           <div className="pt-4 mt-4 border-t border-slate-800 flex justify-end">
             <button

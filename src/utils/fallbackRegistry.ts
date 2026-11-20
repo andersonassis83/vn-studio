@@ -21,6 +21,10 @@ import {
   VNHotspotAction,
   VNStudioIntroConfig,
   DEFAULT_STUDIO_INTRO_VIDEO,
+  VNSceneTransition,
+  VNDialogueMode,
+  VNDialogueBoxStyle,
+  VNVariableCondition,
 } from '../types/vn';
 import { ITEM_ARTWORKS } from './itemArtwork';
 
@@ -334,6 +338,9 @@ export function validateAndRepairVNProject(raw: unknown): VNValidationReport {
     showDifficultySelector: rawTitleScreen.showDifficultySelector !== false,
     defaultDifficulty: (rawTitleScreen.defaultDifficulty === 'hard' ? 'hard' : 'easy') as 'easy' | 'hard',
     themeColor: typeof rawTitleScreen.themeColor === 'string' ? rawTitleScreen.themeColor : '#f59e0b',
+    uiStyle: (['glass', 'classic', 'cyber', 'minimal'].includes(String(rawTitleScreen.uiStyle))
+      ? rawTitleScreen.uiStyle
+      : 'glass') as VNDialogueBoxStyle,
     studioIntro: {
       enabled: (rawTitleScreen.studioIntro as VNStudioIntroConfig)?.enabled !== false,
       videoUrl:
@@ -498,7 +505,30 @@ export function validateAndRepairVNProject(raw: unknown): VNValidationReport {
                 position: (dObj.position as VNDialogue['position']) || 'center',
                 activeCharacterId: typeof dObj.activeCharacterId === 'string' ? dObj.activeCharacterId : undefined,
                 sfx: (dObj.sfx as VNDialogue['sfx']) || 'none',
+                customSfxUrl: typeof dObj.customSfxUrl === 'string' ? dObj.customSfxUrl : undefined,
+                textSpeedMultiplier: typeof dObj.textSpeedMultiplier === 'number' ? dObj.textSpeedMultiplier : undefined,
                 cameraEffect: (dObj.cameraEffect as VNDialogue['cameraEffect']) || 'none',
+                characterAction: (dObj.characterAction as VNDialogue['characterAction']) || undefined,
+                backgroundOverride:
+                  typeof dObj.backgroundOverride === 'string' && dObj.backgroundOverride.trim()
+                    ? normalizeAssetPath(dObj.backgroundOverride)
+                    : undefined,
+                bgmOverride:
+                  typeof dObj.bgmOverride === 'string' && dObj.bgmOverride.trim()
+                    ? dObj.bgmOverride
+                    : undefined,
+                condition:
+                  dObj.condition && typeof dObj.condition === 'object'
+                    ? (dObj.condition as VNVariableCondition)
+                    : undefined,
+                requiredItemId:
+                  typeof dObj.requiredItemId === 'string' && dObj.requiredItemId.trim()
+                    ? dObj.requiredItemId
+                    : undefined,
+                variableEffects:
+                  dObj.variableEffects && typeof dObj.variableEffects === 'object'
+                    ? (dObj.variableEffects as Record<string, number>)
+                    : undefined,
                 itemRewardId: typeof dObj.itemRewardId === 'string' ? dObj.itemRewardId : undefined,
               });
             }
@@ -535,6 +565,9 @@ export function validateAndRepairVNProject(raw: unknown): VNValidationReport {
                 targetSceneId,
                 variableEffects: (cObj.variableEffects as Record<string, number>) || {},
                 condition: cObj.condition as VNChoice['condition'],
+                conditions: Array.isArray(cObj.conditions) ? (cObj.conditions as VNVariableCondition[]) : undefined,
+                conditionLogic: cObj.conditionLogic === 'any' ? 'any' : cObj.conditionLogic === 'all' ? 'all' : undefined,
+                conditionFailedMessage: typeof cObj.conditionFailedMessage === 'string' ? cObj.conditionFailedMessage : undefined,
                 previewEffectText: typeof cObj.previewEffectText === 'string' ? cObj.previewEffectText : undefined,
                 itemRewards: Array.isArray(cObj.itemRewards) ? (cObj.itemRewards as string[]) : undefined,
                 itemRemovals: Array.isArray(cObj.itemRemovals) ? (cObj.itemRemovals as string[]) : undefined,
@@ -563,6 +596,8 @@ export function validateAndRepairVNProject(raw: unknown): VNValidationReport {
                 name: typeof cObj.name === 'string' ? cObj.name : 'Personagem',
                 characterImage: cImg,
                 position: (cObj.position as StagePosition) || 'center',
+                customX: typeof cObj.customX === 'number' ? cObj.customX : undefined,
+                customY: typeof cObj.customY === 'number' ? cObj.customY : undefined,
                 expression: (cObj.expression as VNCharacterOnStage['expression']) || 'neutral',
                 isFlipped: Boolean(cObj.isFlipped),
                 scale: typeof cObj.scale === 'number' ? cObj.scale : 1,
@@ -627,6 +662,14 @@ export function validateAndRepairVNProject(raw: unknown): VNValidationReport {
           id: sId,
           title: typeof sObj.title === 'string' && sObj.title.trim() ? sObj.title : `Cena ${sIdx + 1}`,
           mode: sceneMode,
+          dialogueMode: sObj.dialogueMode === 'nvl' ? 'nvl' : ('adv' as VNDialogueMode),
+          transition: (['none', 'fade', 'dissolve', 'slide-left', 'slide-right', 'zoom'].includes(
+            String(sObj.transition)
+          )
+            ? sObj.transition
+            : 'fade') as VNSceneTransition,
+          isCollectibleCG: Boolean(sObj.isCollectibleCG),
+          cgTitle: typeof sObj.cgTitle === 'string' ? sObj.cgTitle : undefined,
           background: bg,
           backgroundType: (sObj.backgroundType as VNScene['backgroundType']) || 'image',
           bgmTheme: typeof sObj.bgmTheme === 'string' ? sObj.bgmTheme : 'theme_mystery',

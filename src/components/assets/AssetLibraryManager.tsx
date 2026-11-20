@@ -68,8 +68,9 @@ export const AssetLibraryManager: React.FC<AssetLibraryManagerProps> = ({
   const [searchTerm, setSearchTerm] = useState('');
   const [playingAudioId, setPlayingAudioId] = useState<string | null>(null);
 
-  // New Asset Modal State
+  // New / Edit Asset Modal State
   const [showAddModal, setShowAddModal] = useState(false);
+  const [editingCharacterId, setEditingCharacterId] = useState<string | null>(null);
   const [addMode, setAddMode] = useState<'upload' | 'url'>('upload');
   const [formData, setFormData] = useState({
     name: '',
@@ -80,6 +81,7 @@ export const AssetLibraryManager: React.FC<AssetLibraryManagerProps> = ({
     blendMode: 'normal' as AssetEffect['blendMode'],
     effectType: 'image' as AssetEffect['type'],
     tags: '',
+    expressions: {} as NonNullable<AssetCharacter['expressions']>,
   });
   const [filePreview, setFilePreview] = useState<string | null>(null);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
@@ -133,7 +135,43 @@ export const AssetLibraryManager: React.FC<AssetLibraryManagerProps> = ({
     }
   };
 
-  // Submit New Asset to Bank
+  const openEditCharacterModal = (char: AssetCharacter) => {
+    setActiveTab('characters');
+    setEditingCharacterId(char.id);
+    setAddMode(char.sourceType === 'external' ? 'url' : 'upload');
+    setFormData({
+      name: char.name,
+      roleOrCategory: char.role,
+      description: '',
+      url: char.avatar,
+      color: char.color || '#38bdf8',
+      blendMode: 'normal',
+      effectType: 'image',
+      tags: (char.tags || []).join(', '),
+      expressions: { ...(char.expressions || {}) },
+    });
+    setFilePreview(char.avatar);
+    setShowAddModal(true);
+  };
+
+  const handleExpressionUpload = async (
+    exprKey: keyof NonNullable<AssetCharacter['expressions']>,
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const dataUrl = await readFileAsDataUrl(file);
+      setFormData((prev) => ({
+        ...prev,
+        expressions: { ...prev.expressions, [exprKey]: dataUrl },
+      }));
+    } catch {
+      alert('Erro ao carregar sprite da expressão.');
+    }
+  };
+
+  // Submit New or Edited Asset to Bank
   const handleAddSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!formData.name.trim() || !formData.url.trim()) {
@@ -151,15 +189,19 @@ export const AssetLibraryManager: React.FC<AssetLibraryManagerProps> = ({
     const timestamp = Date.now();
 
     if (activeTab === 'characters') {
+      const existingChar = editingCharacterId
+        ? library.characters.find((c) => c.id === editingCharacterId)
+        : undefined;
       const newChar: AssetCharacter = {
-        id: `char_custom_${timestamp}`,
+        id: editingCharacterId || `char_custom_${timestamp}`,
         name: formData.name.trim(),
         role: formData.roleOrCategory.trim() || 'Personagem Customizado',
         avatar: formData.url,
-        sourceType,
+        sourceType: existingChar?.sourceType || sourceType,
         color: formData.color,
+        expressions: formData.expressions,
         tags: tagsArray.length > 0 ? tagsArray : ['custom'],
-        createdAt: timestamp,
+        createdAt: existingChar?.createdAt || timestamp,
       };
       addAssetToBank('characters', newChar);
     } else if (activeTab === 'backgrounds') {
@@ -221,6 +263,7 @@ export const AssetLibraryManager: React.FC<AssetLibraryManagerProps> = ({
     refreshLibrary();
     audioEngine.playSfx('choice');
     setShowAddModal(false);
+    setEditingCharacterId(null);
     setFormData({
       name: '',
       roleOrCategory: '',
@@ -230,6 +273,7 @@ export const AssetLibraryManager: React.FC<AssetLibraryManagerProps> = ({
       blendMode: 'normal',
       effectType: 'image',
       tags: '',
+      expressions: {},
     });
     setFilePreview(null);
   };
@@ -325,6 +369,19 @@ export const AssetLibraryManager: React.FC<AssetLibraryManagerProps> = ({
 
           <button
             onClick={() => {
+              setEditingCharacterId(null);
+              setFormData({
+                name: '',
+                roleOrCategory: '',
+                description: '',
+                url: '',
+                color: '#38bdf8',
+                blendMode: 'normal',
+                effectType: 'image',
+                tags: '',
+                expressions: {},
+              });
+              setFilePreview(null);
               setShowAddModal(true);
               audioEngine.playSfx('click');
             }}
@@ -518,16 +575,25 @@ export const AssetLibraryManager: React.FC<AssetLibraryManagerProps> = ({
                         Selecionar
                       </button>
                     ) : (
-                      <button
-                        onClick={() => {
-                          navigator.clipboard.writeText(char.id);
-                          alert(`ID "${char.id}" copiado!`);
-                        }}
-                        className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800"
-                        title="Copiar ID do personagem"
-                      >
-                        <Copy className="w-3.5 h-3.5" />
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          onClick={() => {
+                            navigator.clipboard.writeText(char.id);
+                            alert(`ID "${char.id}" copiado!`);
+                          }}
+                          className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800"
+                          title="Copiar ID do personagem"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={() => openEditCharacterModal(char)}
+                          className="px-2 py-1 text-[10px] font-semibold text-amber-300 bg-amber-950/50 hover:bg-amber-900/50 border border-amber-700/40 rounded-lg"
+                          title="Configurar sprites por expressão (Feliz, Sério, Chocado, Triste, Corado)"
+                        >
+                          Expressões ({Object.values(char.expressions || {}).filter(Boolean).length})
+                        </button>
+                      </div>
                     )}
 
                     {char.sourceType !== 'preset' && (
@@ -1015,6 +1081,86 @@ export const AssetLibraryManager: React.FC<AssetLibraryManagerProps> = ({
                 </div>
               </div>
 
+              {/* Character Expression Variants (Ren'Py / VNM Sprite Sets) */}
+              {activeTab === 'characters' && (
+                <div className="space-y-2 p-3 bg-slate-950/90 border border-slate-800 rounded-2xl">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-amber-300 text-[11px]">
+                      Sprites por Expressão Emocional (Opcional)
+                    </span>
+                    <span className="text-[10px] text-slate-500">
+                      Troca automática durante a fala
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(
+                      [
+                        { key: 'happy', label: 'Feliz' },
+                        { key: 'serious', label: 'Sério' },
+                        { key: 'shocked', label: 'Chocado' },
+                        { key: 'sad', label: 'Triste' },
+                        { key: 'blush', label: 'Corado' },
+                        { key: 'neutral', label: 'Neutro (Alt)' },
+                      ] as const
+                    ).map((exp) => {
+                      const val = formData.expressions[exp.key] || '';
+                      return (
+                        <div
+                          key={exp.key}
+                          className="p-2 bg-slate-900 border border-slate-800 rounded-xl space-y-1.5"
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="text-[10px] font-bold text-slate-300">
+                              {exp.label}
+                            </span>
+                            {val && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setFormData((prev) => ({
+                                    ...prev,
+                                    expressions: { ...prev.expressions, [exp.key]: '' },
+                                  }))
+                                }
+                                className="text-[9px] text-rose-400 hover:underline"
+                              >
+                                Limpar
+                              </button>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={val.startsWith('data:') ? '[Imagem Local Carregada]' : val}
+                              onChange={(e) =>
+                                setFormData((prev) => ({
+                                  ...prev,
+                                  expressions: {
+                                    ...prev.expressions,
+                                    [exp.key]: e.target.value,
+                                  },
+                                }))
+                              }
+                              placeholder="URL PNG ou envie arquivo"
+                              className="flex-1 min-w-0 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-[10px] text-white"
+                            />
+                            <label className="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-[10px] cursor-pointer shrink-0">
+                              PNG
+                              <input
+                                type="file"
+                                accept="image/png,image/webp,image/gif"
+                                className="hidden"
+                                onChange={(e) => handleExpressionUpload(exp.key, e)}
+                              />
+                            </label>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {/* Effects Specific Blend Mode */}
               {activeTab === 'effects' && (
                 <div className="grid grid-cols-2 gap-3">
@@ -1052,7 +1198,10 @@ export const AssetLibraryManager: React.FC<AssetLibraryManagerProps> = ({
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-800">
                 <button
                   type="button"
-                  onClick={() => setShowAddModal(false)}
+                  onClick={() => {
+                    setShowAddModal(false);
+                    setEditingCharacterId(null);
+                  }}
                   className="px-4 py-2 text-slate-400 hover:text-white hover:bg-slate-800 rounded-xl transition-colors"
                 >
                   Cancelar
@@ -1061,7 +1210,7 @@ export const AssetLibraryManager: React.FC<AssetLibraryManagerProps> = ({
                   type="submit"
                   className="px-5 py-2 font-bold text-slate-950 bg-amber-400 hover:bg-amber-300 rounded-xl transition-all shadow-md"
                 >
-                  Salvar no Banco
+                  {editingCharacterId ? 'Atualizar Personagem' : 'Salvar no Banco'}
                 </button>
               </div>
             </form>

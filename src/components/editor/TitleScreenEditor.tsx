@@ -3,7 +3,7 @@
  */
 
 import React, { useState } from 'react';
-import { VNProject, DEFAULT_STUDIO_INTRO_VIDEO, VNStudioIntroConfig } from '../../types/vn';
+import { VNProject, DEFAULT_STUDIO_INTRO_VIDEO, VNStudioIntroConfig, VNDialogueBoxStyle } from '../../types/vn';
 import { PRESET_BACKGROUNDS, BGM_THEMES, ASSET_MANSION } from '../../utils/fallbackRegistry';
 import { audioEngine } from '../../utils/audioEngine';
 import { Play, Volume2, Sparkles, Image, Palette, Gauge, ShieldAlert, Tv, Video, RefreshCw, Zap } from 'lucide-react';
@@ -275,6 +275,42 @@ export const TitleScreenEditor: React.FC<TitleScreenEditorProps> = ({ project, o
                 />
                 <span>Exibir Botão de Configurações</span>
               </label>
+            </div>
+
+            {/* In-game Dialogue Box Visual Theme */}
+            <div className="pt-3 border-t border-slate-800 space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-semibold text-white">
+                  Estilo Visual da Caixa de Diálogo In-Game
+                </label>
+                <span className="text-[11px] font-mono text-amber-400">
+                  {titleScreen.uiStyle || 'glass'}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {(
+                  [
+                    { id: 'glass', label: 'Glass Moderno', desc: 'Translúcido escuro' },
+                    { id: 'classic', label: 'Clássico RPG', desc: 'Borda dourada nítida' },
+                    { id: 'cyber', label: 'Cyber Neon', desc: 'Linhas ciano tech' },
+                    { id: 'minimal', label: 'Minimalista', desc: 'Faixa limpa inferior' },
+                  ] as Array<{ id: VNDialogueBoxStyle; label: string; desc: string }>
+                ).map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => updateTitleScreen({ uiStyle: preset.id })}
+                    className={`p-2.5 rounded-xl border text-left transition-all ${
+                      (titleScreen.uiStyle || 'glass') === preset.id
+                        ? 'border-amber-400 bg-amber-950/25 ring-1 ring-amber-400/40'
+                        : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="text-[11px] font-bold text-white">{preset.label}</div>
+                    <div className="text-[10px] text-slate-400">{preset.desc}</div>
+                  </button>
+                ))}
+              </div>
             </div>
 
             {/* Difficulty System Configuration */}

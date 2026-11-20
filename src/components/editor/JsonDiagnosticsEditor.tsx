@@ -9,6 +9,7 @@ import {
   getExternalAIPromptTemplate,
 } from '../../utils/fallbackRegistry';
 import { exportProjectToJson, importProjectFromJson } from '../../utils/storage';
+import { analyzeStoryGraph } from '../../utils/storyAnalyzer';
 import {
   FileCode,
   CheckCircle2,
@@ -20,6 +21,7 @@ import {
   Upload,
   Bot,
   RefreshCw,
+  GitBranch,
 } from 'lucide-react';
 import { audioEngine } from '../../utils/audioEngine';
 
@@ -37,8 +39,9 @@ export const JsonDiagnosticsEditor: React.FC<JsonDiagnosticsEditorProps> = ({
   const [pasteJsonText, setPasteJsonText] = useState('');
   const [importReport, setImportReport] = useState<VNValidationReport | null>(null);
 
-  // Run live validation on current project
+  // Run live validation & deterministic story graph QA
   const currentReport = validateAndRepairVNProject(project);
+  const qaReport = React.useMemo(() => analyzeStoryGraph(project), [project]);
 
   // Copy AI prompt to clipboard
   const handleCopyAIPrompt = async () => {
@@ -142,6 +145,120 @@ export const JsonDiagnosticsEditor: React.FC<JsonDiagnosticsEditorProps> = ({
           {copiedPrompt ? <Check className="w-4 h-4 text-emerald-950" /> : <Copy className="w-4 h-4" />}
           <span>{copiedPrompt ? 'Prompt Mestre Copiado!' : 'Copiar Prompt para IA Externa'}</span>
         </button>
+      </div>
+
+      {/* Deterministic Story Graph QA & Reachability Simulator */}
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-sm space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-4 pb-3 border-b border-slate-800">
+          <div>
+            <h4 className="text-sm font-semibold text-white flex items-center gap-2">
+              <GitBranch className="w-4 h-4 text-amber-400" />
+              <span>Auditoria & Simulador Narrativo (QA Automático)</span>
+            </h4>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Analisa alcançabilidade de cenas a partir do início, becos sem saída, travamentos de inventário e limites de variáveis para cada final.
+            </p>
+          </div>
+          <div
+            className={`px-3.5 py-1.5 rounded-xl border text-xs font-bold font-mono ${
+              qaReport.healthScore >= 90
+                ? 'bg-emerald-950/60 border-emerald-700/60 text-emerald-300'
+                : qaReport.healthScore >= 60
+                ? 'bg-amber-950/60 border-amber-700/60 text-amber-300'
+                : 'bg-rose-950/60 border-rose-700/60 text-rose-300'
+            }`}
+          >
+            Saúde: {qaReport.healthScore}% · {qaReport.reachableSceneIds.size}/{qaReport.totalScenes} cenas alcançáveis
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+          {/* Column 1: Structural Flow Alerts */}
+          <div className="p-4 bg-slate-950/70 border border-slate-800 rounded-xl space-y-2">
+            <div className="font-semibold text-slate-200">Integridade de Fluxo</div>
+            {qaReport.brokenLinks.length === 0 &&
+            qaReport.orphanScenes.length === 0 &&
+            qaReport.deadEndScenes.length === 0 &&
+            qaReport.itemSoftLocks.length === 0 ? (
+              <div className="text-emerald-400 flex items-center gap-1.5 text-[11px]">
+                <CheckCircle2 className="w-4 h-4" />
+                <span>Nenhum erro estrutural ou soft-lock detectado.</span>
+              </div>
+            ) : (
+              <div className="space-y-1.5 text-[11px]">
+                {qaReport.brokenLinks.map((b, i) => (
+                  <div key={`b_${i}`} className="text-rose-300">
+                    • Link quebrado em "{b.sourceSceneTitle}" &rarr; #{b.missingTargetId}
+                  </div>
+                ))}
+                {qaReport.orphanScenes.map((o) => (
+                  <div key={`o_${o.id}`} className="text-amber-300">
+                    • Cena órfã (sem caminho de entrada): {o.title}
+                  </div>
+                ))}
+                {qaReport.deadEndScenes.map((d) => (
+                  <div key={`d_${d.id}`} className="text-amber-200">
+                    • Cena sem continuação nem Final: {d.title}
+                  </div>
+                ))}
+                {qaReport.itemSoftLocks.map((l, i) => (
+                  <div key={`i_${i}`} className="text-orange-300">
+                    • Item "{l.itemId}" exigido em {l.usedInSceneTitle}, mas nunca obtido.
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Column 2: Simulated Variable Reach Bounds */}
+          <div className="p-4 bg-slate-950/70 border border-slate-800 rounded-xl space-y-2">
+            <div className="font-semibold text-slate-200">Alcance Matemático das Variáveis</div>
+            {qaReport.variableBounds.length === 0 ? (
+              <div className="text-[11px] text-slate-500">Nenhuma variável declarada.</div>
+            ) : (
+              <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
+                {qaReport.variableBounds.map((vb) => (
+                  <div
+                    key={vb.key}
+                    className="flex items-center justify-between text-[11px] bg-slate-900/70 px-2.5 py-1.5 rounded-lg border border-slate-800"
+                  >
+                    <span className="text-slate-300 truncate">{vb.name}</span>
+                    <span className="font-mono text-amber-300 shrink-0">
+                      [{vb.minPossible} .. {vb.maxPossible}]
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Column 3: Ending Reachability */}
+          <div className="p-4 bg-slate-950/70 border border-slate-800 rounded-xl space-y-2">
+            <div className="font-semibold text-slate-200">Verificação dos Finais ({qaReport.endingReachability.length})</div>
+            <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
+              {qaReport.endingReachability.map((er) => (
+                <div
+                  key={er.endingId}
+                  className="p-2 rounded-lg bg-slate-900/70 border border-slate-800 text-[11px]"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-slate-200 truncate">{er.endingTitle}</span>
+                    {er.unmetDetails.length === 0 ? (
+                      <span className="text-emerald-400 font-semibold shrink-0">Alcançável</span>
+                    ) : (
+                      <span className="text-amber-400 font-semibold shrink-0">Atenção</span>
+                    )}
+                  </div>
+                  {er.unmetDetails.map((msg, idx) => (
+                    <div key={idx} className="text-[10px] text-amber-300/90 mt-0.5">
+                      {msg}
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
       </div>
 
       {/* Grid: Fallback Inspector & JSON Importer */}

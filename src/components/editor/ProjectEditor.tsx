@@ -3,7 +3,7 @@
  */
 
 import React, { useState } from 'react';
-import { VNProject } from '../../types/vn';
+import { VNProject, VNPlaytestStartTarget } from '../../types/vn';
 import { NodeCanvas } from './canvas/NodeCanvas';
 import { TitleScreenEditor } from './TitleScreenEditor';
 import { ScriptEditor } from './ScriptEditor';
@@ -34,7 +34,7 @@ import { ExportDistributionModal } from '../export/ExportDistributionModal';
 interface ProjectEditorProps {
   initialProject: VNProject;
   onExit: () => void;
-  onPlay: (project: VNProject) => void;
+  onPlay: (project: VNProject, startTarget?: VNPlaytestStartTarget) => void;
 }
 
 export const ProjectEditor: React.FC<ProjectEditorProps> = ({
@@ -284,6 +284,9 @@ export const ProjectEditor: React.FC<ProjectEditorProps> = ({
             project={project}
             onChange={handleProjectChange}
             onOpenScriptEditor={handleOpenScriptEditor}
+            onPlayFromScene={(sceneId) =>
+              onPlay(project, { sceneId, dialogueIndex: 0, skipIntro: true })
+            }
           />
         )}
         {activeTab === 'SCRIPT' && (
@@ -292,6 +295,7 @@ export const ProjectEditor: React.FC<ProjectEditorProps> = ({
             onChange={handleProjectChange}
             initialSelectedSceneId={jumpToSceneId}
             onOpenCanvas={() => setActiveTab('CANVAS')}
+            onPlayFromHere={(target) => onPlay(project, target)}
           />
         )}
         {activeTab === 'ASSETS' && (

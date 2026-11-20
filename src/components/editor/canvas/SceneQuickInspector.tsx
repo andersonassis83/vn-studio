@@ -4,7 +4,14 @@
  */
 
 import React from 'react';
-import { VNScene, VNProject, VNWeatherEffect, VNChoice } from '../../../types/vn';
+import {
+  VNScene,
+  VNProject,
+  VNWeatherEffect,
+  VNChoice,
+  VNSceneTransition,
+  VNDialogueMode,
+} from '../../../types/vn';
 import { PRESET_BACKGROUNDS, BGM_THEMES } from '../../../utils/fallbackRegistry';
 import { getAssetLibrary } from '../../../utils/assetLibraryStorage';
 import { AssetPickerModal } from '../../assets/AssetPickerModal';
@@ -21,6 +28,7 @@ import {
   ExternalLink,
   Lock,
   Layers,
+  Play,
 } from 'lucide-react';
 
 interface SceneQuickInspectorProps {
@@ -29,6 +37,7 @@ interface SceneQuickInspectorProps {
   onUpdateScene: (updated: VNScene) => void;
   onClose: () => void;
   onOpenFullScript: (sceneId: string) => void;
+  onPlayFromScene?: (sceneId: string) => void;
 }
 
 export const SceneQuickInspector: React.FC<SceneQuickInspectorProps> = ({
@@ -37,6 +46,7 @@ export const SceneQuickInspector: React.FC<SceneQuickInspectorProps> = ({
   onUpdateScene,
   onClose,
   onOpenFullScript,
+  onPlayFromScene,
 }) => {
   const [pickerType, setPickerType] = React.useState<'background' | 'audio' | null>(null);
   const assetLib = getAssetLibrary();
@@ -124,14 +134,26 @@ export const SceneQuickInspector: React.FC<SceneQuickInspectorProps> = ({
           <div className="text-[10px] text-slate-500 font-mono">ID: {scene.id}</div>
         </div>
 
-        {/* Full Script Jump Button */}
-        <button
-          onClick={() => onOpenFullScript(scene.id)}
-          className="w-full py-2.5 px-3 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold rounded-xl transition-all flex items-center justify-center gap-2 shadow-md hover:shadow-amber-400/20"
-        >
-          <ExternalLink className="w-3.5 h-3.5" />
-          <span>Editar Roteiro & Falas ({scene.dialogues.length})</span>
-        </button>
+        {/* Full Script & Playtest Jump Buttons */}
+        <div className="grid grid-cols-1 gap-2">
+          <button
+            onClick={() => onOpenFullScript(scene.id)}
+            className="w-full py-2.5 px-3 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold rounded-xl transition-all flex items-center justify-center gap-2 shadow-md hover:shadow-amber-400/20"
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+            <span>Editar Roteiro & Falas ({scene.dialogues.length})</span>
+          </button>
+
+          {onPlayFromScene && (
+            <button
+              onClick={() => onPlayFromScene(scene.id)}
+              className="w-full py-2 px-3 bg-slate-900 hover:bg-slate-800 text-amber-300 font-semibold rounded-xl border border-amber-400/30 transition-all flex items-center justify-center gap-2"
+            >
+              <Play className="w-3.5 h-3.5 fill-current" />
+              <span>Testar a partir desta cena</span>
+            </button>
+          )}
+        </div>
 
         {/* Background Preset & Bank */}
         <div className="space-y-1.5">
@@ -213,6 +235,40 @@ export const SceneQuickInspector: React.FC<SceneQuickInspectorProps> = ({
             <option value="embers">🔥 Brasas Incandescentes</option>
             <option value="vignette">🎬 Vinheta Cinematográfica</option>
           </select>
+        </div>
+
+        {/* Transition & Dialogue Mode */}
+        <div className="grid grid-cols-2 gap-2">
+          <div className="space-y-1">
+            <label className="text-[11px] font-semibold text-slate-400">Transição</label>
+            <select
+              value={scene.transition || 'fade'}
+              onChange={(e) =>
+                onUpdateScene({ ...scene, transition: e.target.value as VNSceneTransition })
+              }
+              className="w-full bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-1.5 text-white text-xs"
+            >
+              <option value="fade">Fade</option>
+              <option value="dissolve">Dissolve</option>
+              <option value="slide-left">Slide Esq.</option>
+              <option value="slide-right">Slide Dir.</option>
+              <option value="zoom">Zoom</option>
+              <option value="none">Seco</option>
+            </select>
+          </div>
+          <div className="space-y-1">
+            <label className="text-[11px] font-semibold text-slate-400">Modo Texto</label>
+            <select
+              value={scene.dialogueMode || 'adv'}
+              onChange={(e) =>
+                onUpdateScene({ ...scene, dialogueMode: e.target.value as VNDialogueMode })
+              }
+              className="w-full bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-1.5 text-white text-xs"
+            >
+              <option value="adv">ADV Clássico</option>
+              <option value="nvl">NVL Tela Cheia</option>
+            </select>
+          </div>
         </div>
 
         {/* Ending Configuration */}

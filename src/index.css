@@ -61,3 +61,32 @@
 .animate-shake {
   animation: shake 0.4s ease-in-out;
 }
+
+@keyframes vn-fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes vn-dissolve {
+  0% { opacity: 0; filter: blur(6px) brightness(1.15); }
+  100% { opacity: 1; filter: blur(0) brightness(1); }
+}
+@keyframes vn-slide-left {
+  from { opacity: 0; transform: translateX(48px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes vn-slide-right {
+  from { opacity: 0; transform: translateX(-48px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes vn-zoom {
+  from { opacity: 0; transform: scale(1.08); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+.animate-fadeIn { animation: vn-fadeIn 0.35s ease-out both; }
+.animate-vn-fade { animation: vn-fadeIn 0.55s ease-out both; }
+.animate-vn-dissolve { animation: vn-dissolve 0.65s ease-out both; }
+.animate-vn-slide-left { animation: vn-slide-left 0.45s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.animate-vn-slide-right { animation: vn-slide-right 0.45s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.animate-vn-zoom { animation: vn-zoom 0.55s cubic-bezier(0.22, 1, 0.36, 1) both; }
+

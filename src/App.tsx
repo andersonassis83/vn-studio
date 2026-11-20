@@ -4,7 +4,7 @@
  */
 
 import React, { useState } from 'react';
-import { VNProject } from './types/vn';
+import { VNProject, VNPlaytestStartTarget } from './types/vn';
 import { ProjectList } from './components/dashboard/ProjectList';
 import { ProjectEditor } from './components/editor/ProjectEditor';
 import { VNPlayer } from './components/player/VNPlayer';
@@ -13,22 +13,26 @@ import { getStoredProjects } from './utils/storage';
 
 export default function App() {
   const [currentView, setCurrentView] = useState<'DASHBOARD' | 'EDITOR' | 'PLAYER'>('DASHBOARD');
+  const [playtestTarget, setPlaytestTarget] = useState<VNPlaytestStartTarget | undefined>(undefined);
   const [activeProject, setActiveProject] = useState<VNProject>(() => {
     const list = getStoredProjects();
     return list[0] || SAMPLE_PROJECT_VESPER;
   });
 
   const handleOpenEditor = (project: VNProject) => {
+    setPlaytestTarget(undefined);
     setActiveProject(project);
     setCurrentView('EDITOR');
   };
 
-  const handlePlayGame = (project: VNProject) => {
+  const handlePlayGame = (project: VNProject, startTarget?: VNPlaytestStartTarget) => {
     setActiveProject(project);
+    setPlaytestTarget(startTarget);
     setCurrentView('PLAYER');
   };
 
   const handleReturnToDashboard = () => {
+    setPlaytestTarget(undefined);
     setCurrentView('DASHBOARD');
   };
 
@@ -37,7 +41,7 @@ export default function App() {
       {currentView === 'DASHBOARD' && (
         <ProjectList
           onOpenProject={handleOpenEditor}
-          onPlayProject={handlePlayGame}
+          onPlayProject={(p) => handlePlayGame(p)}
         />
       )}
 
@@ -45,18 +49,20 @@ export default function App() {
         <ProjectEditor
           initialProject={activeProject}
           onExit={handleReturnToDashboard}
-          onPlay={(p) => {
-            setActiveProject(p);
-            setCurrentView('PLAYER');
-          }}
+          onPlay={(p, target) => handlePlayGame(p, target)}
         />
       )}
 
       {currentView === 'PLAYER' && (
         <VNPlayer
           project={activeProject}
+          initialTestTarget={playtestTarget}
+          isEditorPlaytest={Boolean(playtestTarget)}
           onExit={handleReturnToDashboard}
-          onOpenEditor={() => setCurrentView('EDITOR')}
+          onOpenEditor={() => {
+            setPlaytestTarget(undefined);
+            setCurrentView('EDITOR');
+          }}
         />
       )}
     </div>

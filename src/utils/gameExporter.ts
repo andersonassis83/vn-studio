@@ -870,6 +870,59 @@ export function generateStandaloneGameHtml(
       box-shadow: 0 4px 15px rgba(245, 158, 11, 0.4);
       display: none;
     }
+
+    /* Scene Transitions */
+    @keyframes vnFade { from { opacity: 0; } to { opacity: 1; } }
+    @keyframes vnDissolve { 0% { opacity: 0; filter: blur(6px); } 100% { opacity: 1; filter: blur(0); } }
+    @keyframes vnSlideLeft { from { opacity: 0; transform: translateX(40px); } to { opacity: 1; transform: translateX(0); } }
+    @keyframes vnSlideRight { from { opacity: 0; transform: translateX(-40px); } to { opacity: 1; transform: translateX(0); } }
+    @keyframes vnZoom { from { opacity: 0; transform: scale(1.07); } to { opacity: 1; transform: scale(1); } }
+    .trans-fade { animation: vnFade 0.5s ease-out; }
+    .trans-dissolve { animation: vnDissolve 0.6s ease-out; }
+    .trans-slide-left { animation: vnSlideLeft 0.45s ease-out; }
+    .trans-slide-right { animation: vnSlideRight 0.45s ease-out; }
+    .trans-zoom { animation: vnZoom 0.5s ease-out; }
+
+    /* UI Style Presets */
+    .ui-classic .dialogue-box-card {
+      background: rgba(12, 10, 9, 0.94);
+      border: 2px solid rgba(245, 158, 11, 0.7);
+      border-radius: 0.5rem;
+      font-family: Georgia, serif;
+    }
+    .ui-cyber .dialogue-box-card {
+      background: rgba(2, 6, 23, 0.92);
+      border: 1px solid rgba(34, 211, 238, 0.6);
+      border-radius: 0.15rem;
+      box-shadow: 0 0 28px rgba(34, 211, 238, 0.2);
+    }
+    .ui-cyber .speaker-badge { color: #22d3ee; }
+    .ui-minimal .dialogue-box-card {
+      background: linear-gradient(to top, rgba(0, 0, 0, 0.95), rgba(0, 0, 0, 0.5));
+      border: none;
+      border-top: 1px solid rgba(255, 255, 255, 0.2);
+      border-radius: 0;
+    }
+
+    /* NVL Full-Screen Literary Mode */
+    #nvl-overlay {
+      position: absolute;
+      inset: 58px 8% 58px 8%;
+      z-index: 12;
+      background: rgba(2, 6, 23, 0.84);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 1rem;
+      padding: 1.5rem 2rem;
+      overflow-y: auto;
+      backdrop-filter: blur(10px);
+      display: none;
+      flex-direction: column;
+      gap: 1rem;
+      cursor: pointer;
+    }
+    .nvl-line { font-size: 1.05rem; line-height: 1.65; color: #f1f5f9; }
+    .nvl-line-past { opacity: 0.62; }
+    .nvl-speaker { color: #f59e0b; font-weight: 700; text-transform: uppercase; font-size: 0.8rem; margin-right: 0.5rem; }
   </style>
 </head>
 <body>
@@ -877,7 +930,7 @@ export function generateStandaloneGameHtml(
     <div id="audio-unlock-banner" onclick="unlockAudio()">Clique para Ativar Áudio</div>
     <div id="floating-toast"></div>
 
-    <div id="vn-stage" class="aspect-cinema">
+    <div id="vn-stage" class="aspect-cinema ui-${cleanProject.titleScreen?.uiStyle || 'glass'}">
       <!-- Background Image -->
       <img id="stage-bg" src="" alt="Cenário">
 
@@ -897,6 +950,7 @@ export function generateStandaloneGameHtml(
       <div id="hud-top-bar">
         <div class="hud-btn-group">
           <button class="btn-icon" onclick="openMenuModal()">Menu</button>
+          <button class="btn-icon" id="btn-rollback" onclick="rollbackStep()" title="Voltar Fala (←)" disabled>↩ Voltar</button>
           <button class="btn-icon" onclick="openBacklogModal()">Histórico</button>
           <button class="btn-icon" onclick="toggleAttributesModal()">Atributos</button>
           <span id="hud-difficulty-badge" style="font-size: 0.72rem; font-weight: 700; padding: 0.35rem 0.6rem; border-radius: 0.5rem; background: rgba(2, 6, 23, 0.85); border: 1px solid rgba(16, 185, 129, 0.4); color: #6ee7b7; display: inline-flex; align-items: center; gap: 0.35rem; pointer-events: auto;">
@@ -910,6 +964,9 @@ export function generateStandaloneGameHtml(
           <button class="btn-icon" onclick="toggleFullscreen()">Tela Cheia</button>
         </div>
       </div>
+
+      <!-- NVL Mode Literary Reader Overlay -->
+      <div id="nvl-overlay" onclick="handleDialogueClick()"></div>
 
       <!-- Dialogue HUD -->
       <div id="dialogue-hud" onclick="handleDialogueClick()">
@@ -1150,6 +1207,10 @@ export function generateStandaloneGameHtml(
     let selectedInspectItemId = null;
     let isFooterCollapsed = false;
     let dialogueHistory = [];
+    let rollbackStack = [];
+    let skipDialogueSideEffects = false;
+    let currentPlayingBgm = null;
+    let currentNvlFullText = '';
     let isTyping = false;
     let typeTimer = null;
     let autoPlay = false;
@@ -1161,6 +1222,114 @@ export function generateStandaloneGameHtml(
     let autoSpeed = PROJECT.settings?.autoSpeed ?? 2000;
     let isFluidAspect = false;
     let currentDifficulty = PROJECT.titleScreen?.defaultDifficulty || 'easy';
+
+    function interpolateVars(str) {
+      if (!str || str.indexOf('{') === -1) return str || '';
+      return String(str).replace(/\{([a-zA-Z0-9_]+)\}/g, (match, rawKey) => {
+        const key = String(rawKey).trim();
+        if (key in variables) return String(variables[key]);
+        const vDef = (PROJECT.variables || []).find(v => v.key.toLowerCase() === key.toLowerCase());
+        if (vDef) return String(variables[vDef.key] ?? vDef.initialValue ?? 0);
+        return match;
+      });
+    }
+
+    function evalVarCond(cond) {
+      if (!cond || !cond.variableKey) return true;
+      const val = variables[cond.variableKey] ?? 0;
+      const req = cond.value;
+      switch (cond.operator) {
+        case '>=': return val >= req;
+        case '<=': return val <= req;
+        case '>': return val > req;
+        case '<': return val < req;
+        case '==': return val === req;
+        case '!=': return val !== req;
+        default: return true;
+      }
+    }
+
+    function shouldShowDialogue(d) {
+      if (!d) return false;
+      if (d.requiredItemId && !inventory.includes(d.requiredItemId)) return false;
+      if (d.condition && !evalVarCond(d.condition)) return false;
+      return true;
+    }
+
+    function findNextValidDialogue(scene, startIdx) {
+      if (!scene || !Array.isArray(scene.dialogues)) return -1;
+      for (let i = Math.max(0, startIdx); i < scene.dialogues.length; i++) {
+        if (shouldShowDialogue(scene.dialogues[i])) return i;
+      }
+      return -1;
+    }
+
+    function evalChoiceLock(ch) {
+      if (ch.requiredItemId && !inventory.includes(ch.requiredItemId)) {
+        const reqItem = (PROJECT.items || []).find(i => i.id === ch.requiredItemId);
+        return {
+          isLocked: true,
+          reason: ch.requiredItemFailedMessage || ('Requer: ' + (reqItem ? reqItem.name : ch.requiredItemId))
+        };
+      }
+      const allConds = [];
+      if (ch.condition && ch.condition.variableKey) allConds.push(ch.condition);
+      if (Array.isArray(ch.conditions)) {
+        ch.conditions.forEach(c => { if (c && c.variableKey) allConds.push(c); });
+      }
+      if (allConds.length === 0) return { isLocked: false, reason: '' };
+      const logic = ch.conditionLogic || 'all';
+      const passed = logic === 'any'
+        ? allConds.some(c => evalVarCond(c))
+        : allConds.every(c => evalVarCond(c));
+      if (!passed) {
+        const summary = allConds.map(c => c.variableKey + ' ' + c.operator + ' ' + c.value).join(logic === 'any' ? ' OU ' : ' E ');
+        return { isLocked: true, reason: ch.conditionFailedMessage || ('Requer: ' + summary) };
+      }
+      return { isLocked: false, reason: '' };
+    }
+
+    function updateRollbackButton() {
+      const btn = document.getElementById('btn-rollback');
+      if (btn) btn.disabled = rollbackStack.length === 0;
+    }
+
+    function pushRollback() {
+      rollbackStack.push({
+        sceneId: currentSceneId,
+        dialogueIndex: dialogueIndex,
+        variables: Object.assign({}, variables),
+        inventory: inventory.slice(),
+        triggeredHotspots: triggeredHotspots.slice(),
+        history: dialogueHistory.slice()
+      });
+      if (rollbackStack.length > 40) rollbackStack.shift();
+      updateRollbackButton();
+    }
+
+    function rollbackStep() {
+      if (rollbackStack.length === 0) return;
+      const snap = rollbackStack.pop();
+      updateRollbackButton();
+      if (typeTimer) { clearInterval(typeTimer); typeTimer = null; }
+      if (autoTimer) { clearTimeout(autoTimer); autoTimer = null; }
+      isTyping = false;
+      skipDialogueSideEffects = true;
+      currentSceneId = snap.sceneId;
+      dialogueIndex = snap.dialogueIndex;
+      variables = snap.variables || {};
+      inventory = snap.inventory || [];
+      triggeredHotspots = snap.triggeredHotspots || [];
+      dialogueHistory = snap.history || [];
+      const choicesCont = document.getElementById('choices-container');
+      if (choicesCont) choicesCont.style.display = 'none';
+      const endScreen = document.getElementById('ending-screen');
+      if (endScreen) endScreen.style.display = 'none';
+      playSfx('click');
+      updateInventoryFooter();
+      renderSceneVisuals(PROJECT.scenes.find(s => s.id === currentSceneId) || PROJECT.scenes[0], false);
+      renderDialogue();
+    }
 
     function setGameDifficulty(mode) {
       currentDifficulty = mode;
@@ -1515,7 +1684,10 @@ export function generateStandaloneGameHtml(
       YT.signalGameReady();
       initVars();
       inventory = [];
+      triggeredHotspots = [];
       dialogueHistory = [];
+      rollbackStack = [];
+      updateRollbackButton();
       currentSceneId = PROJECT.initialSceneId || (PROJECT.scenes[0] && PROJECT.scenes[0].id);
       dialogueIndex = 0;
       document.getElementById('title-screen').style.display = 'none';
@@ -1524,21 +1696,29 @@ export function generateStandaloneGameHtml(
       loadScene(currentSceneId);
     }
 
-    function loadScene(sceneId) {
-      const scene = PROJECT.scenes.find(s => s.id === sceneId) || PROJECT.scenes[0];
+    function renderSceneVisuals(scene, triggerTransitionAnim) {
       if (!scene) return;
-      currentSceneId = scene.id;
-      dialogueIndex = 0;
+      const stageEl = document.getElementById('vn-stage');
+      if (triggerTransitionAnim && stageEl) {
+        const trans = scene.transition || 'fade';
+        stageEl.classList.remove('trans-fade', 'trans-dissolve', 'trans-slide-left', 'trans-slide-right', 'trans-zoom');
+        if (trans !== 'none') {
+          void stageEl.offsetWidth;
+          stageEl.classList.add('trans-' + trans);
+        }
+      }
 
-      // Update background
+      // Base background
       const bgImg = document.getElementById('stage-bg');
-      if (scene.background) {
+      if (scene.background && bgImg) {
         bgImg.src = resolveAssetUrl(scene.background);
       }
 
-      // Update BGM
-      if (scene.bgmTheme) {
-        playBgm(scene.bgmTheme);
+      // Base BGM
+      const targetBgm = scene.bgmTheme || PROJECT.titleScreen?.bgmTheme;
+      if (targetBgm && targetBgm !== currentPlayingBgm) {
+        currentPlayingBgm = targetBgm;
+        playBgm(targetBgm);
       }
 
       // Update Weather
@@ -1551,7 +1731,6 @@ export function generateStandaloneGameHtml(
       renderCustomLayers(scene.customLayers || []);
 
       // Point & Click Mode support
-      const stageEl = document.getElementById('vn-stage');
       const isPac = scene.mode === 'point_and_click';
       if (isPac && stageEl) {
         stageEl.classList.add('pac-stage');
@@ -1559,7 +1738,16 @@ export function generateStandaloneGameHtml(
         stageEl.classList.remove('pac-stage');
       }
       renderPacHotspots(scene.hotspots || [], isPac);
+    }
 
+    function loadScene(sceneId) {
+      const scene = PROJECT.scenes.find(s => s.id === sceneId) || PROJECT.scenes[0];
+      if (!scene) return;
+      currentSceneId = scene.id;
+      const firstIdx = findNextValidDialogue(scene, 0);
+      dialogueIndex = firstIdx !== -1 ? firstIdx : (scene.dialogues ? scene.dialogues.length : 0);
+
+      renderSceneVisuals(scene, true);
       updateInventoryFooter();
       renderDialogue();
     }
@@ -1571,6 +1759,13 @@ export function generateStandaloneGameHtml(
         const wrap = document.createElement('div');
         wrap.className = 'actor-container';
         wrap.id = 'actor-' + (actor.characterId || actor.id);
+
+        if (typeof actor.customX === 'number') {
+          wrap.style.position = 'absolute';
+          wrap.style.left = actor.customX + '%';
+          wrap.style.bottom = (typeof actor.customY === 'number' ? actor.customY : 0) + '%';
+          wrap.style.transform = 'translateX(-50%)';
+        }
 
         const img = document.createElement('img');
         img.className = 'actor-img';
@@ -1694,8 +1889,9 @@ export function generateStandaloneGameHtml(
 
       // Dialogue text observation or scene transition
       if (h.customDialogueText) {
-        showObservationDialog(h.title, h.speaker || 'Arthur', h.customDialogueText, h.targetSceneId);
+        showObservationDialog(h.title, h.speaker || 'Arthur', interpolateVars(h.customDialogueText), h.targetSceneId);
       } else if (h.targetSceneId) {
+        pushRollback();
         loadScene(h.targetSceneId);
       }
     }
@@ -1730,8 +1926,11 @@ export function generateStandaloneGameHtml(
 
       const dialogue = scene.dialogues && scene.dialogues[dialogueIndex];
       const choicesCont = document.getElementById('choices-container');
+      const nvlEl = document.getElementById('nvl-overlay');
+      const hudEl = document.getElementById('dialogue-hud');
 
       if (!dialogue) {
+        if (nvlEl) nvlEl.style.display = 'none';
         // End of dialogues in this scene
         if (scene.isEnding) {
           showEnding(scene.endingId);
@@ -1747,16 +1946,58 @@ export function generateStandaloneGameHtml(
 
       choicesCont.style.display = 'none';
 
-      // Update speaker badge & avatar
-      document.getElementById('speaker-name').innerText = dialogue.speaker || 'Narrador';
-      const avatarWrap = document.getElementById('speaker-avatar-wrap');
-      const avatarImg = document.getElementById('speaker-avatar-img');
+      // Resolve mid-scene background & BGM overrides up to dialogueIndex
+      let effBg = scene.background;
+      let effBgm = scene.bgmTheme || PROJECT.titleScreen?.bgmTheme;
+      for (let i = 0; i <= dialogueIndex && i < (scene.dialogues || []).length; i++) {
+        const d = scene.dialogues[i];
+        if (d && shouldShowDialogue(d)) {
+          if (d.backgroundOverride) effBg = d.backgroundOverride;
+          if (d.bgmOverride) effBgm = d.bgmOverride;
+        }
+      }
+      const bgImg = document.getElementById('stage-bg');
+      if (bgImg && effBg) {
+        const resolvedBg = resolveAssetUrl(effBg);
+        if (bgImg.getAttribute('src') !== resolvedBg) bgImg.src = resolvedBg;
+      }
+      if (effBgm && effBgm !== currentPlayingBgm) {
+        currentPlayingBgm = effBgm;
+        playBgm(effBgm);
+      }
 
-      if (dialogue.characterImage) {
-        avatarImg.src = dialogue.characterImage;
-        avatarWrap.style.display = 'block';
-      } else {
-        avatarWrap.style.display = 'none';
+      const suppressEffects = skipDialogueSideEffects;
+      skipDialogueSideEffects = false;
+
+      // Apply dialogue-level side effects
+      if (!suppressEffects && dialogue.variableEffects) {
+        const changes = [];
+        Object.entries(dialogue.variableEffects).forEach(([k, delta]) => {
+          variables[k] = (variables[k] ?? 0) + delta;
+          const vDef = (PROJECT.variables || []).find(v => v.key === k);
+          changes.push((delta > 0 ? '+' + delta : delta) + ' ' + (vDef ? vDef.name : k));
+        });
+        if (changes.length > 0 && currentDifficulty !== 'hard') {
+          showToast(changes.join('  ·  '));
+        }
+        updateInventoryFooter();
+      }
+
+      // Dialogue Item Reward
+      if (!suppressEffects && dialogue.itemRewardId && !inventory.includes(dialogue.itemRewardId)) {
+        inventory.push(dialogue.itemRewardId);
+        playSfx('chime');
+        const rItem = (PROJECT.items || []).find(i => i.id === dialogue.itemRewardId);
+        showToast('✦ Item Obtido: ' + (rItem ? rItem.name : dialogue.itemRewardId));
+        updateInventoryFooter();
+      }
+
+      const finalText = interpolateVars(dialogue.text || '');
+      currentNvlFullText = finalText;
+
+      // Play SFX
+      if (!suppressEffects && dialogue.sfx && dialogue.sfx !== 'none') {
+        playSfx(dialogue.sfx, dialogue.customSfxUrl);
       }
 
       // Highlight active actor
@@ -1773,33 +2014,56 @@ export function generateStandaloneGameHtml(
         }
       });
 
-      // Play SFX
-      if (dialogue.sfx && dialogue.sfx !== 'none') {
-        playSfx(dialogue.sfx, dialogue.customSfxUrl);
-      }
-
-      // Dialogue Item Reward
-      if (dialogue.itemRewardId && !inventory.includes(dialogue.itemRewardId)) {
-        inventory.push(dialogue.itemRewardId);
-        playSfx('chime');
-        const rItem = (PROJECT.items || []).find(i => i.id === dialogue.itemRewardId);
-        showToast('✦ Item Obtido: ' + (rItem ? rItem.name : dialogue.itemRewardId));
-        updateInventoryFooter();
-      }
-
       // Add to backlog
-      dialogueHistory.push({
-        speaker: dialogue.speaker || 'Narrador',
-        text: dialogue.text
-      });
+      if (!suppressEffects) {
+        dialogueHistory.push({
+          speaker: dialogue.speaker || 'Narrador',
+          text: finalText
+        });
+      }
+
+      if (scene.dialogueMode === 'nvl' && nvlEl) {
+        if (hudEl) hudEl.style.display = 'none';
+        nvlEl.style.display = 'flex';
+        nvlEl.innerHTML = '';
+        const visibleLines = (scene.dialogues || []).slice(0, dialogueIndex + 1).filter(d => shouldShowDialogue(d));
+        visibleLines.forEach((d, idx) => {
+          const lineEl = document.createElement('div');
+          const isLast = idx === visibleLines.length - 1;
+          lineEl.className = 'nvl-line' + (isLast ? '' : ' nvl-line-past');
+          const spHtml = (d.speaker && d.speaker.toLowerCase() !== 'narrador')
+            ? '<span class="nvl-speaker">' + escapeHtml(d.speaker) + ':</span>'
+            : '';
+          lineEl.innerHTML = spHtml + '<span id="' + (isLast ? 'nvl-active-span' : '') + '">' + (isLast ? '' : escapeHtml(interpolateVars(d.text || ''))) + '</span>';
+          nvlEl.appendChild(lineEl);
+        });
+        typewriter(finalText, document.getElementById('nvl-active-span'));
+        nvlEl.scrollTop = nvlEl.scrollHeight;
+        return;
+      }
+
+      if (nvlEl) nvlEl.style.display = 'none';
+      if (hudEl) hudEl.style.display = 'flex';
+
+      // Update speaker badge & avatar
+      document.getElementById('speaker-name').innerText = dialogue.speaker || 'Narrador';
+      const avatarWrap = document.getElementById('speaker-avatar-wrap');
+      const avatarImg = document.getElementById('speaker-avatar-img');
+
+      if (dialogue.characterImage) {
+        avatarImg.src = resolveAssetUrl(dialogue.characterImage);
+        avatarWrap.style.display = 'block';
+      } else {
+        avatarWrap.style.display = 'none';
+      }
 
       // Typewriter Effect
-      typewriter(dialogue.text);
+      typewriter(finalText);
     }
 
-    function typewriter(fullText) {
+    function typewriter(fullText, targetEl) {
       if (typeTimer) clearInterval(typeTimer);
-      const contentEl = document.getElementById('dialogue-content');
+      const contentEl = targetEl || document.getElementById('dialogue-content');
       contentEl.innerHTML = '';
       isTyping = true;
       let charIdx = 0;
@@ -1825,7 +2089,10 @@ export function generateStandaloneGameHtml(
         // Instant complete
         if (typeTimer) clearInterval(typeTimer);
         typeTimer = null;
-        document.getElementById('dialogue-content').innerText = dialogue.text;
+        const target = scene.dialogueMode === 'nvl'
+          ? (document.getElementById('nvl-active-span') || document.getElementById('dialogue-content'))
+          : document.getElementById('dialogue-content');
+        if (target) target.innerText = currentNvlFullText || interpolateVars(dialogue.text || '');
         isTyping = false;
         if (autoPlay) scheduleAutoAdvance();
       } else {
@@ -1835,7 +2102,10 @@ export function generateStandaloneGameHtml(
 
     function advanceDialogue() {
       if (autoTimer) clearTimeout(autoTimer);
-      dialogueIndex++;
+      const scene = PROJECT.scenes.find(s => s.id === currentSceneId);
+      pushRollback();
+      const nextIdx = findNextValidDialogue(scene, dialogueIndex + 1);
+      dialogueIndex = nextIdx !== -1 ? nextIdx : (scene && scene.dialogues ? scene.dialogues.length : dialogueIndex + 1);
       renderDialogue();
     }
 
@@ -1857,30 +2127,12 @@ export function generateStandaloneGameHtml(
         const btn = document.createElement('button');
         btn.className = 'choice-btn';
 
-        let isLocked = false;
-        let lockReason = '';
-
-        if (ch.requiredItemId && !inventory.includes(ch.requiredItemId)) {
-          isLocked = true;
-          const reqItem = (PROJECT.items || []).find(i => i.id === ch.requiredItemId);
-          lockReason = ' (Requer: ' + (reqItem ? reqItem.name : ch.requiredItemId) + ')';
-        }
-
-        if (ch.condition) {
-          const val = variables[ch.condition.variableKey] ?? 0;
-          const req = ch.condition.value;
-          const op = ch.condition.operator;
-          if (op === '>=' && !(val >= req)) isLocked = true;
-          if (op === '<=' && !(val <= req)) isLocked = true;
-          if (op === '>' && !(val > req)) isLocked = true;
-          if (op === '<' && !(val < req)) isLocked = true;
-          if (op === '==' && !(val === req)) isLocked = true;
-          if (op === '!=' && !(val !== req)) isLocked = true;
-          if (isLocked && !lockReason) lockReason = ' (Bloqueado)';
-        }
+        const lockEval = evalChoiceLock(ch);
+        const isLocked = lockEval.isLocked;
+        const lockReason = isLocked && lockEval.reason ? ' (' + lockEval.reason + ')' : '';
 
         btn.disabled = isLocked;
-        btn.innerHTML = '<span>' + escapeHtml(ch.text) + (lockReason ? '<small style="color: #f87171; margin-left: 0.4rem;">' + escapeHtml(lockReason) + '</small>' : '') + '</span>';
+        btn.innerHTML = '<span>' + escapeHtml(interpolateVars(ch.text)) + (lockReason ? '<small style="color: #f87171; margin-left: 0.4rem;">' + escapeHtml(lockReason) + '</small>' : '') + '</span>';
 
         if (ch.previewEffectText && currentDifficulty !== 'hard') {
           const badge = document.createElement('span');
@@ -1890,6 +2142,7 @@ export function generateStandaloneGameHtml(
         }
 
         btn.onclick = () => {
+          pushRollback();
           playSfx('choice');
           // Apply variable effects
           if (ch.variableEffects) {
@@ -2545,6 +2798,28 @@ export function generateStandaloneGameHtml(
 
       // Launch Studio Intro presentation before title screen
       startStudioIntro();
+
+      // Keyboard shortcuts (Space/Enter advance, ArrowLeft/PageUp rollback)
+      window.addEventListener('keydown', (e) => {
+        if (!studioIntroCompleted) return;
+        const titleEl = document.getElementById('title-screen');
+        if (titleEl && titleEl.style.display !== 'none') return;
+        if (e.code === 'Space' || e.code === 'Enter') {
+          e.preventDefault();
+          handleDialogueClick();
+        } else if (e.code === 'ArrowLeft' || e.code === 'PageUp') {
+          e.preventDefault();
+          rollbackStep();
+        }
+      });
+
+      // Wheel-up rollback on dialogue HUD
+      const dh = document.getElementById('dialogue-hud');
+      if (dh) {
+        dh.addEventListener('wheel', (e) => {
+          if (e.deltaY < -25 && rollbackStack.length > 0) rollbackStep();
+        });
+      }
 
       // Audio unlock on user interaction
       window.addEventListener('click', () => {
