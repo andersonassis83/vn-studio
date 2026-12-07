@@ -1,0 +1,344 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import JSZip from 'jszip';
+
+import { CURRENT_SCHEMA_VERSION, ENGINE_VERSION, VNProject } from '../src/types/vn';
+import { SAMPLE_PROJECT_CAFE, SAMPLE_PROJECT_VESPER } from '../src/data/sampleProjects';
+import { migrateVNProject } from '../src/utils/schemaMigration';
+import {
+  buildStorySdkFiles,
+  generateCapabilitiesManifest,
+  generateProjectTemplate,
+  generateStorySdkZipBlob,
+} from '../src/utils/storySdk';
+import { validateProjectStrict } from '../src/utils/projectValidator';
+import {
+  applyModularImport,
+  buildModularExportPackage,
+  previewModularImport,
+} from '../src/utils/modularIo';
+import {
+  applyAutoMockupsToProject,
+  buildAssetManifest,
+  generateAssetMockupDataUrl,
+  replaceAssetGloballyInProject,
+  scanProjectAssetUsages,
+} from '../src/utils/assetManager';
+import { createDefaultAssetLibrary } from '../src/utils/assetLibraryStorage';
+import {
+  applyTemplateToProject,
+  exportTemplateToJsonString,
+  parseAndValidateTemplateJson,
+} from '../src/utils/templateManager';
+import { BUILT_IN_MECHANIC_TEMPLATES } from '../src/data/mechanicTemplates';
+import { simulateProjectRoutes } from '../src/utils/routeSimulator';
+
+test('1. Schema migration upgrades legacy unversioned projects without altering narrative logic', () => {
+  const legacyRaw = {
+    id: 'legado_v1',
+    title: 'Projeto Antigo',
+    description: 'Teste',
+    author: 'Autor',
+    version: '1.0.0',
+    createdAt: 1000,
+    updatedAt: 1000,
+    thumbnail: '/src/images/vn_mystery_mansion_1793207565747.jpg',
+    initialSceneId: 'cena_1',
+    titleScreen: {
+      title: 'Projeto Antigo',
+      subtitle: 'Sub',
+      background: '/src/images/vn_mystery_mansion_1793207565747.jpg',
+      bgmTheme: 'theme_mystery',
+      startButtonText: 'Iniciar',
+      continueButtonText: 'Continuar',
+      showEndingsGallery: true,
+      showSettings: true,
+      themeColor: '#f59e0b',
+    },
+    variables: [],
+    scenes: [
+      {
+        id: 'cena_1',
+        title: 'Cena 1',
+        background: '/src/images/vn_mystery_mansion_1793207565747.jpg',
+        dialogues: [{ id: 'd1', speaker: 'Narrador', text: 'Oi' }],
+        choices: [{ id: 'c1', text: 'Ir', targetSceneId: 'cena_que_nao_existe' }],
+      },
+    ],
+    endings: [],
+    settings: { textSpeed: 25, autoSpeed: 1800, soundEnabled: true, bgmVolume: 0.4, sfxVolume: 0.5 },
+  };
+
+  const res = migrateVNProject(legacyRaw);
+  assert.equal(res.fromVersion, 1);
+  assert.equal(res.toVersion, CURRENT_SCHEMA_VERSION);
+  assert.equal((res.project as unknown as VNProject).schemaVersion, CURRENT_SCHEMA_VERSION);
+  assert.equal(
+    (res.project as unknown as VNProject).thumbnail,
+    '/src/images/environments/vn_mystery_mansion_1793207565747.jpg'
+  );
+  // Broken targetSceneId MUST NOT be silently repaired by migration
+  assert.equal(
+    (res.project as unknown as VNProject).scenes[0].choices[0].targetSceneId,
+    'cena_que_nao_existe'
+  );
+});
+
+test('2. Story SDK generates synced schema, capabilities, template, docs, examples, and valid ZIP', async () => {
+  const files = buildStorySdkFiles();
+  const requiredFiles = [
+    'project.schema.json',
+    'capabilities.json',
+    'project.template.json',
+    'mechanics-reference.md',
+    'asset-guide.md',
+    'examples/complete-project.example.json',
+    'examples/investigation-pac.example.json',
+    'examples/relationships-affinity.example.json',
+    'examples/inventory-crafting.example.json',
+    'examples/conditional-branching.example.json',
+    'examples/conditional-endings.example.json',
+    'examples/nvl-literary-mode.example.json',
+  ] as const;
+
+  for (const key of requiredFiles) {
+    assert.ok(files[key] && files[key].length > 20, `Arquivo ausente ou vazio no SDK: ${key}`);
+  }
+
+  const caps = generateCapabilitiesManifest() as Record<string, unknown>;
+  assert.equal(caps.engineVersion, ENGINE_VERSION);
+  assert.equal(caps.schemaVersion, CURRENT_SCHEMA_VERSION);
+  assert.equal((caps.supportedFeatures as Record<string, boolean>).randomEvents, false);
+  assert.equal((caps.supportedFeatures as Record<string, boolean>).choiceTimers, false);
+
+  const lib = createDefaultAssetLibrary();
+  const templateReport = validateProjectStrict(generateProjectTemplate(), { assetLibrary: lib });
+  assert.equal(templateReport.summary.errors, 0, 'project.template.json deve ser válido sem erros');
+
+  for (const exKey of requiredFiles.filter((k) => k.startsWith('examples/'))) {
+    const parsedExample = JSON.parse(files[exKey]);
+    const report = validateProjectStrict(parsedExample, { assetLibrary: lib });
+    assert.equal(
+      report.summary.errors,
+      0,
+      `Exemplo ${exKey} falhou na validação estrita: ${JSON.stringify(report.issues)}`
+    );
+  }
+
+  const blob = await generateStorySdkZipBlob(SAMPLE_PROJECT_VESPER);
+  const buffer = await blob.arrayBuffer();
+  const zip = await JSZip.loadAsync(buffer);
+  for (const key of requiredFiles) {
+    assert.ok(zip.file(key), `ZIP do Story SDK não contém ${key}`);
+  }
+});
+
+test('3. Strict Project Validator detects errors/warnings/info without mutating narrative logic', () => {
+  const lib = createDefaultAssetLibrary();
+
+  // Built-in samples must have 0 errors
+  assert.equal(validateProjectStrict(SAMPLE_PROJECT_VESPER, { assetLibrary: lib }).summary.errors, 0);
+  assert.equal(validateProjectStrict(SAMPLE_PROJECT_CAFE, { assetLibrary: lib }).summary.errors, 0);
+
+  const brokenProject: VNProject = {
+    ...generateProjectTemplate(),
+    scenes: [
+      {
+        id: 'loop_a',
+        title: 'Loop A',
+        background: '',
+        dialogues: [{ id: 'd1', speaker: 'Narrador', text: 'Preso em loop' }],
+        choices: [
+          {
+            id: 'c_loop',
+            text: 'Ir para Loop B',
+            targetSceneId: 'loop_b',
+            conditions: [
+              { variableKey: 'coragem', operator: '>=', value: 5 },
+              { variableKey: 'coragem', operator: '<=', value: 2 },
+            ],
+            conditionLogic: 'all',
+          },
+          {
+            id: 'c_missing_target',
+            text: 'Link Quebrado',
+            targetSceneId: 'cena_inexistente',
+            requiredItemId: 'item_fantasma',
+          },
+        ],
+      },
+      {
+        id: 'loop_b',
+        title: 'Loop B',
+        background: 'mansion',
+        dialogues: [{ id: 'd2', speaker: 'Narrador', text: 'Volta para Loop A' }],
+        choices: [{ id: 'c_back', text: 'Voltar', targetSceneId: 'loop_a' }],
+      },
+      {
+        id: 'dead_orphan',
+        title: 'Cena Órfã Sem Saída',
+        background: 'mansion',
+        dialogues: [{ id: 'd3', speaker: 'Narrador', text: 'Beco sem saída' }],
+        choices: [],
+      },
+    ],
+    initialSceneId: 'loop_a',
+  };
+
+  const snapshotBefore = JSON.stringify(brokenProject);
+  const report = validateProjectStrict(brokenProject, { assetLibrary: lib });
+  // Ensure strict validator does NOT mutate project
+  assert.equal(JSON.stringify(brokenProject), snapshotBefore);
+
+  assert.equal(report.valid, false);
+  const codes = new Set(report.issues.map((i) => i.code));
+  assert.ok(codes.has('CONTRADICTORY_CHOICE_CONDITIONS'));
+  assert.ok(codes.has('BROKEN_CHOICE_TARGET'));
+  assert.ok(codes.has('INVALID_ITEM_REF'));
+  assert.ok(codes.has('DEAD_END_SCENE'));
+  assert.ok(codes.has('UNREACHABLE_SCENE'));
+  assert.ok(codes.has('LOOP_TRAP'));
+  assert.ok(codes.has('UNREACHABLE_ENDING'));
+  assert.ok(codes.has('MISSING_OR_PENDING_ASSET'));
+  assert.ok(report.issues.some((i) => i.target?.tab === 'SCRIPT' || i.target?.tab === 'CANVAS'));
+});
+
+test('4. Modular Import/Export supports selective partial import, conflict detection & preservation', () => {
+  const lib = createDefaultAssetLibrary();
+  const categories = [
+    'scenes',
+    'characters',
+    'choices',
+    'variables',
+    'inventory',
+    'assets',
+    'endings',
+  ] as const;
+
+  for (const cat of categories) {
+    const pkg = buildModularExportPackage(SAMPLE_PROJECT_VESPER, cat, lib);
+    assert.equal(pkg.format, 'vn-studio-module');
+    assert.equal(pkg.moduleType, cat);
+  }
+
+  // Export scenes from Vesper and partially import into Cafe
+  const vesperScenesPkg = buildModularExportPackage(SAMPLE_PROJECT_VESPER, 'scenes', lib);
+  const preview = previewModularImport(SAMPLE_PROJECT_CAFE, vesperScenesPkg, undefined, lib);
+  assert.equal(preview.valid, true);
+  assert.equal(preview.entries.length, SAMPLE_PROJECT_VESPER.scenes.length);
+
+  // Select ONLY the first scene from Vesper; unselected scenes must NOT be added
+  const firstKey = preview.entries[0].key;
+  const applyRes = applyModularImport(SAMPLE_PROJECT_CAFE, preview, [firstKey], 'skip', lib);
+  assert.equal(applyRes.appliedCount, 1);
+  assert.equal(
+    applyRes.updatedProject.scenes.length,
+    SAMPLE_PROJECT_CAFE.scenes.length + 1
+  );
+
+  // Importing same scene again triggers conflict detection
+  const conflictPreview = previewModularImport(
+    applyRes.updatedProject,
+    vesperScenesPkg,
+    undefined,
+    lib
+  );
+  assert.equal(conflictPreview.totalConflicts, 1);
+
+  // Rename conflict strategy generates unique ID while keeping original intact
+  const renameRes = applyModularImport(
+    applyRes.updatedProject,
+    conflictPreview,
+    [firstKey],
+    'rename',
+    lib
+  );
+  assert.equal(
+    renameRes.updatedProject.scenes.length,
+    applyRes.updatedProject.scenes.length + 1
+  );
+  assert.ok(Object.keys(renameRes.renamedMap).length === 1);
+});
+
+test('5. Asset Manager tracks usages, globally replaces references, generates SVG mockups, and builds manifest', () => {
+  const lib = createDefaultAssetLibrary();
+  const usages = scanProjectAssetUsages(SAMPLE_PROJECT_VESPER, lib);
+  assert.ok(usages.length > 0);
+
+  const customAssetUrl = '/src/images/environments/custom_hall.jpg';
+  const replaced = replaceAssetGloballyInProject(
+    SAMPLE_PROJECT_VESPER,
+    SAMPLE_PROJECT_VESPER.scenes[0].background,
+    customAssetUrl
+  );
+  assert.ok(replaced.replacementsCount > 1);
+  assert.equal(replaced.updatedProject.scenes[0].background, customAssetUrl);
+
+  // Missing asset auto-mockup
+  const projectWithMissing: VNProject = JSON.parse(JSON.stringify(generateProjectTemplate()));
+  projectWithMissing.scenes[0].background = '';
+  const mockupResult = applyAutoMockupsToProject(projectWithMissing, lib);
+  assert.equal(mockupResult.appliedCount, 1);
+  assert.ok(mockupResult.updatedProject.scenes[0].background.startsWith('data:image/svg+xml'));
+
+  const directSvg = generateAssetMockupDataUrl('character', 'Teste', 'id_1');
+  assert.ok(directSvg.startsWith('data:image/svg+xml'));
+
+  const manifest = buildAssetManifest(lib, SAMPLE_PROJECT_VESPER);
+  assert.ok(manifest.assets.length >= lib.characters.length + lib.backgrounds.length);
+  const detectiveEntry = manifest.assets.find((a) => a.id === 'detective');
+  assert.ok(detectiveEntry && detectiveEntry.usages.length > 0);
+});
+
+test('6. Reusable Mechanic Templates can be exported, imported, and safely applied without ID collisions', () => {
+  assert.ok(BUILT_IN_MECHANIC_TEMPLATES.length >= 6);
+  const pacTpl = BUILT_IN_MECHANIC_TEMPLATES[0];
+
+  const jsonStr = exportTemplateToJsonString(pacTpl);
+  const parsed = parseAndValidateTemplateJson(jsonStr);
+  assert.equal(parsed.valid, true);
+  assert.equal(parsed.template?.name, pacTpl.name);
+
+  // Apply twice with different prefixes into base template project
+  const base = generateProjectTemplate();
+  const apply1 = applyTemplateToProject(base, pacTpl, { idPrefix: 'a_' });
+  const apply2 = applyTemplateToProject(apply1.updatedProject, pacTpl, { idPrefix: 'b_' });
+
+  assert.equal(
+    apply2.updatedProject.scenes.length,
+    base.scenes.length + pacTpl.scenes.length * 2
+  );
+});
+
+test('7. Headless Route Simulator verifies ending reachability, crafting unlocks, soft-locks, and exploration limits', () => {
+  // Cafe is finite (DAG): reaches all 5 scenes and both romance & friendship endings exhaustively
+  const cafeSim = simulateProjectRoutes(SAMPLE_PROJECT_CAFE);
+  assert.equal(cafeSim.inconclusive, false);
+  assert.equal(cafeSim.metrics.reachableScenesCount, 5);
+  assert.equal(cafeSim.metrics.reachableEndingsCount, 2);
+  assert.equal(cafeSim.metrics.softLocksCount, 0);
+
+  // Tiny state budget on an otherwise exhaustive project flags inconclusive cleanly
+  const boundedSim = simulateProjectRoutes(SAMPLE_PROJECT_CAFE, { maxStates: 2, maxDepth: 40 });
+  assert.equal(boundedSim.inconclusive, true);
+  assert.equal(boundedSim.metrics.exploredStates, 2);
+  assert.ok(boundedSim.inconclusiveReason);
+
+  // Vesper reaches all 9 scenes and all 3 endings (including c_fuse_secret unlocked via item crafting) and detects loops
+  const vesperSim = simulateProjectRoutes(SAMPLE_PROJECT_VESPER);
+  assert.equal(vesperSim.metrics.reachableScenesCount, 9);
+  assert.equal(vesperSim.metrics.reachableEndingsCount, 3);
+  assert.equal(vesperSim.metrics.softLocksCount, 0);
+  assert.ok(vesperSim.metrics.loopsObservedCount > 0);
+  assert.equal(vesperSim.inconclusive, true); // Infinite stat loop hits exploration ceiling cleanly
+
+  // Explicit soft-lock detection check
+  const softLockProj = generateProjectTemplate();
+  softLockProj.scenes[0].choices = [];
+  softLockProj.scenes[0].isEnding = false;
+  softLockProj.scenes[0].nextSceneId = undefined;
+  const softLockSim = simulateProjectRoutes(softLockProj);
+  assert.equal(softLockSim.inconclusive, false);
+  assert.equal(softLockSim.metrics.softLocksCount, 1);
+  assert.equal(softLockSim.unreachableEndings.length, softLockProj.endings.length);
+});

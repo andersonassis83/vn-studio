@@ -4,7 +4,7 @@
  * Supports local file uploads (Base64) and external links (GitHub raw, CDNs).
  */
 
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useMemo } from 'react';
 import {
   VNAssetLibrary,
   AssetCharacter,
@@ -14,6 +14,7 @@ import {
   AssetSfx,
   AssetSourceType,
 } from '../../types/assets';
+import { EditorLocateTarget, VNProject } from '../../types/vn';
 import {
   getAssetLibrary,
   saveAssetLibrary,
@@ -24,6 +25,14 @@ import {
   exportAssetLibraryToJson,
   importAssetLibraryFromJson,
 } from '../../utils/assetLibraryStorage';
+import {
+  applyAutoMockupsToProject,
+  buildAssetManifest,
+  generateAssetMockupDataUrl,
+  replaceAssetGloballyInProject,
+  scanProjectAssetUsages,
+} from '../../utils/assetManager';
+import { sanitizeProjectSlug, triggerTextDownload } from '../../utils/gameExporter';
 import { audioEngine } from '../../utils/audioEngine';
 import {
   Users,
@@ -49,21 +58,36 @@ import {
   Layers,
   HelpCircle,
   Copy,
+  FileJson,
+  Wand2,
+  RefreshCw,
+  MapPin,
 } from 'lucide-react';
 
 interface AssetLibraryManagerProps {
   onClose?: () => void;
   onSelectAsset?: (type: 'character' | 'background' | 'effect' | 'audio' | 'sfx', asset: any) => void;
+  project?: VNProject;
+  onProjectChange?: (updated: VNProject) => void;
+  onLocateElement?: (target: EditorLocateTarget) => void;
 }
 
 export const AssetLibraryManager: React.FC<AssetLibraryManagerProps> = ({
   onClose,
   onSelectAsset,
+  project,
+  onProjectChange,
+  onLocateElement,
 }) => {
   const [library, setLibrary] = useState<VNAssetLibrary>(() => getAssetLibrary());
   const [activeTab, setActiveTab] = useState<
-    'characters' | 'backgrounds' | 'effects' | 'audio' | 'sfx'
+    'characters' | 'backgrounds' | 'effects' | 'audio' | 'sfx' | 'audit'
   >('characters');
+  const [replaceModal, setReplaceModal] = useState<{
+    oldRef: string;
+    label: string;
+    newRef: string;
+  } | null>(null);
 
   const [searchTerm, setSearchTerm] = useState('');
   const [playingAudioId, setPlayingAudioId] = useState<string | null>(null);
@@ -280,11 +304,73 @@ export const AssetLibraryManager: React.FC<AssetLibraryManagerProps> = ({
 
   // Delete asset handler
   const handleDeleteAsset = (id: string, name: string) => {
+    if (activeTab === 'audit') return;
     if (confirm(`Deseja remover "${name}" do banco de dados de mídias?`)) {
       removeAssetFromBank(activeTab, id);
       refreshLibrary();
       audioEngine.playSfx('page_turn');
     }
+  };
+
+  const projectAssetAudit = useMemo(() => {
+    if (!project) return [];
+    return scanProjectAssetUsages(project, library);
+  }, [project, library]);
+
+  const missingAssetsCount = useMemo(
+    () => projectAssetAudit.filter((a) => a.status === 'missing').length,
+    [projectAssetAudit]
+  );
+
+  const countUsagesFor = (id: string, url?: string): number => {
+    let total = 0;
+    projectAssetAudit.forEach((a) => {
+      if (a.refValue === id || (url && a.refValue === url)) {
+        total += a.usages.length;
+      }
+    });
+    return total;
+  };
+
+  const handleExportManifest = () => {
+    const manifest = buildAssetManifest(library, project);
+    const slug = project ? sanitizeProjectSlug(project.title) : 'banco_global';
+    triggerTextDownload(
+      JSON.stringify(manifest, null, 2),
+      `${slug}_asset_manifest.json`
+    );
+    audioEngine.playSfx('chime');
+    setFeedbackMsg('Manifesto JSON de recursos exportado com sucesso!');
+    setTimeout(() => setFeedbackMsg(null), 3500);
+  };
+
+  const handleApplyAutoMockups = () => {
+    if (!project || !onProjectChange) return;
+    const res = applyAutoMockupsToProject(project, library);
+    if (res.appliedCount === 0) {
+      setFeedbackMsg('Nenhum recurso ausente ou pendente encontrado no projeto ativo.');
+      setTimeout(() => setFeedbackMsg(null), 3000);
+      return;
+    }
+    onProjectChange(res.updatedProject);
+    audioEngine.playSfx('chime');
+    setFeedbackMsg(`${res.appliedCount} mockup(s) SVG automático(s) aplicados aos recursos pendentes.`);
+    setTimeout(() => setFeedbackMsg(null), 4000);
+  };
+
+  const handleConfirmGlobalReplace = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!project || !onProjectChange || !replaceModal || !replaceModal.newRef.trim()) return;
+    const res = replaceAssetGloballyInProject(
+      project,
+      replaceModal.oldRef,
+      replaceModal.newRef.trim()
+    );
+    onProjectChange(res.updatedProject);
+    setReplaceModal(null);
+    audioEngine.playSfx('chime');
+    setFeedbackMsg(`Substituição global concluída em ${res.replacementsCount} referência(s) do projeto!`);
+    setTimeout(() => setFeedbackMsg(null), 4000);
   };
 
   // Import JSON library
@@ -309,7 +395,7 @@ export const AssetLibraryManager: React.FC<AssetLibraryManagerProps> = ({
   };
 
   // Filter items in active bank
-  const items = library[activeTab];
+  const items = activeTab === 'audit' ? [] : library[activeTab];
   const filteredItems = items.filter((item: any) => {
     if (!searchTerm.trim()) return true;
     const term = searchTerm.toLowerCase();
@@ -348,6 +434,15 @@ export const AssetLibraryManager: React.FC<AssetLibraryManagerProps> = ({
             accept=".json"
             className="hidden"
           />
+
+          <button
+            onClick={handleExportManifest}
+            className="px-3 py-1.5 text-xs font-semibold text-amber-300 hover:text-amber-200 bg-amber-950/30 hover:bg-amber-900/40 border border-amber-700/40 rounded-xl transition-colors flex items-center gap-1.5"
+            title="Exportar manifesto JSON completo com IDs, specs, status e referências de uso"
+          >
+            <FileJson className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Manifesto (.json)</span>
+          </button>
 
           <button
             onClick={() => jsonImportRef.current?.click()}
@@ -489,6 +584,28 @@ export const AssetLibraryManager: React.FC<AssetLibraryManagerProps> = ({
             <Volume2 className="w-3.5 h-3.5" />
             <span>Efeitos Sonoros SFX ({library.sfx.length})</span>
           </button>
+
+          {project && (
+            <button
+              onClick={() => {
+                setActiveTab('audit');
+                audioEngine.playSfx('click');
+              }}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors flex items-center gap-2 ${
+                activeTab === 'audit'
+                  ? 'bg-amber-400 text-slate-950 shadow-sm'
+                  : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
+              }`}
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Usos & Substituição ({projectAssetAudit.length})</span>
+              {missingAssetsCount > 0 && (
+                <span className="px-1.5 py-0.2 rounded bg-rose-500 text-white text-[10px] font-bold">
+                  {missingAssetsCount}
+                </span>
+              )}
+            </button>
+          )}
         </div>
 
         {/* Search Input */}
@@ -506,7 +623,101 @@ export const AssetLibraryManager: React.FC<AssetLibraryManagerProps> = ({
 
       {/* Main Bank Grid Content */}
       <div className="flex-1 p-6 overflow-y-auto max-h-[calc(100vh-280px)]">
-        {filteredItems.length === 0 ? (
+        {activeTab === 'audit' && project ? (
+          <div className="space-y-5">
+            <div className="p-4 rounded-2xl bg-slate-900 border border-slate-800 flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h3 className="text-sm font-bold text-white">
+                  Auditoria de Mídias no Projeto "{project.title}"
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Rastreie onde cada recurso é utilizado, substitua URLs/IDs globalmente ou aplique mockups SVG automáticos em recursos pendentes.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                {onProjectChange && (
+                  <button
+                    onClick={handleApplyAutoMockups}
+                    className="px-3.5 py-2 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs rounded-xl flex items-center gap-1.5"
+                  >
+                    <Wand2 className="w-3.5 h-3.5" />
+                    <span>Gerar Mockups Pendentes ({missingAssetsCount})</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="space-y-2.5">
+              {projectAssetAudit.map((item, idx) => (
+                <div
+                  key={`${item.category}_${item.refValue}_${idx}`}
+                  className="p-4 rounded-2xl bg-slate-900 border border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-4"
+                >
+                  <div className="space-y-1.5 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-slate-950 border border-slate-700 text-slate-300">
+                        {item.category}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                          item.status === 'missing'
+                            ? 'bg-rose-950 text-rose-300 border border-rose-700/50'
+                            : item.status === 'mockup'
+                            ? 'bg-amber-950 text-amber-300 border border-amber-700/50'
+                            : 'bg-emerald-950 text-emerald-300 border border-emerald-700/50'
+                        }`}
+                      >
+                        {item.status === 'missing'
+                          ? 'Pendente/Ausente'
+                          : item.status === 'mockup'
+                          ? 'Mockup SVG'
+                          : item.status === 'external'
+                          ? 'URL Externa'
+                          : 'OK'}
+                      </span>
+                      <span className="text-xs font-bold text-white truncate">{item.label}</span>
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-400 truncate">
+                      Ref: {item.refValue || '(vazio)'}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {item.usages.map((u, uIdx) => (
+                        <button
+                          key={uIdx}
+                          type="button"
+                          onClick={() => onLocateElement?.(u.target)}
+                          className="px-2 py-0.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800 text-[10px] text-slate-300 flex items-center gap-1"
+                        >
+                          <MapPin className="w-2.5 h-2.5 text-amber-400" />
+                          <span>{u.detail}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {onProjectChange && item.refValue && (
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setReplaceModal({
+                            oldRef: item.refValue,
+                            label: item.label,
+                            newRef: generateAssetMockupDataUrl(item.category, item.label, item.refValue),
+                          })
+                        }
+                        className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-amber-300 text-xs font-semibold rounded-xl border border-slate-700 flex items-center gap-1.5"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>Substituir Global</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : filteredItems.length === 0 ? (
           <div className="py-20 text-center space-y-3">
             <div className="w-12 h-12 rounded-2xl bg-slate-900 border border-slate-800 text-slate-500 mx-auto flex items-center justify-center">
               <Search className="w-6 h-6" />
@@ -535,7 +746,11 @@ export const AssetLibraryManager: React.FC<AssetLibraryManagerProps> = ({
                         alt={char.name}
                         className="h-full w-full object-contain pointer-events-none select-none"
                         onError={(e) => {
-                          (e.target as HTMLElement).style.display = 'none';
+                          (e.currentTarget as HTMLImageElement).src = generateAssetMockupDataUrl(
+                            'character',
+                            char.name,
+                            char.id
+                          );
                         }}
                       />
                       <span
@@ -544,6 +759,11 @@ export const AssetLibraryManager: React.FC<AssetLibraryManagerProps> = ({
                       >
                         {char.sourceType}
                       </span>
+                      {project && countUsagesFor(char.id, char.avatar) > 0 && (
+                        <span className="absolute top-2 right-2 px-2 py-0.5 rounded text-[9px] font-bold bg-emerald-950/90 text-emerald-300 border border-emerald-700/60">
+                          {countUsagesFor(char.id, char.avatar)} uso(s)
+                        </span>
+                      )}
                     </div>
 
                     <div>
@@ -633,13 +853,22 @@ export const AssetLibraryManager: React.FC<AssetLibraryManagerProps> = ({
                           alt={bg.name}
                           className="w-full h-full object-cover"
                           onError={(e) => {
-                            (e.target as HTMLElement).style.display = 'none';
+                            (e.currentTarget as HTMLImageElement).src = generateAssetMockupDataUrl(
+                              'background',
+                              bg.name,
+                              bg.id
+                            );
                           }}
                         />
                       )}
                       <span className="absolute top-2 left-2 px-2 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider bg-slate-900/90 text-slate-300 border border-slate-700">
                         {bg.category} · {bg.sourceType}
                       </span>
+                      {project && countUsagesFor(bg.id, bg.url) > 0 && (
+                        <span className="absolute top-2 right-2 px-2 py-0.5 rounded text-[9px] font-bold bg-emerald-950/90 text-emerald-300 border border-emerald-700/60">
+                          {countUsagesFor(bg.id, bg.url)} uso(s)
+                        </span>
+                      )}
                     </div>
 
                     <div>
@@ -1215,6 +1444,66 @@ export const AssetLibraryManager: React.FC<AssetLibraryManagerProps> = ({
               </div>
             </form>
           </div>
+        </div>
+      )}
+
+      {/* Global Asset Replacement Modal */}
+      {replaceModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md">
+          <form
+            onSubmit={handleConfirmGlobalReplace}
+            className="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-lg p-6 space-y-4 shadow-2xl text-xs"
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+              <div>
+                <h4 className="text-base font-bold text-white">Substituição Global no Projeto</h4>
+                <p className="text-[11px] text-slate-400">
+                  Atualiza todas as cenas, falas, camadas e finais que apontam para este recurso.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReplaceModal(null)}
+                className="p-2 text-slate-400 hover:text-white rounded-xl hover:bg-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <label className="block text-slate-400 font-semibold">Referência atual ({replaceModal.label}):</label>
+              <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 font-mono text-[11px] text-slate-300 truncate">
+                {replaceModal.oldRef}
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <label className="block text-slate-300 font-semibold">Nova URL, Token ou SVG Mockup:</label>
+              <input
+                type="text"
+                value={replaceModal.newRef}
+                onChange={(e) => setReplaceModal({ ...replaceModal, newRef: e.target.value })}
+                className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-white font-mono text-[11px]"
+                required
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-800">
+              <button
+                type="button"
+                onClick={() => setReplaceModal(null)}
+                className="px-4 py-2 text-slate-400 hover:text-white rounded-xl hover:bg-slate-800"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="px-5 py-2 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold rounded-xl"
+              >
+                Substituir em Todo o Projeto
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

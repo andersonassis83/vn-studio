@@ -5,6 +5,7 @@
 import { VNProject, VNSaveState } from '../types/vn';
 import { INITIAL_SAMPLE_PROJECTS } from '../data/sampleProjects';
 import { validateAndRepairVNProject } from './fallbackRegistry';
+import { migrateVNProject } from './schemaMigration';
 
 const STORAGE_KEY_PROJECTS = 'vn_studio_projects_v2';
 const STORAGE_KEY_UNLOCKED_ENDINGS = 'vn_studio_unlocked_endings_';
@@ -20,9 +21,11 @@ export function getStoredProjects(): VNProject[] {
         try {
           const oldList: VNProject[] = JSON.parse(oldRaw);
           // Preserve custom projects, update sample projects
-          const custom = oldList.filter(
-            (p) => p.id !== 'projeto_mansao_vesper' && p.id !== 'projeto_cafe_destino'
-          );
+          const custom = oldList
+            .filter(
+              (p) => p.id !== 'projeto_mansao_vesper' && p.id !== 'projeto_cafe_destino'
+            )
+            .map((p) => validateAndRepairVNProject(migrateVNProject(p).project).fixedProject);
           const merged = [...INITIAL_SAMPLE_PROJECTS, ...custom];
           saveStoredProjects(merged);
           return merged;
@@ -36,7 +39,9 @@ export function getStoredProjects(): VNProject[] {
       saveStoredProjects(INITIAL_SAMPLE_PROJECTS);
       return INITIAL_SAMPLE_PROJECTS;
     }
-    const repaired = parsed.map((p) => validateAndRepairVNProject(p).fixedProject);
+    const repaired = parsed.map(
+      (p) => validateAndRepairVNProject(migrateVNProject(p).project).fixedProject
+    );
     return repaired;
   } catch {
     return INITIAL_SAMPLE_PROJECTS;

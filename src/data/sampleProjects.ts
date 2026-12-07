@@ -2,12 +2,13 @@
  * Built-in High Quality Sample Projects for VN Studio
  */
 
-import { VNProject } from '../types/vn';
+import { CURRENT_SCHEMA_VERSION, VNProject } from '../types/vn';
 import { ASSET_MANSION, ASSET_CAFE, ASSET_DETECTIVE, ASSET_HELENA, DEFAULT_STUDIO_INTRO_VIDEO } from '../utils/fallbackRegistry';
 import { ITEM_ARTWORKS } from '../utils/itemArtwork';
 
 export const SAMPLE_PROJECT_VESPER: VNProject = {
   id: 'projeto_mansao_vesper',
+  schemaVersion: CURRENT_SCHEMA_VERSION,
   title: 'O Enigma da Mansão Vesper',
   description: 'Um conto gótico de mistério e investigação. O Detetive Arthur adentra uma mansão abandonada onde cada decisão revela segredos ou atrai perigos.',
   author: 'VN Studio Classics',
@@ -444,8 +445,8 @@ export const SAMPLE_PROJECT_VESPER: VNProject = {
           radius: 36,
           actionType: 'change_scene',
           targetSceneId: 'biblioteca_vesper',
-          requiredItemId: 'item_chave_bronze',
-          requiredItemFailedMessage: 'A fechadura de ferro puro está emperrada pela ferrugem. Você precisa da Chave de Bronze para destrancar!',
+          requiredItemId: 'item_chave_portao',
+          requiredItemFailedMessage: 'A fechadura de ferro puro está emperrada pela ferrugem. Você precisa da Chave Antiga de Bronze para destrancar!',
           sfx: 'door_creak',
           speaker: 'Arthur',
           customDialogueText: 'A Chave de Bronze gira com firmeza no miolo enferrujado! O portão se abre dando acesso aos fundos da Biblioteca.',
@@ -638,6 +639,7 @@ export const SAMPLE_PROJECT_VESPER: VNProject = {
 
 export const SAMPLE_PROJECT_CAFE: VNProject = {
   id: 'projeto_cafe_destino',
+  schemaVersion: CURRENT_SCHEMA_VERSION,
   title: 'Café & Destino: Pôr do Sol',
   description: 'Uma história acolhedora de escolhas e conexões humanas. Um encontro inesperado em uma cafeteria ensolarada muda o rumo de duas vidas.',
   author: 'Helena Studio',

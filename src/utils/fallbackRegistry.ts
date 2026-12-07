@@ -25,6 +25,7 @@ import {
   VNDialogueMode,
   VNDialogueBoxStyle,
   VNVariableCondition,
+  CURRENT_SCHEMA_VERSION,
 } from '../types/vn';
 import { ITEM_ARTWORKS } from './itemArtwork';
 
@@ -292,6 +293,10 @@ export function validateAndRepairVNProject(raw: unknown): VNValidationReport {
   const title = typeof obj.title === 'string' && obj.title.trim() ? obj.title : 'Minha Visual Novel';
   const description = typeof obj.description === 'string' ? obj.description : 'História interativa criada no VN Studio.';
   const author = typeof obj.author === 'string' ? obj.author : 'Criador Anônimo';
+  const schemaVersion =
+    typeof obj.schemaVersion === 'number' && Number.isFinite(obj.schemaVersion)
+      ? Math.max(CURRENT_SCHEMA_VERSION, obj.schemaVersion)
+      : CURRENT_SCHEMA_VERSION;
   const version = typeof obj.version === 'string' ? obj.version : '1.0.0';
   const createdAt = typeof obj.createdAt === 'number' ? obj.createdAt : Date.now();
   const updatedAt = Date.now();
@@ -792,6 +797,7 @@ export function validateAndRepairVNProject(raw: unknown): VNValidationReport {
 
   const fixedProject: VNProject = {
     id,
+    schemaVersion,
     title,
     description,
     author,
@@ -821,6 +827,7 @@ export function validateAndRepairVNProject(raw: unknown): VNValidationReport {
 export function createMinimalFallbackProject(title: string): VNProject {
   return {
     id: `vn_${Date.now()}`,
+    schemaVersion: CURRENT_SCHEMA_VERSION,
     title,
     description: 'Novo projeto criado no VN Studio.',
     author: 'Criador',

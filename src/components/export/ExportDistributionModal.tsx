@@ -25,6 +25,8 @@ import {
   sanitizeProjectSlug,
 } from '../../utils/gameExporter';
 import { validateAndRepairVNProject } from '../../utils/fallbackRegistry';
+import { validateProjectStrict } from '../../utils/projectValidator';
+import { downloadStorySdkZip } from '../../utils/storySdk';
 import { audioEngine } from '../../utils/audioEngine';
 import {
   Download,
@@ -63,6 +65,7 @@ export const ExportDistributionModal: React.FC<ExportDistributionModalProps> = (
 
   // Validation report
   const validation: VNValidationReport = validateAndRepairVNProject(project);
+  const strictValidation = validateProjectStrict(project);
   const slug = sanitizeProjectSlug(project.title);
 
   // Handle Export Actions
@@ -179,7 +182,7 @@ export const ExportDistributionModal: React.FC<ExportDistributionModalProps> = (
             >
               <ShieldCheck className="w-3.5 h-3.5" />
               <span>Diagnóstico de Integridade</span>
-              {validation.errors.length > 0 && (
+              {(validation.errors.length > 0 || strictValidation.summary.errors > 0) && (
                 <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
               )}
             </button>
@@ -248,15 +251,36 @@ export const ExportDistributionModal: React.FC<ExportDistributionModalProps> = (
                   </div>
                 </div>
 
-                {/* Master Super Pack Button */}
-                <button
-                  disabled={isExporting !== null}
-                  onClick={() => handleExport('super')}
-                  className="px-4 py-2.5 text-xs font-bold text-slate-950 bg-gradient-to-r from-amber-400 to-amber-300 hover:brightness-110 rounded-xl transition-all shadow-lg hover:shadow-amber-400/20 flex items-center gap-2 disabled:opacity-50"
-                >
-                  <Download className="w-4 h-4" />
-                  <span>{isExporting === 'super' ? 'Empacotando Tudo...' : 'Baixar Todas as Builds (.zip)'}</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    disabled={isExporting !== null}
+                    onClick={async () => {
+                      try {
+                        setIsExporting('sdk');
+                        audioEngine.playSfx('choice');
+                        await downloadStorySdkZip(project);
+                        setExportSuccessMessage('Pacote Story SDK (.zip) baixado com sucesso!');
+                        audioEngine.playSfx('chime');
+                      } finally {
+                        setIsExporting(null);
+                      }
+                    }}
+                    className="px-3.5 py-2.5 text-xs font-semibold text-amber-300 bg-slate-900 hover:bg-slate-800 border border-amber-400/30 rounded-xl transition-all flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    <Package className="w-4 h-4" />
+                    <span>{isExporting === 'sdk' ? 'Gerando SDK...' : 'Story SDK (.zip)'}</span>
+                  </button>
+
+                  {/* Master Super Pack Button */}
+                  <button
+                    disabled={isExporting !== null}
+                    onClick={() => handleExport('super')}
+                    className="px-4 py-2.5 text-xs font-bold text-slate-950 bg-gradient-to-r from-amber-400 to-amber-300 hover:brightness-110 rounded-xl transition-all shadow-lg hover:shadow-amber-400/20 flex items-center gap-2 disabled:opacity-50"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span>{isExporting === 'super' ? 'Empacotando Tudo...' : 'Baixar Todas as Builds (.zip)'}</span>
+                  </button>
+                </div>
               </div>
 
               {/* Build Cards Grid */}
@@ -489,6 +513,35 @@ export const ExportDistributionModal: React.FC<ExportDistributionModalProps> = (
                 </div>
               </div>
 
+              {strictValidation.issues.length > 0 && (
+                <div className="p-4 bg-slate-950/80 border border-slate-800 rounded-2xl space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-white">
+                      Validador Determinístico ({strictValidation.summary.errors} erro(s), {strictValidation.summary.warnings} alerta(s))
+                    </span>
+                    <span className="text-[10px] font-mono text-slate-400">
+                      Schema v{strictValidation.schemaVersion}
+                    </span>
+                  </div>
+                  <div className="space-y-1 max-h-40 overflow-y-auto text-[11px]">
+                    {strictValidation.issues.slice(0, 12).map((iss) => (
+                      <div
+                        key={iss.id}
+                        className={
+                          iss.severity === 'error'
+                            ? 'text-rose-300'
+                            : iss.severity === 'warning'
+                            ? 'text-amber-300'
+                            : 'text-sky-300'
+                        }
+                      >
+                        [{iss.severity.toUpperCase()}] {iss.message}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Warnings / Fallbacks list */}
               {validation.fallbacksApplied.length > 0 ? (
                 <div className="space-y-2">
@@ -513,10 +566,12 @@ export const ExportDistributionModal: React.FC<ExportDistributionModalProps> = (
                   </div>
                 </div>
               ) : (
-                <div className="p-4 bg-emerald-500/5 border border-emerald-500/20 rounded-xl text-xs text-emerald-300 flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span>Todos os links, cenas, personagens e sons estão 100% validados sem necessidade de reparo.</span>
-                </div>
+                strictValidation.summary.errors === 0 && (
+                  <div className="p-4 bg-emerald-500/5 border border-emerald-500/20 rounded-xl text-xs text-emerald-300 flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span>Todos os links, cenas, personagens e sons estão 100% validados sem necessidade de reparo.</span>
+                  </div>
+                )
               )}
             </div>
           )}

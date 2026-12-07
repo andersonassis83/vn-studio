@@ -220,8 +220,35 @@ export interface VNProjectSettings {
   showInventoryFooter?: boolean; // Controls whether footer HUD is displayed
 }
 
+export const ENGINE_VERSION = '2.0.0';
+export const CURRENT_SCHEMA_VERSION = 2;
+
+export type EditorTabKey =
+  | 'CANVAS'
+  | 'SCRIPT'
+  | 'ASSETS'
+  | 'ITEMS'
+  | 'VARIABLES'
+  | 'TITLE_SCREEN'
+  | 'ENDINGS'
+  | 'JSON_AI';
+
+export interface EditorLocateTarget {
+  tab: EditorTabKey;
+  sceneId?: string;
+  dialogueId?: string;
+  choiceId?: string;
+  hotspotId?: string;
+  variableKey?: string;
+  itemId?: string;
+  recipeId?: string;
+  endingId?: string;
+  subTab?: string;
+}
+
 export interface VNProject {
   id: string;
+  schemaVersion?: number; // Engine schema version (e.g., 2)
   title: string;
   description: string;
   author: string;

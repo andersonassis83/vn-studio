@@ -13,7 +13,7 @@ Crie, edite, depure e exporte jogos **Visual Novel** e **Point & Click** complet
 [![Offline Ready](https://img.shields.io/badge/Runtime-100%25_Offline-10B981?style=for-the-badge)](#-arquitetura--stack)
 [![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B?style=for-the-badge)](#-licen%C3%A7a)
 
-[✨ Recursos Principais](#-recursos-principais) • [🚀 Início Rápido](#-in%C3%ADcio-r%C3%A1pido) • [✍️ Sintaxe Roteiro Rápido](#%EF%B8%8F-sintaxe-do-roteiro-r%C3%A1pido) • [⌨️ Atalhos](#%EF%B8%8F-atalhos-do-player) • [📦 Exportação](#-exporta%C3%A7%C3%A3o-multiplataforma) • [🗂️ Estrutura](#-estrutura-do-projeto)
+[✨ Recursos Principais](#-recursos-principais) • [📦 Story SDK & Automação Offline](#-story-sdk--automa%C3%A7%C3%A3o-via-arquivos) • [🚀 Início Rápido](#-in%C3%ADcio-r%C3%A1pido) • [✍️ Sintaxe Roteiro Rápido](#%EF%B8%8F-sintaxe-do-roteiro-r%C3%A1pido) • [📦 Exportação](#-exporta%C3%A7%C3%A3o-multiplataforma) • [🗂️ Estrutura](#-estrutura-do-projeto)
 
 </div>
 
@@ -47,13 +47,34 @@ Ao exportar, o projeto é compilado em um pacote **autossuficiente em HTML5 / De
 - **Galeria de Finais & CGs Colecionáveis**: Desbloqueio persistente de múltiplos desfechos e cenas marcadas como ilustração colecionável (`isCollectibleCG`).
 - **Abertura de Estúdio (`StudioIntroScreen`)**: Tela de splash inicial configurável com suporte a vídeo MP4 e apresentação vetorial animada em *fallback* automático.
 
-### 🛠️ Depuração, QA Automático & Áudio Offline
-- **Testar Daqui (1 Clique)**: Execute o player diretamente de qualquer nó do Canvas, cena ou linha específica do roteiro, pulando telas de introdução.
-- **Rollback Estilo Ren'Py**: Retroceda falas e decisões desfazendo alterações de variáveis, inventário e histórico de forma segura.
-- **Debug HUD Ao Vivo**: Painel de desenvolvedor durante o *playtest* para saltar entre cenas, editar variáveis em tempo real, conceder/remover itens e inspecionar motivos de bloqueio de escolhas.
-- **Auditor Automático de Narrativa (`storyAnalyzer`)**: Calcula a **Saúde Narrativa (%)** do projeto detectando links quebrados, cenas órfãs, becos sem saída, *soft-locks* de itens inalcançáveis, intervalos mínimo/máximo de variáveis e alcançabilidade de finais.
-- **Sintetizador Web Audio Procedural (`audioEngine`)**: BGM adaptativa e efeitos sonoros (`click`, `choice`, `chime`, `dramatic`, `typewriter`, `thunder`, `gate_creak`, etc.) gerados 100% offline sem dependência obrigatória de arquivos de áudio externos, com suporte opcional a URLs personalizadas.
-- **Autorreparo Inteligente de JSON (`fallbackRegistry`)**: Validação na importação/carregamento com aplicação automática de fallbacks para mídias ou referências ausentes.
+### 🛠️ Depuração, Validação Estrita, Simulador & Áudio Offline
+- **Validador Determinístico de Projeto (`projectValidator`)**: Audita projetos manuais ou importados sem corrigir silenciosamente erros de lógica narrativa. Classifica ocorrências em **Erros**, **Alertas** e **Informações**, checando schema/tipos, IDs duplicados, referências quebradas, loops sem saída, becos sem saída, condições contraditórias, finais inalcançáveis e mídias ausentes — com botão **"Localizar no Editor"** e exportação de relatório `.json`.
+- **Simulador Headless de Rotas (`routeSimulator`)**: Executa todas as bifurcações sem renderização audiovisual usando exatamente as regras do runtime (`shouldDisplayDialogue`, `evaluateChoiceLock`, crafting de inventário, PAC hotspots e finais condicionais). Verifica alcançabilidade de cenas/finais, detecta soft-locks e ciclos, respeita orçamento configurável de estados/profundidade sinalizando análises inconclusivas e exporta relatório `.json`.
+- **Importação & Exportação Modular (`modularIo`)**: Exporte e importe parcialmente **Cenas e Diálogos**, **Personagens e Expressões**, **Escolhas e Ramificações**, **Variáveis e Condições**, **Inventário e Receitas**, **Assets** ou **Finais**. Exibe *preview* de conflitos e referências antes de aplicar, preserva IDs e nunca sobrescreve conteúdo não selecionado.
+- **Asset Manager Centralizado (`assetManager`)**: Rastreia exatamente onde cada mídia é usada, permite **substituição global** em todo o projeto, gera **mockups SVG automáticos** offline para recursos ausentes e exporta um **Manifesto JSON** (`id`, `category`, `specs`, `status`, `usages`).
+- **Templates Reutilizáveis (`templateManager`)**: Presets editáveis, importáveis e exportáveis para investigação PAC, relacionamentos/afinidade, inventário + fusão, exploração hub, enigmas compostos e finais condicionais.
+- **Testar Daqui (1 Clique), Rollback & Debug HUD**: Execute a partir de qualquer cena/linha, volte decisões com Rollback estilo Ren'Py e inspecione variáveis/travas em tempo real.
+- **Sintetizador Web Audio Procedural (`audioEngine`)**: BGM e SFX gerados 100% offline sem dependência externa.
+
+---
+
+## 📦 Story SDK & Automação via Arquivos
+
+O **VN Studio** opera **100% offline** e não depende de APIs ou serviços externos. Para permitir criação e automação por ferramentas externas usando exclusivamente o **formato JSON nativo** (Schema `v2` com migrações automáticas para projetos `v1`), exporte o pacote **Story SDK (`.zip`)** na aba **SDK, QA & JSON** ou no modal de exportação:
+
+| Arquivo no SDK ZIP | Conteúdo |
+| :--- | :--- |
+| `project.schema.json` | JSON Schema Draft 2020-12 completo do formato nativo (`VNProject`, campos opcionais, tipos, enums e referências). |
+| `capabilities.json` | Catálogo oficial de mecânicas, modos, efeitos e limites suportados pela versão atual da engine. |
+| `project.template.json` | Estrutura mínima válida pronta para iniciar um novo projeto. |
+| `mechanics-reference.md` | Guia técnico completo de configuração de cenas, diálogos, condições, PAC, inventário e finais. |
+| `asset-guide.md` | Especificações de imagens (PNG alpha, 16:9), áudio, splash de estúdio e mockups. |
+| `examples/*.json` | Exemplos válidos isolados por mecânica (PAC, relacionamentos, crafting, condições, finais, NVL) + projeto completo. |
+
+### Fluxo Recomendado de Automação Externa
+1. Baixe o **Story SDK (`.zip`)** diretamente pelo editor.
+2. Gere ou edite arquivos `.json` seguindo `project.schema.json` e `capabilities.json` (ou pacotes parciais para importação modular).
+3. Importe na aba **SDK, QA & JSON** para validar no **Validador Determinístico** e testar toda a progressão no **Simulador Headless de Rotas** antes de publicar.
 
 ---
 
@@ -101,6 +122,7 @@ Acesse **`http://localhost:3000`** no navegador. O projeto já acompanha histór
 | `npm run build` | Gera a build de produção otimizada na pasta `dist/`. |
 | `npm run preview` | Pré-visualiza a build de produção localmente. |
 | `npm run lint` | Executa verificação estrita de tipos TypeScript (`tsc --noEmit`). |
+| `npm test` | Executa a suíte de testes automatizados (`tsx --test tests/vnStudio.test.ts`). |
 | `npm run clean` | Remove artefatos de build (`dist/`, `server.js`). |
 
 ---
@@ -165,23 +187,38 @@ Narrador [bgm: theme_mystery]: Um vento frio atravessa o corredor.
 │   │   │   ├── VariablesEditor.tsx
 │   │   │   ├── EndingsEditor.tsx
 │   │   │   ├── TitleScreenEditor.tsx
-│   │   │   └── JsonDiagnosticsEditor.tsx
-│   │   ├── export/              # ExportDistributionModal (PC, Itch.io, YouTube, Steam)
+│   │   │   ├── JsonDiagnosticsEditor.tsx  # Hub SDK, Validador, Simulador, Modular I/O & Templates
+│   │   │   ├── RouteSimulatorPanel.tsx
+│   │   │   ├── ModularIoPanel.tsx
+│   │   │   └── TemplatesPanel.tsx
+│   │   ├── export/              # ExportDistributionModal (PC, Itch.io, YouTube, Steam, SDK)
 │   │   └── player/              # VNPlayer, StageCharacters, StageLayerRenderer, WeatherLayer, InventoryFooter
-│   ├── data/                    # Projetos de exemplo pré-configurados
+│   ├── data/                    # Projetos de exemplo e catálogo de mechanicTemplates.ts
 │   ├── images/
 │   │   ├── characters/          # Sprites de personagens com fundo transparente
 │   │   └── environments/        # Cenários e planos de fundo
-│   ├── types/                   # Contratos TypeScript (vn.ts)
+│   ├── types/                   # Contratos TypeScript (vn.ts, assets.ts)
 │   └── utils/
 │       ├── assetLibraryStorage.ts
+│       ├── assetManager.ts      # Manifesto JSON, substituição global, auditoria de usos e mockups SVG
 │       ├── audioEngine.ts       # Motor Web Audio procedural
 │       ├── canvasAutoLayout.ts  # Algoritmo de organização automática do grafo
-│       ├── fallbackRegistry.ts  # Validador, reparador de JSON e presets padrão
+│       ├── fallbackRegistry.ts  # Reparador estrutural de contingência e presets
 │       ├── gameExporter.ts      # Compilador standalone HTML5 / Electron / Itch / YouTube
+│       ├── modularIo.ts         # Exportação separada e importação parcial com preview de conflitos
+│       ├── projectValidator.ts  # Validador determinístico sem mutação silenciosa
+│       ├── routeSimulator.ts    # Simulador headless com limite de exploração
+│       ├── schemaMigration.ts   # Versionamento e migração determinística v1 -> v2
 │       ├── storage.ts           # Persistência de projetos, saves, finais e CGs
-│       ├── storyAnalyzer.ts     # Analisador de grafo narrativo e detector de soft-locks
-│       └── storyUtils.ts        # Interpolação {var}, condições e parser de Roteiro Rápido
+│       ├── storyAnalyzer.ts     # Analisador auxiliar de grafo narrativo
+│       ├── storySdk.ts          # Gerador do pacote Story SDK (.zip)
+│       ├── storyUtils.ts        # Interpolação {var}, condições e parser de Roteiro Rápido
+│       └── templateManager.ts   # Persistência e aplicação segura de templates
+├── docs/
+│   └── TECHNICAL_ARCHITECTURE.md
+├── tests/
+│   └── vnStudio.test.ts
+├── CHANGELOG.md
 ├── index.html
 ├── package.json
 └── vite.config.ts

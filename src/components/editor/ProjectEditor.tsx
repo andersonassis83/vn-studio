@@ -3,7 +3,12 @@
  */
 
 import React, { useState } from 'react';
-import { VNProject, VNPlaytestStartTarget } from '../../types/vn';
+import {
+  EditorLocateTarget,
+  EditorTabKey,
+  VNProject,
+  VNPlaytestStartTarget,
+} from '../../types/vn';
 import { NodeCanvas } from './canvas/NodeCanvas';
 import { TitleScreenEditor } from './TitleScreenEditor';
 import { ScriptEditor } from './ScriptEditor';
@@ -43,9 +48,7 @@ export const ProjectEditor: React.FC<ProjectEditorProps> = ({
   onPlay,
 }) => {
   const [project, setProject] = useState<VNProject>(initialProject);
-  const [activeTab, setActiveTab] = useState<
-    'CANVAS' | 'SCRIPT' | 'ASSETS' | 'ITEMS' | 'VARIABLES' | 'TITLE_SCREEN' | 'ENDINGS' | 'JSON_AI'
-  >('CANVAS');
+  const [activeTab, setActiveTab] = useState<EditorTabKey>('CANVAS');
   const [jumpToSceneId, setJumpToSceneId] = useState<string | undefined>(undefined);
   const [saveSuccessNotice, setSaveSuccessNotice] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
@@ -53,6 +56,14 @@ export const ProjectEditor: React.FC<ProjectEditorProps> = ({
   const handleOpenScriptEditor = (sceneId: string) => {
     setJumpToSceneId(sceneId);
     setActiveTab('SCRIPT');
+    audioEngine.playSfx('choice');
+  };
+
+  const handleLocateElement = (target: EditorLocateTarget) => {
+    if (target.sceneId) {
+      setJumpToSceneId(target.sceneId);
+    }
+    setActiveTab(target.tab);
     audioEngine.playSfx('choice');
   };
 
@@ -266,7 +277,7 @@ export const ProjectEditor: React.FC<ProjectEditorProps> = ({
             }`}
           >
             <Bot className="w-3.5 h-3.5" />
-            <span>JSON & Central de IA</span>
+            <span>SDK, QA & JSON</span>
           </button>
         </div>
       </div>
@@ -299,7 +310,11 @@ export const ProjectEditor: React.FC<ProjectEditorProps> = ({
           />
         )}
         {activeTab === 'ASSETS' && (
-          <AssetLibraryManager />
+          <AssetLibraryManager
+            project={project}
+            onProjectChange={handleProjectChange}
+            onLocateElement={handleLocateElement}
+          />
         )}
         {activeTab === 'ITEMS' && (
           <ItemsEditor project={project} onChange={handleProjectChange} />
@@ -314,7 +329,11 @@ export const ProjectEditor: React.FC<ProjectEditorProps> = ({
           <EndingsEditor project={project} onChange={handleProjectChange} />
         )}
         {activeTab === 'JSON_AI' && (
-          <JsonDiagnosticsEditor project={project} onChange={handleProjectChange} />
+          <JsonDiagnosticsEditor
+            project={project}
+            onChange={handleProjectChange}
+            onLocateElement={handleLocateElement}
+          />
         )}
       </main>
 
