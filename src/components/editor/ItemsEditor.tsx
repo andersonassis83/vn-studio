@@ -40,6 +40,7 @@ import {
   Link as LinkIcon,
   Combine,
   Wand2,
+  AlertTriangle,
 } from 'lucide-react';
 
 interface ItemsEditorProps {
@@ -380,7 +381,7 @@ export const ItemsEditor: React.FC<ItemsEditorProps> = ({ project, onChange }) =
             <span>Sistema de Itens & Fusão (Crafting)</span>
           </h2>
           <p className="text-xs text-slate-400 mt-0.5">
-            Cadastre itens, defina representações gráficas e configure fusões via drag and drop no inventário.
+            Cadastre itens únicos por ID (o runtime controla posse por ID exclusivo), defina gráficos e configure fusões via drag and drop no rodapé.
           </p>
         </div>
 
@@ -467,6 +468,40 @@ export const ItemsEditor: React.FC<ItemsEditorProps> = ({ project, onChange }) =
           )}
         </button>
       </div>
+
+      {/* Footer HUD dependency notice */}
+      {project.settings?.showInventoryFooter === false &&
+        (items.some((i) => i.usable) || recipes.length > 0) && (
+          <div className="p-3.5 rounded-xl bg-amber-950/50 border border-amber-700/60 text-amber-200 text-xs flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <span>
+                O <strong>Rodapé de Mochila & Atributos</strong> está oculto nas configurações do projeto. Jogadores não conseguirão abrir a mochila para usar itens ou fundir receitas até que ele seja reativado.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                onChange({
+                  ...project,
+                  settings: {
+                    ...(project.settings || {
+                      textSpeed: 25,
+                      autoSpeed: 1800,
+                      soundEnabled: true,
+                      bgmVolume: 0.4,
+                      sfxVolume: 0.5,
+                    }),
+                    showInventoryFooter: true,
+                  },
+                })
+              }
+              className="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-[11px] shrink-0"
+            >
+              Reativar Rodapé HUD
+            </button>
+          </div>
+        )}
 
       {/* ============================================================== */}
       {/* TAB 1: ITEM CATALOG */}

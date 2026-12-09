@@ -222,7 +222,7 @@ export function scanProjectAssetUsages(
     });
   };
 
-  if (project.titleScreen) {
+  if (project.titleScreen && typeof project.titleScreen === 'object') {
     register('background', project.titleScreen.background, 'Fundo da Tela Inicial', {
       locationType: 'titleScreen',
       detail: 'Tela Inicial · Background',
@@ -230,16 +230,18 @@ export function scanProjectAssetUsages(
     });
   }
 
-  (project.scenes || []).forEach((scene) => {
-    register('background', scene.background, `Fundo: ${scene.title}`, {
+  (Array.isArray(project.scenes) ? project.scenes : []).forEach((scene) => {
+    if (!scene || typeof scene !== 'object') return;
+    register('background', scene.background, `Fundo: ${scene.title || scene.id || 'Cena'}`, {
       locationType: 'scene_background',
       sceneId: scene.id,
       sceneTitle: scene.title,
-      detail: `Cena "${scene.title}" · Fundo`,
+      detail: `Cena "${scene.title || scene.id || 'Sem título'}" · Fundo`,
       target: { tab: 'SCRIPT', sceneId: scene.id },
     });
 
-    (scene.charactersOnStage || []).forEach((ch) => {
+    (Array.isArray(scene.charactersOnStage) ? scene.charactersOnStage : []).forEach((ch) => {
+      if (!ch || typeof ch !== 'object') return;
       register(
         'character',
         ch.characterImage || ch.characterId,
@@ -248,23 +250,25 @@ export function scanProjectAssetUsages(
           locationType: 'stage_character',
           sceneId: scene.id,
           sceneTitle: scene.title,
-          detail: `Cena "${scene.title}" · Palco (${ch.name})`,
+          detail: `Cena "${scene.title || scene.id}" · Palco (${ch.name || ch.characterId})`,
           target: { tab: 'SCRIPT', sceneId: scene.id },
         }
       );
     });
 
-    (scene.customLayers || []).forEach((layer) => {
+    (Array.isArray(scene.customLayers) ? scene.customLayers : []).forEach((layer) => {
+      if (!layer || typeof layer !== 'object') return;
       register('effect', layer.url, layer.name, {
         locationType: 'stage_layer',
         sceneId: scene.id,
         sceneTitle: scene.title,
-        detail: `Cena "${scene.title}" · Camada "${layer.name}"`,
+        detail: `Cena "${scene.title || scene.id}" · Camada "${layer.name || layer.id}"`,
         target: { tab: 'SCRIPT', sceneId: scene.id },
       });
     });
 
-    (scene.dialogues || []).forEach((dial, idx) => {
+    (Array.isArray(scene.dialogues) ? scene.dialogues : []).forEach((dial, idx) => {
+      if (!dial || typeof dial !== 'object') return;
       if (dial.characterImage || dial.characterId) {
         register(
           'character',
@@ -274,24 +278,25 @@ export function scanProjectAssetUsages(
             locationType: 'dialogue_avatar',
             sceneId: scene.id,
             sceneTitle: scene.title,
-            detail: `Cena "${scene.title}" · Fala #${idx + 1} (${dial.speaker})`,
+            detail: `Cena "${scene.title || scene.id}" · Fala #${idx + 1} (${dial.speaker || 'Narrador'})`,
             target: { tab: 'SCRIPT', sceneId: scene.id, dialogueId: dial.id },
           }
         );
       }
       if (dial.backgroundOverride) {
-        register('background', dial.backgroundOverride, `Override de fundo (${scene.title})`, {
+        register('background', dial.backgroundOverride, `Override de fundo (${scene.title || scene.id})`, {
           locationType: 'dialogue_override',
           sceneId: scene.id,
           sceneTitle: scene.title,
-          detail: `Cena "${scene.title}" · Fala #${idx + 1} (bgOverride)`,
+          detail: `Cena "${scene.title || scene.id}" · Fala #${idx + 1} (bgOverride)`,
           target: { tab: 'SCRIPT', sceneId: scene.id, dialogueId: dial.id },
         });
       }
     });
   });
 
-  (project.items || []).forEach((item) => {
+  (Array.isArray(project.items) ? project.items : []).forEach((item) => {
+    if (!item || typeof item !== 'object') return;
     if (item.imageUrl) {
       register('item', item.imageUrl, item.name, {
         locationType: 'item_image',
@@ -301,7 +306,8 @@ export function scanProjectAssetUsages(
     }
   });
 
-  (project.endings || []).forEach((ending) => {
+  (Array.isArray(project.endings) ? project.endings : []).forEach((ending) => {
+    if (!ending || typeof ending !== 'object') return;
     if (ending.image) {
       register('background', ending.image, `Imagem do Final: ${ending.title}`, {
         locationType: 'ending_image',

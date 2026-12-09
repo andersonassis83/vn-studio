@@ -9,7 +9,11 @@ import {
   VNProject,
   VNValidationReport,
 } from '../../types/vn';
-import { validateAndRepairVNProject } from '../../utils/fallbackRegistry';
+import {
+  validateAndRepairVNProject,
+  computeProjectRepairDiff,
+  ProjectRepairDiffItem,
+} from '../../utils/fallbackRegistry';
 import { exportProjectToJson } from '../../utils/storage';
 import { downloadStorySdkZip } from '../../utils/storySdk';
 import { migrateVNProject } from '../../utils/schemaMigration';
@@ -64,7 +68,10 @@ export const JsonDiagnosticsEditor: React.FC<JsonDiagnosticsEditorProps> = ({
   const [pasteJsonText, setPasteJsonText] = useState('');
   const [importStrictReport, setImportStrictReport] = useState<StrictValidationReport | null>(null);
   const [importRepairReport, setImportRepairReport] = useState<VNValidationReport | null>(null);
+  const [importRepairDiff, setImportRepairDiff] = useState<ProjectRepairDiffItem[]>([]);
   const [importMigratedObj, setImportMigratedObj] = useState<VNProject | null>(null);
+  const [repairChoiceTargetsOptIn, setRepairChoiceTargetsOptIn] = useState(false);
+  const [hubError, setHubError] = useState<string | null>(null);
 
   const assetLibrary = useMemo(() => getAssetLibrary(), []);
 
@@ -81,13 +88,16 @@ export const JsonDiagnosticsEditor: React.FC<JsonDiagnosticsEditorProps> = ({
 
   const handleDownloadStorySdk = async () => {
     try {
+      setHubError(null);
       setIsExportingSdk(true);
       audioEngine.playSfx('choice');
       await downloadStorySdkZip(project);
       audioEngine.playSfx('chime');
     } catch (err) {
       console.error('Erro ao gerar Story SDK:', err);
-      alert('Não foi possível gerar o pacote Story SDK.');
+      setHubError(
+        `Não foi possível gerar o pacote Story SDK: ${err instanceof Error ? err.message : 'erro desconhecido'}.`
+      );
     } finally {
       setIsExportingSdk(false);
     }
@@ -104,26 +114,32 @@ export const JsonDiagnosticsEditor: React.FC<JsonDiagnosticsEditorProps> = ({
 
   const handleCopyCurrentJson = async () => {
     try {
+      setHubError(null);
       await navigator.clipboard.writeText(JSON.stringify(project, null, 2));
       setCopiedJson(true);
       audioEngine.playSfx('click');
       setTimeout(() => setCopiedJson(false), 2500);
     } catch {
-      alert('Falha ao copiar JSON.');
+      setHubError('Falha ao copiar JSON para a área de transferência.');
     }
   };
 
   // Validate pasted or uploaded JSON WITHOUT silently altering narrative logic
-  const analyzeIncomingJson = (text: string) => {
+  const analyzeIncomingJson = (text: string, allowTargetRepair = repairChoiceTargetsOptIn) => {
     if (!text.trim()) return;
     try {
+      setHubError(null);
       const parsed = JSON.parse(text);
       const migrated = migrateVNProject(parsed);
       const strict = validateProjectStrict(migrated.project, { assetLibrary });
-      const repaired = validateAndRepairVNProject(migrated.project);
+      const repaired = validateAndRepairVNProject(migrated.project, {
+        repairBrokenChoiceTargets: allowTargetRepair,
+      });
+      const diffs = computeProjectRepairDiff(parsed, repaired.fixedProject);
 
       setImportStrictReport(strict);
       setImportRepairReport(repaired);
+      setImportRepairDiff(diffs);
       setImportMigratedObj(strict.valid ? (migrated.project as unknown as VNProject) : null);
 
       if (strict.valid) {
@@ -163,6 +179,7 @@ export const JsonDiagnosticsEditor: React.FC<JsonDiagnosticsEditorProps> = ({
         ],
       });
       setImportRepairReport(null);
+      setImportRepairDiff([]);
       setImportMigratedObj(null);
       audioEngine.playSfx('warning');
     }
@@ -174,6 +191,7 @@ export const JsonDiagnosticsEditor: React.FC<JsonDiagnosticsEditorProps> = ({
     setPasteJsonText('');
     setImportStrictReport(null);
     setImportRepairReport(null);
+    setImportRepairDiff([]);
     setImportMigratedObj(null);
     audioEngine.playSfx('chime');
   };
@@ -184,6 +202,7 @@ export const JsonDiagnosticsEditor: React.FC<JsonDiagnosticsEditorProps> = ({
     setPasteJsonText('');
     setImportStrictReport(null);
     setImportRepairReport(null);
+    setImportRepairDiff([]);
     setImportMigratedObj(null);
     audioEngine.playSfx('chime');
   };
@@ -229,6 +248,22 @@ export const JsonDiagnosticsEditor: React.FC<JsonDiagnosticsEditorProps> = ({
           <span>{isExportingSdk ? 'Gerando SDK...' : 'Exportar Story SDK (.zip)'}</span>
         </button>
       </div>
+
+      {hubError && (
+        <div className="p-3.5 rounded-xl bg-rose-950/70 border border-rose-700/60 text-rose-200 text-xs flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+            <span>{hubError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setHubError(null)}
+            className="text-rose-300 hover:text-white underline text-[11px]"
+          >
+            Fechar
+          </button>
+        </div>
+      )}
 
       {/* Hub Sub-Navigation */}
       <div className="flex flex-wrap items-center gap-2 p-1.5 bg-slate-900 border border-slate-800 rounded-2xl">
@@ -448,6 +483,24 @@ export const JsonDiagnosticsEditor: React.FC<JsonDiagnosticsEditorProps> = ({
                 className="w-full bg-slate-950 border border-slate-800 rounded-xl p-4 font-mono text-xs text-slate-200 placeholder-slate-600 focus:outline-none focus:border-amber-400 leading-relaxed"
               />
 
+              <label className="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={repairChoiceTargetsOptIn}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setRepairChoiceTargetsOptIn(checked);
+                    if (pasteJsonText.trim() && importStrictReport) {
+                      analyzeIncomingJson(pasteJsonText, checked);
+                    }
+                  }}
+                  className="accent-amber-400"
+                />
+                <span>
+                  Permitir redirecionamento de destinos inválidos (se desmarcado, preserva destinos quebrados como erro explícito)
+                </span>
+              </label>
+
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
                 <button
                   onClick={() => analyzeIncomingJson(pasteJsonText)}
@@ -475,7 +528,7 @@ export const JsonDiagnosticsEditor: React.FC<JsonDiagnosticsEditorProps> = ({
                       className="px-4 py-2.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs rounded-xl transition-colors shadow-md flex items-center gap-1.5"
                     >
                       <ShieldCheck className="w-4 h-4" />
-                      <span>Importar com Fallbacks Estruturais</span>
+                      <span>Aplicar Reparos Listados ({importRepairDiff.length})</span>
                     </button>
                   )}
                 </div>
@@ -519,6 +572,21 @@ export const JsonDiagnosticsEditor: React.FC<JsonDiagnosticsEditorProps> = ({
                           [{iss.severity.toUpperCase()}] {iss.message}
                         </div>
                       ))}
+                    </div>
+                  )}
+
+                  {importRepairDiff.length > 0 && (
+                    <div className="pt-2 border-t border-slate-800 space-y-1.5">
+                      <div className="text-[11px] font-semibold text-amber-300">
+                        Diferenças que serão aplicadas pelo reparo estrutural ({importRepairDiff.length}):
+                      </div>
+                      <div className="space-y-1 max-h-36 overflow-y-auto pr-1 text-[11px] font-mono">
+                        {importRepairDiff.map((diff, idx) => (
+                          <div key={idx} className="p-1.5 rounded bg-slate-900 border border-slate-800 text-slate-300">
+                            [{diff.kind}] <span className="text-amber-300">{diff.path}</span> — {diff.description}
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   )}
                 </div>

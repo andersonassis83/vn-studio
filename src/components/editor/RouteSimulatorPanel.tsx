@@ -67,7 +67,7 @@ export const RouteSimulatorPanel: React.FC<RouteSimulatorPanelProps> = ({
             <span>Simulador Headless de Rotas e Progressão</span>
           </h3>
           <p className="text-xs text-slate-400 mt-1 max-w-2xl">
-            Executa todas as bifurcações, efeitos de variáveis, fusões de inventário, hotspots Point & Click e condições finais sem renderização audiovisual usando exatamente as regras do player.
+            Executa todas as bifurcações, uso/fusão opcionais de inventário, efeitos de variáveis, hotspots Point & Click e condições finais sem renderização audiovisual usando exatamente as regras do player.
           </p>
         </div>
 
@@ -209,6 +209,9 @@ export const RouteSimulatorPanel: React.FC<RouteSimulatorPanelProps> = ({
                         {end.sampleSteps.map((step, sIdx) => (
                           <div key={sIdx} className="text-slate-300 flex items-center gap-2">
                             <span className="text-slate-500 font-mono w-5">{sIdx + 1}.</span>
+                            <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 font-mono text-[9px] text-slate-400">
+                              {step.actionType}
+                            </span>
                             <span className="text-amber-300 font-medium">{step.actionLabel}</span>
                           </div>
                         ))}

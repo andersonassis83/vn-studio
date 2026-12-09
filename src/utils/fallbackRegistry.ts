@@ -266,17 +266,32 @@ export const BGM_THEMES = [
   { id: 'theme_adventure', name: 'Jornada & Ação', mood: 'Ritmo ascendente, esperança' },
 ];
 
+export interface ValidateAndRepairOptions {
+  repairBrokenChoiceTargets?: boolean;
+}
+
+export interface ProjectRepairDiffItem {
+  kind: 'added' | 'updated' | 'removed';
+  path: string;
+  before?: unknown;
+  after?: unknown;
+  description: string;
+}
+
 /**
- * Intelligent JSON Validator and Auto-Repairer for Visual Novel Projects.
- * Scans scenes, choices, variables, and title screens. Injects default fallbacks
- * wherever assets or connections are missing.
+ * Intelligent JSON Validator and Structural Repairer for Visual Novel Projects.
+ * Preserves existing narrative targets by default unless repairBrokenChoiceTargets is explicitly true.
  */
-export function validateAndRepairVNProject(raw: unknown): VNValidationReport {
+export function validateAndRepairVNProject(
+  raw: unknown,
+  options?: ValidateAndRepairOptions
+): VNValidationReport {
   const errors: string[] = [];
   const warnings: string[] = [];
   const fallbacksApplied: VNValidationReport['fallbacksApplied'] = [];
+  const shouldRepairBrokenTargets = options?.repairBrokenChoiceTargets === true;
 
-  if (!raw || typeof raw !== 'object') {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return {
       valid: false,
       errors: ['O arquivo fornecido não é um objeto JSON válido.'],
@@ -298,11 +313,14 @@ export function validateAndRepairVNProject(raw: unknown): VNValidationReport {
       ? Math.max(CURRENT_SCHEMA_VERSION, obj.schemaVersion)
       : CURRENT_SCHEMA_VERSION;
   const version = typeof obj.version === 'string' ? obj.version : '1.0.0';
-  const createdAt = typeof obj.createdAt === 'number' ? obj.createdAt : Date.now();
+  const createdAt = typeof obj.createdAt === 'number' && Number.isFinite(obj.createdAt) ? obj.createdAt : Date.now();
   const updatedAt = Date.now();
 
   // 2. Title screen validation & fallback
-  const rawTitleScreen = (obj.titleScreen as Record<string, unknown>) || {};
+  const rawTitleScreen =
+    obj.titleScreen && typeof obj.titleScreen === 'object' && !Array.isArray(obj.titleScreen)
+      ? (obj.titleScreen as Record<string, unknown>)
+      : {};
   let titleScreenBg = typeof rawTitleScreen.background === 'string' && rawTitleScreen.background.trim()
     ? normalizeAssetPath(rawTitleScreen.background)
     : '';
@@ -331,6 +349,13 @@ export function validateAndRepairVNProject(raw: unknown): VNValidationReport {
     });
   }
 
+  const rawStudioIntro =
+    rawTitleScreen.studioIntro &&
+    typeof rawTitleScreen.studioIntro === 'object' &&
+    !Array.isArray(rawTitleScreen.studioIntro)
+      ? (rawTitleScreen.studioIntro as Partial<VNStudioIntroConfig>)
+      : {};
+
   const titleScreen = {
     title: typeof rawTitleScreen.title === 'string' && rawTitleScreen.title.trim() ? rawTitleScreen.title : title,
     subtitle: typeof rawTitleScreen.subtitle === 'string' ? rawTitleScreen.subtitle : 'Uma experiência interativa criada no VN Studio',
@@ -347,28 +372,33 @@ export function validateAndRepairVNProject(raw: unknown): VNValidationReport {
       ? rawTitleScreen.uiStyle
       : 'glass') as VNDialogueBoxStyle,
     studioIntro: {
-      enabled: (rawTitleScreen.studioIntro as VNStudioIntroConfig)?.enabled !== false,
+      enabled: rawStudioIntro.enabled !== false,
       videoUrl:
-        typeof (rawTitleScreen.studioIntro as VNStudioIntroConfig)?.videoUrl === 'string' &&
-        (rawTitleScreen.studioIntro as VNStudioIntroConfig)?.videoUrl?.trim()
-          ? (rawTitleScreen.studioIntro as VNStudioIntroConfig).videoUrl
+        typeof rawStudioIntro.videoUrl === 'string' && rawStudioIntro.videoUrl.trim()
+          ? rawStudioIntro.videoUrl
           : DEFAULT_STUDIO_INTRO_VIDEO,
       fallbackDuration:
-        typeof (rawTitleScreen.studioIntro as VNStudioIntroConfig)?.fallbackDuration === 'number'
-          ? (rawTitleScreen.studioIntro as VNStudioIntroConfig).fallbackDuration
+        typeof rawStudioIntro.fallbackDuration === 'number' && Number.isFinite(rawStudioIntro.fallbackDuration)
+          ? rawStudioIntro.fallbackDuration
           : 3800,
-      allowSkip: (rawTitleScreen.studioIntro as VNStudioIntroConfig)?.allowSkip !== false,
+      allowSkip: rawStudioIntro.allowSkip !== false,
     },
   };
 
-  // 3. Settings validation
-  const rawSettings = (obj.settings as Record<string, unknown>) || {};
+  // 3. Settings validation (preserve showInventoryFooter)
+  const rawSettings =
+    obj.settings && typeof obj.settings === 'object' && !Array.isArray(obj.settings)
+      ? (obj.settings as Record<string, unknown>)
+      : {};
   const settings = {
-    textSpeed: typeof rawSettings.textSpeed === 'number' ? rawSettings.textSpeed : 25,
-    autoSpeed: typeof rawSettings.autoSpeed === 'number' ? rawSettings.autoSpeed : 1800,
+    textSpeed: typeof rawSettings.textSpeed === 'number' && Number.isFinite(rawSettings.textSpeed) ? rawSettings.textSpeed : 25,
+    autoSpeed: typeof rawSettings.autoSpeed === 'number' && Number.isFinite(rawSettings.autoSpeed) ? rawSettings.autoSpeed : 1800,
     soundEnabled: rawSettings.soundEnabled !== false,
-    bgmVolume: typeof rawSettings.bgmVolume === 'number' ? rawSettings.bgmVolume : 0.4,
-    sfxVolume: typeof rawSettings.sfxVolume === 'number' ? rawSettings.sfxVolume : 0.5,
+    bgmVolume: typeof rawSettings.bgmVolume === 'number' && Number.isFinite(rawSettings.bgmVolume) ? rawSettings.bgmVolume : 0.4,
+    sfxVolume: typeof rawSettings.sfxVolume === 'number' && Number.isFinite(rawSettings.sfxVolume) ? rawSettings.sfxVolume : 0.5,
+    ...(typeof rawSettings.showInventoryFooter === 'boolean'
+      ? { showInventoryFooter: rawSettings.showInventoryFooter }
+      : {}),
   };
 
   // 4. Variables validation
@@ -733,24 +763,39 @@ export function validateAndRepairVNProject(raw: unknown): VNValidationReport {
     });
   }
 
-  // 6. Cross-reference validation: Repair broken choices linking to non-existent scenes
+  // 6. Cross-reference validation: only repair broken choice targets if explicitly opted in
   scenes.forEach((scene) => {
     scene.choices.forEach((choice, cIdx) => {
       if (!choice.targetSceneId || !sceneIds.has(choice.targetSceneId)) {
-        // Fallback target: pick the next scene or the first scene
-        const fallbackTarget = scenes.find((s) => s.id !== scene.id)?.id || scenes[0].id;
-        fallbacksApplied.push({
-          field: `scenes[${scene.id}].choices[${cIdx}].targetSceneId`,
-          item: `Opção "${choice.text}" em ${scene.id}`,
-          reason: `Destino "${choice.targetSceneId}" não existe no projeto.`,
-          appliedFallback: `Redirecionado para a cena existente "${fallbackTarget}".`,
-        });
-        choice.targetSceneId = fallbackTarget;
+        const reason = `Opção "${choice.text}" em "${scene.id}" aponta para cena inexistente "${choice.targetSceneId || '(vazio)'}".`;
+        if (shouldRepairBrokenTargets) {
+          const fallbackTarget = scenes.find((s) => s.id !== scene.id)?.id || scenes[0].id;
+          fallbacksApplied.push({
+            field: `scenes[${scene.id}].choices[${cIdx}].targetSceneId`,
+            item: `Opção "${choice.text}" em ${scene.id}`,
+            reason,
+            appliedFallback: `Redirecionado para a cena existente "${fallbackTarget}".`,
+          });
+          choice.targetSceneId = fallbackTarget;
+        } else {
+          errors.push(reason);
+        }
       }
     });
 
     if (scene.nextSceneId && !sceneIds.has(scene.nextSceneId)) {
-      scene.nextSceneId = undefined;
+      const reason = `Cena "${scene.id}" define nextSceneId inexistente "${scene.nextSceneId}".`;
+      if (shouldRepairBrokenTargets) {
+        fallbacksApplied.push({
+          field: `scenes[${scene.id}].nextSceneId`,
+          item: `Cena "${scene.id}"`,
+          reason,
+          appliedFallback: 'Campo nextSceneId inválido removido.',
+        });
+        scene.nextSceneId = undefined;
+      } else {
+        errors.push(reason);
+      }
     }
   });
 
@@ -822,6 +867,171 @@ export function validateAndRepairVNProject(raw: unknown): VNValidationReport {
     fallbacksApplied,
     fixedProject,
   };
+}
+
+/**
+ * Computes explicit structural diffs between a raw JSON input and a repaired VNProject
+ * so users can review every mutation before confirming import or repair.
+ */
+export function computeProjectRepairDiff(
+  beforeRaw: unknown,
+  afterProject: VNProject
+): ProjectRepairDiffItem[] {
+  const diffs: ProjectRepairDiffItem[] = [];
+  if (!beforeRaw || typeof beforeRaw !== 'object' || Array.isArray(beforeRaw)) {
+    diffs.push({
+      kind: 'added',
+      path: '$',
+      before: beforeRaw,
+      after: `Projeto "${afterProject.title}"`,
+      description: 'Raiz inválida substituída por estrutura de projeto recuperada.',
+    });
+    return diffs;
+  }
+
+  const raw = beforeRaw as Record<string, unknown>;
+  const checkScalar = (path: string, rawVal: unknown, afterVal: unknown, label: string) => {
+    if (rawVal === undefined || rawVal === null || rawVal === '') {
+      if (afterVal !== undefined && afterVal !== '') {
+        diffs.push({
+          kind: 'added',
+          path,
+          before: rawVal ?? null,
+          after: afterVal,
+          description: `${label} preenchido automaticamente.`,
+        });
+      }
+    } else if (rawVal !== afterVal) {
+      diffs.push({
+        kind: 'updated',
+        path,
+        before: rawVal,
+        after: afterVal,
+        description: `${label} ajustado durante normalização/reparo.`,
+      });
+    }
+  };
+
+  checkScalar('id', raw.id, afterProject.id, 'ID do projeto');
+  checkScalar('schemaVersion', raw.schemaVersion, afterProject.schemaVersion, 'Versão do schema');
+  checkScalar('title', raw.title, afterProject.title, 'Título do projeto');
+  checkScalar('initialSceneId', raw.initialSceneId, afterProject.initialSceneId, 'Cena inicial');
+
+  const rawTs =
+    raw.titleScreen && typeof raw.titleScreen === 'object' && !Array.isArray(raw.titleScreen)
+      ? (raw.titleScreen as Record<string, unknown>)
+      : undefined;
+  if (!rawTs) {
+    diffs.push({
+      kind: 'added',
+      path: 'titleScreen',
+      before: null,
+      after: afterProject.titleScreen.title,
+      description: 'Configuração de tela inicial criada com padrões.',
+    });
+  } else {
+    checkScalar(
+      'titleScreen.background',
+      rawTs.background,
+      afterProject.titleScreen.background,
+      'Fundo da tela inicial'
+    );
+    if (!rawTs.studioIntro) {
+      diffs.push({
+        kind: 'added',
+        path: 'titleScreen.studioIntro',
+        before: null,
+        after: afterProject.titleScreen.studioIntro?.videoUrl,
+        description: 'Configuração padrão de vinheta do estúdio adicionada.',
+      });
+    }
+  }
+
+  const rawScenes = Array.isArray(raw.scenes) ? raw.scenes : [];
+  if (rawScenes.length === 0 && afterProject.scenes.length > 0) {
+    diffs.push({
+      kind: 'added',
+      path: 'scenes',
+      before: [],
+      after: afterProject.scenes.map((s) => s.id),
+      description: 'Cena inicial padrão adicionada por ausência de cenas.',
+    });
+  } else {
+    const rawById = new Map<string, Record<string, unknown>>();
+    rawScenes.forEach((s) => {
+      if (s && typeof s === 'object' && typeof (s as Record<string, unknown>).id === 'string') {
+        rawById.set((s as Record<string, unknown>).id as string, s as Record<string, unknown>);
+      }
+    });
+
+    afterProject.scenes.forEach((sc, idx) => {
+      const orig = rawById.get(sc.id);
+      if (!orig) {
+        diffs.push({
+          kind: 'added',
+          path: `scenes[${idx}]`,
+          before: null,
+          after: sc.id,
+          description: `Cena "${sc.id}" adicionada/recuperada.`,
+        });
+        return;
+      }
+      if (orig.background !== sc.background) {
+        diffs.push({
+          kind: 'updated',
+          path: `scenes[${sc.id}].background`,
+          before: orig.background ?? '',
+          after: sc.background,
+          description: `Fundo da cena "${sc.id}" normalizado ou preenchido com fallback.`,
+        });
+      }
+      const origDials = Array.isArray(orig.dialogues) ? orig.dialogues : [];
+      if (origDials.length === 0 && sc.dialogues.length > 0) {
+        diffs.push({
+          kind: 'added',
+          path: `scenes[${sc.id}].dialogues`,
+          before: [],
+          after: sc.dialogues.length,
+          description: `Diálogo fallback inserido em "${sc.id}".`,
+        });
+      }
+      const origChoices = Array.isArray(orig.choices) ? orig.choices : [];
+      sc.choices.forEach((ch, cIdx) => {
+        const rawCh = origChoices[cIdx] as Record<string, unknown> | undefined;
+        if (rawCh && rawCh.targetSceneId !== ch.targetSceneId) {
+          diffs.push({
+            kind: 'updated',
+            path: `scenes[${sc.id}].choices[${cIdx}].targetSceneId`,
+            before: rawCh.targetSceneId ?? '',
+            after: ch.targetSceneId,
+            description: `Destino da escolha "${ch.text}" alterado.`,
+          });
+        }
+      });
+      if (orig.nextSceneId && orig.nextSceneId !== sc.nextSceneId) {
+        diffs.push({
+          kind: sc.nextSceneId ? 'updated' : 'removed',
+          path: `scenes[${sc.id}].nextSceneId`,
+          before: orig.nextSceneId,
+          after: sc.nextSceneId ?? null,
+          description: `nextSceneId da cena "${sc.id}" alterado.`,
+        });
+      }
+    });
+  }
+
+  const rawEndings = Array.isArray(raw.endings) ? raw.endings : [];
+  if (rawEndings.length === 0 && afterProject.endings.length > 0) {
+    diffs.push({
+      kind: 'added',
+      path: 'endings',
+      before: [],
+      after: afterProject.endings.map((e) => e.id),
+      description: 'Final padrão criado por ausência de endings[].',
+    });
+  }
+
+  return diffs;
 }
 
 export function createMinimalFallbackProject(title: string): VNProject {

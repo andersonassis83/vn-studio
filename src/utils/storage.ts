@@ -2,14 +2,44 @@
  * Offline Persistence and JSON Import/Export for VN Studio
  */
 
-import { VNProject, VNSaveState } from '../types/vn';
+import { VNProject, VNSaveState, VNValidationReport } from '../types/vn';
 import { INITIAL_SAMPLE_PROJECTS } from '../data/sampleProjects';
-import { validateAndRepairVNProject } from './fallbackRegistry';
+import {
+  validateAndRepairVNProject,
+  computeProjectRepairDiff,
+  ProjectRepairDiffItem,
+} from './fallbackRegistry';
 import { migrateVNProject } from './schemaMigration';
+import { StrictValidationReport, validateProjectStrict } from './projectValidator';
 
 const STORAGE_KEY_PROJECTS = 'vn_studio_projects_v2';
 const STORAGE_KEY_UNLOCKED_ENDINGS = 'vn_studio_unlocked_endings_';
 const STORAGE_KEY_SAVE_SLOTS = 'vn_studio_saves_';
+const STORAGE_KEY_UNLOCKED_CGS = 'vn_studio_unlocked_cgs_';
+
+export interface StorageOperationResult {
+  ok: boolean;
+  error?: string;
+  quotaExceeded?: boolean;
+}
+
+function makeStorageError(err: unknown, fallbackMessage: string): StorageOperationResult {
+  const isQuota =
+    typeof err === 'object' &&
+    err !== null &&
+    ('name' in err
+      ? (err as { name?: string }).name === 'QuotaExceededError' ||
+        (err as { name?: string }).name === 'NS_ERROR_DOM_QUOTA_REACHED'
+      : false);
+  const msg = isQuota
+    ? 'Limite de armazenamento local (localStorage) atingido. Exclua projetos ou mídias grandes para liberar espaço.'
+    : `${fallbackMessage}${err instanceof Error && err.message ? `: ${err.message}` : ''}`;
+  return {
+    ok: false,
+    error: msg,
+    quotaExceeded: isQuota,
+  };
+}
 
 export function getStoredProjects(): VNProject[] {
   try {
@@ -48,11 +78,13 @@ export function getStoredProjects(): VNProject[] {
   }
 }
 
-export function saveStoredProjects(projects: VNProject[]): void {
+export function saveStoredProjects(projects: VNProject[]): StorageOperationResult {
   try {
     localStorage.setItem(STORAGE_KEY_PROJECTS, JSON.stringify(projects));
+    return { ok: true };
   } catch (err) {
     console.error('Falha ao salvar projetos no localStorage:', err);
+    return makeStorageError(err, 'Falha ao gravar projetos no navegador');
   }
 }
 
@@ -61,7 +93,12 @@ export function getProjectById(id: string): VNProject | null {
   return projects.find((p) => p.id === id) || null;
 }
 
-export function saveOrUpdateProject(project: VNProject): void {
+export function hasProjectIdCollision(projectId: string): boolean {
+  if (!projectId) return false;
+  return getStoredProjects().some((p) => p.id === projectId);
+}
+
+export function saveOrUpdateProject(project: VNProject): StorageOperationResult {
   const projects = getStoredProjects();
   const index = projects.findIndex((p) => p.id === project.id);
   const updated = {
@@ -74,7 +111,7 @@ export function saveOrUpdateProject(project: VNProject): void {
   } else {
     projects.unshift(updated);
   }
-  saveStoredProjects(projects);
+  return saveStoredProjects(projects);
 }
 
 export function duplicateProject(projectId: string): VNProject | null {
@@ -89,22 +126,23 @@ export function duplicateProject(projectId: string): VNProject | null {
     updatedAt: Date.now(),
   };
 
-  saveOrUpdateProject(clone);
-  return clone;
+  const res = saveOrUpdateProject(clone);
+  return res.ok ? clone : null;
 }
 
 export function deleteProject(projectId: string): boolean {
   const projects = getStoredProjects();
   const filtered = projects.filter((p) => p.id !== projectId);
-  saveStoredProjects(filtered);
-  // Clear saves and unlocked endings
+  const res = saveStoredProjects(filtered);
+  // Clear saves, unlocked endings, and unlocked CGs
   try {
     localStorage.removeItem(`${STORAGE_KEY_SAVE_SLOTS}${projectId}`);
     localStorage.removeItem(`${STORAGE_KEY_UNLOCKED_ENDINGS}${projectId}`);
+    localStorage.removeItem(`${STORAGE_KEY_UNLOCKED_CGS}${projectId}`);
   } catch {
-    // ignore
+    // ignore storage cleanup failure
   }
-  return true;
+  return res.ok;
 }
 
 // Download Project as .json file
@@ -126,22 +164,152 @@ export function exportProjectToJson(project: VNProject): void {
   URL.revokeObjectURL(url);
 }
 
-// Import JSON text or file
-export function importProjectFromJson(jsonString: string) {
+export interface ProjectImportAnalysis {
+  parseOk: boolean;
+  syntaxError?: string;
+  strictReport: StrictValidationReport | null;
+  validationReport: VNValidationReport | null;
+  repairDiff: ProjectRepairDiffItem[];
+  collisionDetected: boolean;
+  existingProjectTitle?: string;
+  candidateProject: VNProject | null;
+}
+
+export interface ImportProjectOptions {
+  collisionStrategy?: 'overwrite' | 'copy';
+  applySafeRepairs?: boolean;
+  repairBrokenChoiceTargets?: boolean;
+}
+
+export interface ImportProjectResult extends VNValidationReport {
+  strictReport: StrictValidationReport | null;
+  repairDiff: ProjectRepairDiffItem[];
+  collisionDetected: boolean;
+  existingProjectTitle?: string;
+  importedAsCopy: boolean;
+  saved: boolean;
+  storageResult: StorageOperationResult;
+}
+
+/**
+ * Inspects and validates an incoming project JSON WITHOUT saving or mutating localStorage.
+ * Computes exact schema issues, narrative validation errors, repair diffs, and ID collisions.
+ */
+export function analyzeProjectImportJson(jsonString: string): ProjectImportAnalysis {
   try {
     const raw = JSON.parse(jsonString);
-    const report = validateAndRepairVNProject(raw);
-    if (report.valid || report.fixedProject) {
-      saveOrUpdateProject(report.fixedProject);
-    }
-    return report;
+    const migrated = migrateVNProject(raw);
+    const strictReport = validateProjectStrict(migrated.project);
+    const validationReport = validateAndRepairVNProject(migrated.project, {
+      repairBrokenChoiceTargets: false,
+    });
+    const repairDiff = computeProjectRepairDiff(raw, validationReport.fixedProject);
+    const existing = getProjectById(validationReport.fixedProject.id);
+
+    return {
+      parseOk: true,
+      strictReport,
+      validationReport,
+      repairDiff,
+      collisionDetected: Boolean(existing),
+      existingProjectTitle: existing?.title,
+      candidateProject: validationReport.fixedProject,
+    };
   } catch (err) {
     return {
+      parseOk: false,
+      syntaxError: `Erro de sintaxe JSON: ${(err as Error).message}`,
+      strictReport: null,
+      validationReport: null,
+      repairDiff: [],
+      collisionDetected: false,
+      candidateProject: null,
+    };
+  }
+}
+
+// Import JSON text or file
+export function importProjectFromJson(
+  jsonString: string,
+  options?: ImportProjectOptions
+): ImportProjectResult {
+  try {
+    const raw = JSON.parse(jsonString);
+    const migrated = migrateVNProject(raw);
+    const strictReport = validateProjectStrict(migrated.project);
+    const report = validateAndRepairVNProject(migrated.project, {
+      repairBrokenChoiceTargets: options?.repairBrokenChoiceTargets === true,
+    });
+    const repairDiff = computeProjectRepairDiff(raw, report.fixedProject);
+
+    const existing = getProjectById(report.fixedProject.id);
+    const collisionDetected = Boolean(existing);
+    const applySafeRepairs = options?.applySafeRepairs !== false;
+
+    let projectToSave: VNProject | null = applySafeRepairs
+      ? report.fixedProject
+      : strictReport.valid
+      ? (migrated.project as unknown as VNProject)
+      : null;
+
+    let importedAsCopy = false;
+    if (projectToSave && collisionDetected && options?.collisionStrategy === 'copy') {
+      const existingIds = new Set(getStoredProjects().map((p) => p.id));
+      let copyIdx = 1;
+      let copyId = `${projectToSave.id}_copy_${copyIdx}`;
+      while (existingIds.has(copyId)) {
+        copyIdx++;
+        copyId = `${projectToSave.id}_copy_${copyIdx}`;
+      }
+      projectToSave = {
+        ...JSON.parse(JSON.stringify(projectToSave)),
+        id: copyId,
+        title: `${projectToSave.title} (Cópia)`,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      };
+      importedAsCopy = true;
+    }
+
+    let storageResult: StorageOperationResult = { ok: false, error: 'Projeto não gravado devido a erros bloqueantes.' };
+    let saved = false;
+    const errors = [...report.errors];
+
+    if (projectToSave) {
+      storageResult = saveOrUpdateProject(projectToSave);
+      saved = storageResult.ok;
+      if (!storageResult.ok && storageResult.error) {
+        errors.push(storageResult.error);
+      }
+    }
+
+    return {
+      ...report,
+      valid: errors.length === 0 && (applySafeRepairs ? true : strictReport.valid),
+      errors,
+      fixedProject: projectToSave || report.fixedProject,
+      strictReport,
+      repairDiff,
+      collisionDetected,
+      existingProjectTitle: existing?.title,
+      importedAsCopy,
+      saved,
+      storageResult,
+    };
+  } catch (err) {
+    const syntaxMsg = `Erro de sintaxe JSON: ${(err as Error).message}`;
+    return {
       valid: false,
-      errors: [`Erro de sintaxe JSON: ${(err as Error).message}`],
+      errors: [syntaxMsg],
       warnings: [],
       fallbacksApplied: [],
       fixedProject: null as unknown as VNProject,
+      strictReport: null,
+      repairDiff: [],
+      collisionDetected: false,
+      importedAsCopy: false,
+      saved: false,
+      storageResult: { ok: false, error: syntaxMsg },
     };
   }
 }
@@ -157,7 +325,7 @@ export function getSaveSlots(projectId: string): VNSaveState[] {
   }
 }
 
-export function saveGameSlot(saveState: VNSaveState): void {
+export function saveGameSlot(saveState: VNSaveState): StorageOperationResult {
   try {
     const slots = getSaveSlots(saveState.projectId);
     const existingIdx = slots.findIndex((s) => s.slotNumber === saveState.slotNumber);
@@ -168,17 +336,20 @@ export function saveGameSlot(saveState: VNSaveState): void {
     }
     slots.sort((a, b) => a.slotNumber - b.slotNumber);
     localStorage.setItem(`${STORAGE_KEY_SAVE_SLOTS}${saveState.projectId}`, JSON.stringify(slots));
+    return { ok: true };
   } catch (err) {
     console.error('Erro ao salvar slot do jogo:', err);
+    return makeStorageError(err, 'Falha ao salvar o progresso do jogo');
   }
 }
 
-export function deleteSaveSlot(projectId: string, slotNumber: number): void {
+export function deleteSaveSlot(projectId: string, slotNumber: number): StorageOperationResult {
   try {
     const slots = getSaveSlots(projectId).filter((s) => s.slotNumber !== slotNumber);
     localStorage.setItem(`${STORAGE_KEY_SAVE_SLOTS}${projectId}`, JSON.stringify(slots));
-  } catch {
-    // ignore
+    return { ok: true };
+  } catch (err) {
+    return makeStorageError(err, 'Falha ao apagar slot salvo');
   }
 }
 
@@ -193,19 +364,18 @@ export function getUnlockedEndings(projectId: string): string[] {
   }
 }
 
-export function recordUnlockedEnding(projectId: string, endingId: string): void {
+export function recordUnlockedEnding(projectId: string, endingId: string): StorageOperationResult {
   try {
     const current = getUnlockedEndings(projectId);
     if (!current.includes(endingId)) {
       current.push(endingId);
       localStorage.setItem(`${STORAGE_KEY_UNLOCKED_ENDINGS}${projectId}`, JSON.stringify(current));
     }
-  } catch {
-    // ignore
+    return { ok: true };
+  } catch (err) {
+    return makeStorageError(err, 'Falha ao registrar final desbloqueado');
   }
 }
-
-const STORAGE_KEY_UNLOCKED_CGS = 'vn_studio_unlocked_cgs_';
 
 // Unlocked CG Gallery
 export function getUnlockedCGs(projectId: string): string[] {
@@ -218,14 +388,25 @@ export function getUnlockedCGs(projectId: string): string[] {
   }
 }
 
-export function recordUnlockedCG(projectId: string, sceneId: string): void {
+export function recordUnlockedCG(projectId: string, sceneId: string): StorageOperationResult {
   try {
     const current = getUnlockedCGs(projectId);
     if (!current.includes(sceneId)) {
       current.push(sceneId);
       localStorage.setItem(`${STORAGE_KEY_UNLOCKED_CGS}${projectId}`, JSON.stringify(current));
     }
-  } catch {
-    // ignore
+    return { ok: true };
+  } catch (err) {
+    return makeStorageError(err, 'Falha ao registrar CG desbloqueada');
+  }
+}
+
+export function clearUnlockedGalleries(projectId: string): StorageOperationResult {
+  try {
+    localStorage.removeItem(`${STORAGE_KEY_UNLOCKED_ENDINGS}${projectId}`);
+    localStorage.removeItem(`${STORAGE_KEY_UNLOCKED_CGS}${projectId}`);
+    return { ok: true };
+  } catch (err) {
+    return makeStorageError(err, 'Falha ao limpar galerias do projeto');
   }
 }

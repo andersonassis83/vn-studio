@@ -75,7 +75,16 @@ export interface ModularExportPackage {
 
 export interface ModularPreviewEntry {
   key: string;
-  kind: 'scene' | 'character' | 'choice_group' | 'variable' | 'item' | 'recipe' | 'asset' | 'ending';
+  kind:
+    | 'scene'
+    | 'character'
+    | 'choice_group'
+    | 'variable'
+    | 'ending_condition'
+    | 'item'
+    | 'recipe'
+    | 'asset'
+    | 'ending';
   id: string;
   label: string;
   summary: string;
@@ -83,6 +92,13 @@ export interface ModularPreviewEntry {
   conflictDetail?: string;
   referenceWarnings: string[];
   payload: unknown;
+}
+
+export interface ModularDependencyIssue {
+  entryKey: string;
+  entryLabel: string;
+  severity: 'error' | 'warning';
+  message: string;
 }
 
 export interface ModularImportPreview {
@@ -243,6 +259,14 @@ export function previewModularImport(
     : ({
         scenes: parsedObj.scenes as VNScene[] | undefined,
         variables: parsedObj.variables as VNVariable[] | undefined,
+        endingConditions: Array.isArray(parsedObj.endings)
+          ? (parsedObj.endings as VNEnding[])
+              .filter((e) => e?.id && Array.isArray(e.requiredConditions) && e.requiredConditions.length > 0)
+              .map((e) => ({
+                endingId: e.id,
+                requiredConditions: e.requiredConditions,
+              }))
+          : undefined,
         items: parsedObj.items as VNInventoryItem[] | undefined,
         itemRecipes: parsedObj.itemRecipes as VNItemRecipe[] | undefined,
         endings: parsedObj.endings as VNEnding[] | undefined,
@@ -354,6 +378,7 @@ export function previewModularImport(
     });
   } else if (moduleType === 'variables') {
     const vars = Array.isArray(dataObj.variables) ? dataObj.variables : [];
+    const importedVarKeys = new Set(vars.map((v) => v?.key).filter(Boolean));
     vars.forEach((v) => {
       if (!v?.key) return;
       const conflict = existingVarKeys.has(v.key);
@@ -367,6 +392,37 @@ export function previewModularImport(
         conflictDetail: conflict ? `Variável com chave "${v.key}" já existe no projeto` : undefined,
         referenceWarnings: [],
         payload: v,
+      });
+    });
+
+    const endConds = Array.isArray(dataObj.endingConditions) ? dataObj.endingConditions : [];
+    endConds.forEach((ec) => {
+      if (!ec?.endingId) return;
+      const targetEnding = (targetProject.endings || []).find((e) => e.id === ec.endingId);
+      const warnings: string[] = [];
+      if (!targetEnding) {
+        warnings.push(`Final destino "${ec.endingId}" não existe no projeto atual.`);
+      }
+      (ec.requiredConditions || []).forEach((cond) => {
+        if (!existingVarKeys.has(cond.variableKey) && !importedVarKeys.has(cond.variableKey)) {
+          warnings.push(`Condição referencia variável inexistente "${cond.variableKey}".`);
+        }
+      });
+      const hasExistingConds = Boolean(
+        targetEnding && Array.isArray(targetEnding.requiredConditions) && targetEnding.requiredConditions.length > 0
+      );
+      entries.push({
+        key: `ending_cond:${ec.endingId}`,
+        kind: 'ending_condition',
+        id: ec.endingId,
+        label: `Condições do Final "${targetEnding?.title || ec.endingId}"`,
+        summary: `${(ec.requiredConditions || []).length} regra(s) de desbloqueio`,
+        action: hasExistingConds ? 'conflict' : 'add',
+        conflictDetail: hasExistingConds
+          ? `O final "${ec.endingId}" já possui condições configuradas`
+          : undefined,
+        referenceWarnings: warnings,
+        payload: ec,
       });
     });
   } else if (moduleType === 'inventory') {
@@ -475,6 +531,175 @@ export function previewModularImport(
 }
 
 /**
+ * Validates dependencies exclusively over the effective post-selection set
+ * (existing project entities + non-skipped selected entries from the preview).
+ */
+export function validateModularSelectionDependencies(
+  targetProject: VNProject,
+  preview: ModularImportPreview,
+  selectedKeys: string[],
+  conflictStrategy: ConflictResolutionStrategy
+): ModularDependencyIssue[] {
+  const issues: ModularDependencyIssue[] = [];
+  if (!preview.valid) return issues;
+
+  const selectedSet = new Set(selectedKeys);
+  const effectiveSceneIds = new Set((targetProject.scenes || []).map((s) => s.id));
+  const effectiveVarKeys = new Set((targetProject.variables || []).map((v) => v.key));
+  const effectiveItemIds = new Set((targetProject.items || []).map((i) => i.id));
+  const effectiveEndingIds = new Set((targetProject.endings || []).map((e) => e.id));
+
+  preview.entries.forEach((entry) => {
+    if (!selectedSet.has(entry.key)) return;
+    if (entry.action === 'conflict' && conflictStrategy === 'skip') return;
+
+    if (entry.kind === 'scene') effectiveSceneIds.add(entry.id);
+    if (entry.kind === 'variable') effectiveVarKeys.add(entry.id);
+    if (entry.kind === 'item') effectiveItemIds.add(entry.id);
+    if (entry.kind === 'ending') effectiveEndingIds.add(entry.id);
+  });
+
+  preview.entries.forEach((entry) => {
+    if (!selectedSet.has(entry.key)) return;
+    if (entry.action === 'conflict' && conflictStrategy === 'skip') return;
+
+    if (entry.kind === 'scene') {
+      const sc = entry.payload as VNScene;
+      if (sc.nextSceneId && !effectiveSceneIds.has(sc.nextSceneId)) {
+        issues.push({
+          entryKey: entry.key,
+          entryLabel: entry.label,
+          severity: 'error',
+          message: `nextSceneId referencia cena ausente/não selecionada "${sc.nextSceneId}".`,
+        });
+      }
+      (sc.choices || []).forEach((ch) => {
+        if (ch.targetSceneId && !effectiveSceneIds.has(ch.targetSceneId)) {
+          issues.push({
+            entryKey: entry.key,
+            entryLabel: entry.label,
+            severity: 'error',
+            message: `Escolha "${ch.text}" aponta para cena ausente/não selecionada "${ch.targetSceneId}".`,
+          });
+        }
+        if (ch.requiredItemId && !effectiveItemIds.has(ch.requiredItemId)) {
+          issues.push({
+            entryKey: entry.key,
+            entryLabel: entry.label,
+            severity: 'warning',
+            message: `Escolha "${ch.text}" exige item ausente "${ch.requiredItemId}".`,
+          });
+        }
+      });
+      (sc.hotspots || []).forEach((hp) => {
+        if (hp.targetSceneId && !effectiveSceneIds.has(hp.targetSceneId)) {
+          issues.push({
+            entryKey: entry.key,
+            entryLabel: entry.label,
+            severity: 'error',
+            message: `Hotspot "${hp.title}" aponta para cena ausente/não selecionada "${hp.targetSceneId}".`,
+          });
+        }
+        if (hp.itemRewardId && !effectiveItemIds.has(hp.itemRewardId)) {
+          issues.push({
+            entryKey: entry.key,
+            entryLabel: entry.label,
+            severity: 'warning',
+            message: `Hotspot "${hp.title}" concede item ausente "${hp.itemRewardId}".`,
+          });
+        }
+      });
+      if (sc.isEnding && sc.endingId && !effectiveEndingIds.has(sc.endingId)) {
+        issues.push({
+          entryKey: entry.key,
+          entryLabel: entry.label,
+          severity: 'warning',
+          message: `Cena final aponta para endingId "${sc.endingId}" ausente no projeto.`,
+        });
+      }
+    } else if (entry.kind === 'choice_group') {
+      const grp = entry.payload as NonNullable<ModularExportPackage['data']['choicesByScene']>[number];
+      if (!effectiveSceneIds.has(grp.sceneId)) {
+        issues.push({
+          entryKey: entry.key,
+          entryLabel: entry.label,
+          severity: 'error',
+          message: `Cena destino "${grp.sceneId}" não existe no projeto atual.`,
+        });
+      }
+      (grp.choices || []).forEach((ch) => {
+        if (ch.targetSceneId && !effectiveSceneIds.has(ch.targetSceneId)) {
+          issues.push({
+            entryKey: entry.key,
+            entryLabel: entry.label,
+            severity: 'error',
+            message: `Escolha "${ch.text}" aponta para cena ausente "${ch.targetSceneId}".`,
+          });
+        }
+      });
+    } else if (entry.kind === 'recipe') {
+      const rec = entry.payload as VNItemRecipe;
+      [rec.itemAId, rec.itemBId, rec.resultItemId].forEach((itemId) => {
+        if (!effectiveItemIds.has(itemId)) {
+          issues.push({
+            entryKey: entry.key,
+            entryLabel: entry.label,
+            severity: 'error',
+            message: `Receita referencia item ausente ou desmarcado "${itemId}".`,
+          });
+        }
+      });
+    } else if (entry.kind === 'ending_condition') {
+      const ec = entry.payload as { endingId: string; requiredConditions?: VNVariableCondition[] };
+      if (!effectiveEndingIds.has(ec.endingId)) {
+        issues.push({
+          entryKey: entry.key,
+          entryLabel: entry.label,
+          severity: 'error',
+          message: `Final "${ec.endingId}" não existe no projeto atual.`,
+        });
+      }
+      (ec.requiredConditions || []).forEach((cond) => {
+        if (!effectiveVarKeys.has(cond.variableKey)) {
+          issues.push({
+            entryKey: entry.key,
+            entryLabel: entry.label,
+            severity: 'warning',
+            message: `Condição utiliza variável ausente ou desmarcada "${cond.variableKey}".`,
+          });
+        }
+      });
+    } else if (entry.kind === 'ending') {
+      const end = entry.payload as VNEnding;
+      (end.requiredConditions || []).forEach((cond) => {
+        if (!effectiveVarKeys.has(cond.variableKey)) {
+          issues.push({
+            entryKey: entry.key,
+            entryLabel: entry.label,
+            severity: 'warning',
+            message: `Final utiliza variável ausente "${cond.variableKey}".`,
+          });
+        }
+      });
+    } else if (entry.kind === 'character') {
+      const ch = entry.payload as NonNullable<ModularExportPackage['data']['characters']>[number];
+      (ch.stageAppearances || []).forEach((st) => {
+        if (!effectiveSceneIds.has(st.sceneId)) {
+          issues.push({
+            entryKey: entry.key,
+            entryLabel: entry.label,
+            severity: 'warning',
+            message: `Aparição em palco referencia cena ausente "${st.sceneId}".`,
+          });
+        }
+      });
+    }
+  });
+
+  return issues;
+}
+
+/**
  * Applies ONLY the user-selected entries from a ModularImportPreview,
  * preserving IDs/references and respecting conflictResolutionStrategy without touching unselected items.
  */
@@ -504,16 +729,56 @@ export function applyModularImport(
     return candidate;
   };
 
-  // First pass for scenes if rename is chosen, so internal references between imported scenes stay consistent
-  if (preview.moduleType === 'scenes' && conflictStrategy === 'rename') {
+  // Pre-pass: reserve renamed IDs before applying dependents so internal cross-references stay intact
+  if (conflictStrategy === 'rename') {
     const existingSceneIds = new Set(nextProject.scenes.map((s) => s.id));
+    const existingVarKeys = new Set(nextProject.variables.map((v) => v.key));
+    const existingItemIds = new Set((nextProject.items || []).map((i) => i.id));
+    const existingEndingIds = new Set(nextProject.endings.map((e) => e.id));
+    const existingCharIds = new Set(nextLib.characters.map((c) => c.id));
+
     preview.entries.forEach((entry) => {
       if (!selectedSet.has(entry.key) || entry.action !== 'conflict') return;
-      const newId = uniqueId(entry.id, existingSceneIds);
-      existingSceneIds.add(newId);
-      renamedMap[entry.id] = newId;
+      if (entry.kind === 'scene') {
+        const newId = uniqueId(entry.id, existingSceneIds);
+        existingSceneIds.add(newId);
+        renamedMap[entry.id] = newId;
+      } else if (entry.kind === 'variable') {
+        const newKey = uniqueId(entry.id, existingVarKeys);
+        existingVarKeys.add(newKey);
+        renamedMap[entry.id] = newKey;
+      } else if (entry.kind === 'item') {
+        const newId = uniqueId(entry.id, existingItemIds);
+        existingItemIds.add(newId);
+        renamedMap[entry.id] = newId;
+      } else if (entry.kind === 'ending') {
+        const newId = uniqueId(entry.id, existingEndingIds);
+        existingEndingIds.add(newId);
+        renamedMap[entry.id] = newId;
+      } else if (entry.kind === 'character') {
+        const newId = uniqueId(entry.id, existingCharIds);
+        existingCharIds.add(newId);
+        renamedMap[entry.id] = newId;
+      }
     });
   }
+
+  const remapVarRecord = (rec?: Record<string, number>): Record<string, number> | undefined => {
+    if (!rec) return rec;
+    const out: Record<string, number> = {};
+    Object.entries(rec).forEach(([k, val]) => {
+      out[renamedMap[k] || k] = val;
+    });
+    return out;
+  };
+
+  const remapConditions = (conds?: VNVariableCondition[]): VNVariableCondition[] | undefined => {
+    if (!conds) return conds;
+    return conds.map((c) => ({
+      ...c,
+      variableKey: renamedMap[c.variableKey] || c.variableKey,
+    }));
+  };
 
   preview.entries.forEach((entry) => {
     if (!selectedSet.has(entry.key)) {
@@ -523,17 +788,42 @@ export function applyModularImport(
 
     if (entry.kind === 'scene') {
       const scene = JSON.parse(JSON.stringify(entry.payload)) as VNScene;
-      // Rewrite references if any imported scenes were renamed
       if (Object.keys(renamedMap).length > 0) {
         if (renamedMap[scene.id]) scene.id = renamedMap[scene.id];
         if (scene.nextSceneId && renamedMap[scene.nextSceneId]) {
           scene.nextSceneId = renamedMap[scene.nextSceneId];
         }
+        if (scene.endingId && renamedMap[scene.endingId]) {
+          scene.endingId = renamedMap[scene.endingId];
+        }
+        (scene.dialogues || []).forEach((d) => {
+          if (d.itemRewardId && renamedMap[d.itemRewardId]) {
+            d.itemRewardId = renamedMap[d.itemRewardId];
+          }
+          if (d.requiredItemId && renamedMap[d.requiredItemId]) {
+            d.requiredItemId = renamedMap[d.requiredItemId];
+          }
+          if (d.condition && renamedMap[d.condition.variableKey]) {
+            d.condition.variableKey = renamedMap[d.condition.variableKey];
+          }
+          d.variableEffects = remapVarRecord(d.variableEffects);
+        });
         (scene.choices || []).forEach((c) => {
           if (renamedMap[c.targetSceneId]) c.targetSceneId = renamedMap[c.targetSceneId];
+          if (c.requiredItemId && renamedMap[c.requiredItemId]) c.requiredItemId = renamedMap[c.requiredItemId];
+          if (c.condition && renamedMap[c.condition.variableKey]) {
+            c.condition.variableKey = renamedMap[c.condition.variableKey];
+          }
+          c.conditions = remapConditions(c.conditions);
+          c.variableEffects = remapVarRecord(c.variableEffects) || {};
+          c.itemRewards = c.itemRewards?.map((id) => renamedMap[id] || id);
+          c.itemRemovals = c.itemRemovals?.map((id) => renamedMap[id] || id);
         });
         (scene.hotspots || []).forEach((h) => {
           if (h.targetSceneId && renamedMap[h.targetSceneId]) h.targetSceneId = renamedMap[h.targetSceneId];
+          if (h.itemRewardId && renamedMap[h.itemRewardId]) h.itemRewardId = renamedMap[h.itemRewardId];
+          if (h.requiredItemId && renamedMap[h.requiredItemId]) h.requiredItemId = renamedMap[h.requiredItemId];
+          h.variableEffects = remapVarRecord(h.variableEffects);
         });
       }
 
@@ -548,7 +838,6 @@ export function applyModularImport(
           appliedCount++;
           return;
         }
-        // rename already updated scene.id above
         nextProject.scenes.push(scene);
         appliedCount++;
       } else {
@@ -566,12 +855,10 @@ export function applyModularImport(
         return;
       }
 
-      let finalId = charData.characterId;
-      if (existingIdx >= 0 && conflictStrategy === 'rename') {
-        const existingSet = new Set(nextLib.characters.map((c) => c.id));
-        finalId = uniqueId(charData.characterId, existingSet);
-        renamedMap[charData.characterId] = finalId;
-      }
+      const finalId =
+        existingIdx >= 0 && conflictStrategy === 'rename'
+          ? renamedMap[charData.characterId] || charData.characterId
+          : charData.characterId;
 
       const assetChar: AssetCharacter = {
         id: finalId,
@@ -594,7 +881,8 @@ export function applyModularImport(
 
       // Apply stageAppearances only into matching scenes without wiping other characters
       (charData.stageAppearances || []).forEach((app) => {
-        const sc = nextProject.scenes.find((s) => s.id === app.sceneId);
+        const targetSceneId = renamedMap[app.sceneId] || app.sceneId;
+        const sc = nextProject.scenes.find((s) => s.id === targetSceneId);
         if (!sc) return;
         sc.charactersOnStage = sc.charactersOnStage || [];
         const stCopy = { ...app.character, characterId: finalId };
@@ -610,7 +898,8 @@ export function applyModularImport(
       const grp = JSON.parse(JSON.stringify(entry.payload)) as NonNullable<
         ModularExportPackage['data']['choicesByScene']
       >[number];
-      const targetScene = nextProject.scenes.find((s) => s.id === grp.sceneId);
+      const resolvedSceneId = renamedMap[grp.sceneId] || grp.sceneId;
+      const targetScene = nextProject.scenes.find((s) => s.id === resolvedSceneId);
       if (!targetScene) {
         skippedCount++;
         return;
@@ -619,13 +908,24 @@ export function applyModularImport(
         skippedCount++;
         return;
       }
+      const remappedChoices = (grp.choices || []).map((c) => ({
+        ...c,
+        targetSceneId: renamedMap[c.targetSceneId] || c.targetSceneId,
+        requiredItemId: c.requiredItemId ? renamedMap[c.requiredItemId] || c.requiredItemId : c.requiredItemId,
+        conditions: remapConditions(c.conditions),
+        condition: c.condition
+          ? { ...c.condition, variableKey: renamedMap[c.condition.variableKey] || c.condition.variableKey }
+          : undefined,
+        variableEffects: remapVarRecord(c.variableEffects) || {},
+      }));
       if (conflictStrategy === 'overwrite') {
-        targetScene.choices = grp.choices || [];
-        if (grp.nextSceneId !== undefined) targetScene.nextSceneId = grp.nextSceneId;
+        targetScene.choices = remappedChoices;
+        if (grp.nextSceneId !== undefined) {
+          targetScene.nextSceneId = renamedMap[grp.nextSceneId] || grp.nextSceneId;
+        }
       } else {
-        // Merge/append choices preserving IDs unless conflicting
         const existingChoiceIds = new Set((targetScene.choices || []).map((c) => c.id));
-        const appended = (grp.choices || []).map((c) => {
+        const appended = remappedChoices.map((c) => {
           if (!existingChoiceIds.has(c.id)) return c;
           const newCid = uniqueId(c.id, existingChoiceIds);
           existingChoiceIds.add(newCid);
@@ -646,13 +946,40 @@ export function applyModularImport(
         if (conflictStrategy === 'overwrite') {
           nextProject.variables[idx] = v;
         } else {
-          const existingKeys = new Set(nextProject.variables.map((pv) => pv.key));
-          const newKey = uniqueId(v.key, existingKeys);
-          renamedMap[v.key] = newKey;
+          const newKey = renamedMap[v.key] || v.key;
           nextProject.variables.push({ ...v, id: `var_${newKey}`, key: newKey });
         }
       } else {
         nextProject.variables.push(v);
+      }
+      appliedCount++;
+    } else if (entry.kind === 'ending_condition') {
+      const ec = JSON.parse(JSON.stringify(entry.payload)) as {
+        endingId: string;
+        requiredConditions?: VNVariableCondition[];
+      };
+      const targetEndingId = renamedMap[ec.endingId] || ec.endingId;
+      const targetEnding = nextProject.endings.find((e) => e.id === targetEndingId);
+      if (!targetEnding) {
+        skippedCount++;
+        return;
+      }
+      const hasExisting = Boolean(
+        Array.isArray(targetEnding.requiredConditions) && targetEnding.requiredConditions.length > 0
+      );
+      if (hasExisting && conflictStrategy === 'skip') {
+        skippedCount++;
+        return;
+      }
+      const nextConditions = remapConditions(ec.requiredConditions) || [];
+      if (conflictStrategy === 'overwrite' || !hasExisting) {
+        targetEnding.requiredConditions = nextConditions;
+      } else {
+        // Rename/merge without discarding existing conditions
+        targetEnding.requiredConditions = [
+          ...(targetEnding.requiredConditions || []),
+          ...nextConditions,
+        ];
       }
       appliedCount++;
     } else if (entry.kind === 'item') {
@@ -667,9 +994,7 @@ export function applyModularImport(
         if (conflictStrategy === 'overwrite') {
           nextProject.items[idx] = it;
         } else {
-          const existingIds = new Set(nextProject.items.map((pi) => pi.id));
-          const newId = uniqueId(it.id, existingIds);
-          renamedMap[it.id] = newId;
+          const newId = renamedMap[it.id] || it.id;
           nextProject.items.push({ ...it, id: newId });
         }
       } else {
@@ -677,7 +1002,13 @@ export function applyModularImport(
       }
       appliedCount++;
     } else if (entry.kind === 'recipe') {
-      const rec = JSON.parse(JSON.stringify(entry.payload)) as VNItemRecipe;
+      const rawRec = JSON.parse(JSON.stringify(entry.payload)) as VNItemRecipe;
+      const rec: VNItemRecipe = {
+        ...rawRec,
+        itemAId: renamedMap[rawRec.itemAId] || rawRec.itemAId,
+        itemBId: renamedMap[rawRec.itemBId] || rawRec.itemBId,
+        resultItemId: renamedMap[rawRec.resultItemId] || rawRec.resultItemId,
+      };
       nextProject.itemRecipes = nextProject.itemRecipes || [];
       const idx = nextProject.itemRecipes.findIndex((pr) => pr.id === rec.id);
       if (idx >= 0) {
@@ -724,6 +1055,7 @@ export function applyModularImport(
       appliedCount++;
     } else if (entry.kind === 'ending') {
       const end = JSON.parse(JSON.stringify(entry.payload)) as VNEnding;
+      end.requiredConditions = remapConditions(end.requiredConditions);
       const idx = nextProject.endings.findIndex((e) => e.id === end.id);
       if (idx >= 0) {
         if (conflictStrategy === 'skip') {
@@ -733,9 +1065,7 @@ export function applyModularImport(
         if (conflictStrategy === 'overwrite') {
           nextProject.endings[idx] = end;
         } else {
-          const existingIds = new Set(nextProject.endings.map((e) => e.id));
-          const newId = uniqueId(end.id, existingIds);
-          renamedMap[end.id] = newId;
+          const newId = renamedMap[end.id] || end.id;
           nextProject.endings.push({ ...end, id: newId });
         }
       } else {

@@ -32,6 +32,27 @@ import {
 } from '../src/utils/templateManager';
 import { BUILT_IN_MECHANIC_TEMPLATES } from '../src/data/mechanicTemplates';
 import { simulateProjectRoutes } from '../src/utils/routeSimulator';
+import { validateAgainstJsonSchema2020_12 } from '../src/utils/projectValidator';
+import {
+  computeProjectRepairDiff,
+  validateAndRepairVNProject,
+} from '../src/utils/fallbackRegistry';
+import {
+  analyzeProjectImportJson,
+  importProjectFromJson,
+} from '../src/utils/storage';
+import {
+  validateModularSelectionDependencies,
+} from '../src/utils/modularIo';
+import {
+  evaluateVariableCondition,
+  resolveEndingForScene,
+} from '../src/utils/storyUtils';
+import {
+  auditProjectPortability,
+  generateStandaloneGameHtml,
+  safeSerializeJsonForHtmlScript,
+} from '../src/utils/gameExporter';
 
 test('1. Schema migration upgrades legacy unversioned projects without altering narrative logic', () => {
   const legacyRaw = {
@@ -342,3 +363,319 @@ test('7. Headless Route Simulator verifies ending reachability, crafting unlocks
   assert.equal(softLockSim.metrics.softLocksCount, 1);
   assert.equal(softLockSim.unreachableEndings.length, softLockProj.endings.length);
 });
+
+test('8. Draft 2020-12 schema validates template, all 7 Story SDK examples, samples, and safely rejects malformed inputs', () => {
+  const files = buildStorySdkFiles();
+  const schemaObj = JSON.parse(files['project.schema.json']);
+
+  const allProjects: Array<[string, unknown]> = [
+    ['project.template.json', generateProjectTemplate()],
+    ['SAMPLE_PROJECT_VESPER', SAMPLE_PROJECT_VESPER],
+    ['SAMPLE_PROJECT_CAFE', SAMPLE_PROJECT_CAFE],
+    ...(Object.keys(files) as Array<keyof typeof files>)
+      .filter((k) => k.startsWith('examples/'))
+      .map((k): [string, unknown] => [k, JSON.parse(files[k])]),
+  ];
+
+  for (const [label, proj] of allProjects) {
+    const schemaIssues = validateAgainstJsonSchema2020_12(proj, schemaObj);
+    assert.equal(
+      schemaIssues.length,
+      0,
+      `${label} falhou no JSON Schema Draft 2020-12: ${JSON.stringify(schemaIssues)}`
+    );
+  }
+
+  // Malformed inputs must never throw exceptions
+  assert.equal(validateProjectStrict(null).valid, false);
+  assert.equal(validateProjectStrict('not-an-object').valid, false);
+  assert.equal(
+    validateProjectStrict({ scenes: [null, { dialogues: 'bad', choices: 123 }] }).valid,
+    false
+  );
+
+  // Nested schema catches invalid variableEffects non-number, wrong schemaVersion, and unknown enum
+  const badNested = JSON.parse(JSON.stringify(generateProjectTemplate()));
+  badNested.schemaVersion = 999;
+  badNested.scenes[0].dialogueMode = 'invalid_mode';
+  badNested.scenes[0].choices[0].variableEffects = { coragem: 'nan_string' };
+  const nestedIssues = validateAgainstJsonSchema2020_12(badNested, schemaObj);
+  assert.ok(nestedIssues.length >= 2);
+  const strictBad = validateProjectStrict(badNested);
+  assert.equal(strictBad.valid, false);
+  assert.ok(strictBad.issues.some((i) => i.category === 'schema'));
+});
+
+test('9. Validation/Repair separation computes explicit diffs, preserves broken choice targets by default, and supports copy & quota errors on import', () => {
+  const brokenRaw = JSON.parse(JSON.stringify(generateProjectTemplate()));
+  brokenRaw.scenes[0].background = '';
+  brokenRaw.scenes[0].choices[0].targetSceneId = 'destino_inexistente';
+
+  // Default validateAndRepairVNProject must NOT rewrite broken choice target
+  const noRedirectReport = validateAndRepairVNProject(brokenRaw);
+  assert.equal(
+    noRedirectReport.fixedProject.scenes[0].choices[0].targetSceneId,
+    'destino_inexistente'
+  );
+  assert.ok(noRedirectReport.errors.length > 0);
+
+  // Explicit opt-in redirects target and produces diff
+  const optInReport = validateAndRepairVNProject(brokenRaw, { repairBrokenChoiceTargets: true });
+  assert.notEqual(
+    optInReport.fixedProject.scenes[0].choices[0].targetSceneId,
+    'destino_inexistente'
+  );
+  const diffs = computeProjectRepairDiff(brokenRaw, optInReport.fixedProject);
+  assert.ok(diffs.length > 0);
+
+  // Mock localStorage to verify collision copy strategy and QuotaExceededError propagation
+  const prevDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const store = new Map<string, string>();
+  let simulateQuotaError = false;
+
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        if (simulateQuotaError) {
+          const err = new Error('Quota exceeded');
+          err.name = 'QuotaExceededError';
+          throw err;
+        }
+        store.set(k, v);
+      },
+      removeItem: (k: string) => store.delete(k),
+    },
+  });
+
+  try {
+    const validSample = generateProjectTemplate();
+    validSample.id = 'proj_colisao_teste';
+    const jsonText = JSON.stringify(validSample);
+
+    const firstImport = importProjectFromJson(jsonText);
+    assert.equal(firstImport.saved, true);
+    assert.equal(firstImport.collisionDetected, false);
+
+    // Second import detects collision
+    const analysis = analyzeProjectImportJson(jsonText);
+    assert.equal(analysis.parseOk, true);
+    assert.equal(analysis.collisionDetected, true);
+
+    const copyImport = importProjectFromJson(jsonText, { collisionStrategy: 'copy' });
+    assert.equal(copyImport.saved, true);
+    assert.equal(copyImport.importedAsCopy, true);
+    assert.notEqual(copyImport.fixedProject.id, validSample.id);
+
+    // Quota exceeded must fail loudly with storageResult.ok === false
+    simulateQuotaError = true;
+    const quotaFail = importProjectFromJson(jsonText, { collisionStrategy: 'copy' });
+    assert.equal(quotaFail.saved, false);
+    assert.equal(quotaFail.storageResult.ok, false);
+    assert.equal(quotaFail.storageResult.quotaExceeded, true);
+  } finally {
+    if (prevDescriptor) {
+      Object.defineProperty(globalThis, 'localStorage', prevDescriptor);
+    } else {
+      delete (globalThis as Record<string, unknown>).localStorage;
+    }
+  }
+});
+
+test('10. Modular I/O handles endingConditions, validates effective selection dependencies only, and propagates renames across references', () => {
+  const lib = createDefaultAssetLibrary();
+
+  // 10a. endingConditions round-trip in 'variables' module
+  const sourceCondEnd = JSON.parse(buildStorySdkFiles()['examples/conditional-endings.example.json']) as VNProject;
+  const targetEmptyCond = generateProjectTemplate();
+  targetEmptyCond.endings = [
+    { id: 'end_karma_bom', title: 'Guardião', type: 'true', description: 'Sem regras ainda' },
+  ];
+  const varsPkg = buildModularExportPackage(sourceCondEnd, 'variables', lib);
+  const varsPreview = previewModularImport(targetEmptyCond, varsPkg, 'variables', lib);
+  const endCondEntry = varsPreview.entries.find((e) => e.kind === 'ending_condition' && e.id === 'end_karma_bom');
+  assert.ok(endCondEntry, 'Deve listar ending_condition no preview');
+  const appliedVars = applyModularImport(
+    targetEmptyCond,
+    varsPreview,
+    varsPreview.entries.map((e) => e.key),
+    'overwrite',
+    lib
+  );
+  assert.ok(
+    (appliedVars.updatedProject.endings[0].requiredConditions || []).length > 0,
+    'ending_condition deve ser aplicada ao final alvo'
+  );
+
+  // 10b. Effective post-selection dependency check flags recipe missing unselected item
+  const invSrc = JSON.parse(buildStorySdkFiles()['examples/inventory-crafting.example.json']) as VNProject;
+  const invPkg = buildModularExportPackage(invSrc, 'inventory', lib);
+  const blankTarget = generateProjectTemplate();
+  const invPreview = previewModularImport(blankTarget, invPkg, 'inventory', lib);
+  const recipeOnlyKey = invPreview.entries.find((e) => e.kind === 'recipe')!.key;
+  const missingItemIssues = validateModularSelectionDependencies(
+    blankTarget,
+    invPreview,
+    [recipeOnlyKey],
+    'skip'
+  );
+  assert.ok(
+    missingItemIssues.some((iss) => iss.severity === 'error'),
+    'Deve alertar erro quando receita é selecionada sem seus itens'
+  );
+
+  // When both ingredients and result items are selected too, zero dependency errors
+  const allInvKeys = invPreview.entries.map((e) => e.key);
+  const okIssues = validateModularSelectionDependencies(blankTarget, invPreview, allInvKeys, 'skip');
+  assert.equal(okIssues.filter((i) => i.severity === 'error').length, 0);
+
+  // 10c. Rename propagation across scenes/choices/variables/items/recipes
+  const renameTarget = generateProjectTemplate();
+  const clashPkg = buildModularExportPackage(generateProjectTemplate(), 'scenes', lib);
+  const clashPreview = previewModularImport(renameTarget, clashPkg, 'scenes', lib);
+  const clashKeys = clashPreview.entries.map((e) => e.key);
+  const renamedRes = applyModularImport(renameTarget, clashPreview, clashKeys, 'rename', lib);
+  const newInitId = renamedRes.renamedMap['cena_inicial'];
+  const newFinalId = renamedRes.renamedMap['cena_final'];
+  assert.ok(newInitId && newFinalId);
+  const renamedScene = renamedRes.updatedProject.scenes.find((s) => s.id === newInitId);
+  assert.equal(
+    renamedScene?.choices[0].targetSceneId,
+    newFinalId,
+    'Escolha na cena renomeada deve apontar para o novo ID renomeado da cena destino'
+  );
+});
+
+test('11. Simulator avoids dialogue replay on PAC self-loops, honors showInventoryFooter, keeps optional crafting, and resolves endings at maxDepth', () => {
+  // 11a. PAC self-loop must NOT replay entry dialogue variableEffects on re-explore
+  const pacLoopProj: VNProject = {
+    ...generateProjectTemplate(),
+    variables: [
+      { id: 'v_pts', key: 'pts', name: 'Pontos', initialValue: 0, visibleToPlayer: true },
+    ],
+    items: [
+      { id: 'item_a', name: 'Item A', description: 'A', icon: 'Key', category: 'tool', usable: true, consumeOnUse: true, variableEffectsOnUse: { pts: 10 } },
+    ],
+    scenes: [
+      {
+        id: 'pac_entry',
+        title: 'Sala PAC',
+        mode: 'point_and_click',
+        background: 'mansion',
+        dialogues: [
+          { id: 'd1', speaker: 'Narrador', text: 'Entrada única', variableEffects: { pts: 1 } },
+        ],
+        hotspots: [
+          { id: 'h_get', title: 'Pegar A', x: 30, y: 40, actionType: 'collect_item', itemRewardId: 'item_a', consumedOnce: true },
+          { id: 'h_inspect', title: 'Só Olhar', x: 50, y: 40, actionType: 'inspect_dialogue', customDialogueText: 'Nada muda' },
+        ],
+        choices: [
+          {
+            id: 'c_need_11',
+            text: 'Exigir pts == 11 (1 entrada + 10 uso)',
+            targetSceneId: 'pac_win',
+            condition: { variableKey: 'pts', operator: '==', value: 11 },
+          },
+        ],
+      },
+      {
+        id: 'pac_win',
+        title: 'Vitoria',
+        background: 'mansion',
+        dialogues: [{ id: 'd2', speaker: 'Narrador', text: 'Fim' }],
+        choices: [],
+        isEnding: true,
+        endingId: 'final_1',
+      },
+    ],
+  };
+
+  const pacSim = simulateProjectRoutes(pacLoopProj);
+  assert.equal(pacSim.metrics.reachableEndingsCount, 1);
+  // Final pts must be exactly 11 (entry counted once + use_item +10), never replayed into 12+
+  assert.equal(pacSim.reachableEndings[0].finalVariables.pts, 11);
+
+  // If showInventoryFooter is false, player cannot use_item to get pts == 11 -> ending becomes unreachable & triggers soft-lock!
+  const hiddenFooterProj = JSON.parse(JSON.stringify(pacLoopProj)) as VNProject;
+  hiddenFooterProj.settings.showInventoryFooter = false;
+  const hiddenSim = simulateProjectRoutes(hiddenFooterProj);
+  assert.equal(hiddenSim.metrics.reachableEndingsCount, 0);
+  assert.ok(hiddenSim.metrics.softLocksCount > 0);
+
+  // 11b. PAC with only an inspect hotspot and no exits is flagged as soft-lock
+  const inspectOnlyPac: VNProject = {
+    ...generateProjectTemplate(),
+    scenes: [
+      {
+        id: 'cena_inicial',
+        title: 'PAC Sem Saída',
+        mode: 'point_and_click',
+        background: 'mansion',
+        dialogues: [{ id: 'd1', speaker: 'Narrador', text: 'Preso' }],
+        hotspots: [
+          { id: 'hs_only_inspect', title: 'Quadro', x: 50, y: 50, actionType: 'inspect_dialogue', customDialogueText: 'Apenas pintura' },
+        ],
+        choices: [],
+      },
+    ],
+  };
+  const inspectSoftLock = simulateProjectRoutes(inspectOnlyPac);
+  assert.equal(inspectSoftLock.metrics.softLocksCount, 1);
+
+  // 11c. Ending reached cleanly at depth === maxDepth
+  const twoSceneProj = generateProjectTemplate(); // depth 0 (cena_inicial) -> depth 1 (cena_final)
+  const exactDepthSim = simulateProjectRoutes(twoSceneProj, { maxDepth: 1, maxStates: 50 });
+  assert.equal(exactDepthSim.inconclusive, false);
+  assert.equal(exactDepthSim.metrics.reachableEndingsCount, 1);
+});
+
+test('12. Cross-runtime parity covers all 6 operators, ending resolution, safe HTML script escaping, expression sprites, and portability audit', () => {
+  // All 6 operators consistency
+  const vars = { x: 5 };
+  assert.equal(evaluateVariableCondition({ variableKey: 'x', operator: '>=', value: 5 }, vars), true);
+  assert.equal(evaluateVariableCondition({ variableKey: 'x', operator: '<=', value: 5 }, vars), true);
+  assert.equal(evaluateVariableCondition({ variableKey: 'x', operator: '==', value: 5 }, vars), true);
+  assert.equal(evaluateVariableCondition({ variableKey: 'x', operator: '!=', value: 4 }, vars), true);
+  assert.equal(evaluateVariableCondition({ variableKey: 'x', operator: '>', value: 4 }, vars), true);
+  assert.equal(evaluateVariableCondition({ variableKey: 'x', operator: '<', value: 6 }, vars), true);
+
+  // resolveEndingForScene matches routeSimulator ending selection
+  const condEndProj = JSON.parse(buildStorySdkFiles()['examples/conditional-endings.example.json']) as VNProject;
+  const goodEnd = resolveEndingForScene(condEndProj, undefined, { karma: 5 });
+  const badEnd = resolveEndingForScene(condEndProj, undefined, { karma: -5 });
+  assert.equal(goodEnd?.id, 'end_karma_bom');
+  assert.equal(badEnd?.id, 'end_karma_ruim');
+
+  // Safe HTML script escaping handles </script>, <!--, -->, U+2028, U+2029
+  const dangerous = { msg: '</script><script>alert(1)</script><!-- -->\u2028\u2029' };
+  const escaped = safeSerializeJsonForHtmlScript(dangerous);
+  assert.equal(escaped.includes('</script>'), false);
+  assert.equal(escaped.includes('<!--'), false);
+  assert.equal(escaped.includes('\u2028'), false);
+  assert.equal(escaped.includes('\u2029'), false);
+
+  // Standalone HTML embeds literal dialogue containing </script> safely and preserves expression sprites + showInventoryFooter
+  const exportProj = JSON.parse(JSON.stringify(generateProjectTemplate())) as VNProject;
+  exportProj.scenes[0].dialogues[0].text = 'Texto seguro </script><!-- teste -->';
+  exportProj.settings.showInventoryFooter = false;
+  const customLib = createDefaultAssetLibrary();
+  customLib.characters[0].expressions = {
+    ...(customLib.characters[0].expressions || {}),
+    happy: '/src/images/characters/custom_happy.png',
+  };
+  const html = generateStandaloneGameHtml(exportProj, 'generic', { assetLibrary: customLib });
+  assert.equal(html.includes('</script><!-- teste -->'), false);
+  assert.ok(html.includes('\\u003c/script\\u003e'));
+  assert.ok(html.includes('custom_happy.png'));
+  assert.ok(html.includes('evalVarCond'));
+  assert.ok(html.includes('resolveEnding'));
+
+  // Portability audit flags external URLs cleanly
+  const extProj = JSON.parse(JSON.stringify(generateProjectTemplate())) as VNProject;
+  extProj.scenes[0].background = 'https://example.com/remote-bg.jpg';
+  const audit = auditProjectPortability(extProj, customLib);
+  assert.equal(audit.portableOfflineHtml, false);
+  assert.ok(audit.externalUrls.includes('https://example.com/remote-bg.jpg'));
+});
+

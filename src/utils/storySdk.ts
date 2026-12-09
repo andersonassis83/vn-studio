@@ -155,8 +155,14 @@ export function generateProjectJsonSchema(): Record<string, unknown> {
           key: { type: 'string', pattern: '^[a-zA-Z0-9_]+$' },
           name: { type: 'string', minLength: 1 },
           initialValue: { type: 'number' },
-          min: { type: 'number' },
-          max: { type: 'number' },
+          min: {
+            type: 'number',
+            description: 'Limite mínimo usado apenas como escala visual nos medidores do HUD (não faz clamping na aritmética de runtime).',
+          },
+          max: {
+            type: 'number',
+            description: 'Limite máximo usado apenas como escala visual nos medidores do HUD (não faz clamping na aritmética de runtime).',
+          },
           description: { type: 'string' },
           visibleToPlayer: { type: 'boolean' },
           showInFooter: { type: 'boolean' },
@@ -176,7 +182,10 @@ export function generateProjectJsonSchema(): Record<string, unknown> {
           icon: { type: 'string' },
           imageUrl: { type: 'string' },
           category: { $ref: '#/$defs/VNItemCategory' },
-          quantity: { type: 'number' },
+          quantity: {
+            type: 'number',
+            description: 'Metadado reservado de schema; o runtime atual rastreia IDs únicos de inventário sem empilhamento de cargas.',
+          },
           usable: { type: 'boolean' },
           useMessage: { type: 'string' },
           consumeOnUse: { type: 'boolean' },
@@ -327,10 +336,11 @@ export function generateProjectJsonSchema(): Record<string, unknown> {
           actionType: {
             type: 'string',
             enum: ['collect_item', 'change_scene', 'inspect_dialogue', 'modify_variables', 'custom_trigger'],
+            description: 'Ação do hotspot. `custom_trigger` executa variável/itemReward/fala opcional e transiciona se `targetSceneId` estiver definido.',
           },
           customDialogueText: { type: 'string' },
           speaker: { type: 'string' },
-          targetSceneId: { type: 'string', description: 'Referência a `VNScene.id`.' },
+          targetSceneId: { type: 'string', description: 'Referência a `VNScene.id` (opcional em `custom_trigger`, obrigatório para sair da cena).' },
           itemRewardId: { type: 'string', description: 'Referência a `VNInventoryItem.id`.' },
           consumedOnce: { type: 'boolean' },
           variableEffects: {
@@ -459,7 +469,10 @@ export function generateProjectJsonSchema(): Record<string, unknown> {
           soundEnabled: { type: 'boolean' },
           bgmVolume: { type: 'number', minimum: 0, maximum: 1 },
           sfxVolume: { type: 'number', minimum: 0, maximum: 1 },
-          showInventoryFooter: { type: 'boolean' },
+          showInventoryFooter: {
+            type: 'boolean',
+            description: 'Exibe a barra inferior de atributos e inventário no runtime (padrão: true). Quando false, bloqueia ações in-game de uso e fusão de itens.',
+          },
         },
       },
     },
@@ -544,6 +557,21 @@ export function generateCapabilitiesManifest(): Record<string, unknown> {
       'youtube-playables',
       'steam-electron-scaffold',
     ],
+    runtimeSemantics: {
+      variableMinMaxClamping: false,
+      variableMinMaxRole: 'ui-gauge-only',
+      inventoryModel: 'unique-ids-quantity-reserved',
+      inventoryFooterGating: 'showInventoryFooter !== false enables in-game use_item and craft actions',
+      customTriggerBehavior: 'Applies variableEffects, itemRewardId, optional customDialogueText, and transitions if targetSceneId is set',
+      endingResolutionOrder: ['explicit scene.endingId', 'first ending with satisfied requiredConditions', 'first ending fallback'],
+    },
+    exportPortability: {
+      safeInlineScriptSerialization: true,
+      expressionSpritesMaterialized: true,
+      zipBundledAssetsFolder: 'assets/',
+      preExportPortabilityAudit: true,
+      externalHttpUrlsOfflinePortable: false,
+    },
   };
 }
 
@@ -679,8 +707,8 @@ Esta referência descreve exclusivamente as mecânicas implementadas no runtime 
 ## 1. Estrutura Geral do Projeto (\`VNProject\`)
 - \`initialSceneId\`: ID exato de uma cena presente em \`scenes[]\`.
 - \`schemaVersion\`: inteiro versionado (atual: \`${CURRENT_SCHEMA_VERSION}\`). Projetos v1 sem o campo são migrados automaticamente na importação.
-- \`variables[]\`: atributos numéricos identificados por \`key\` único (ex: \`afinidade\`, \`coragem\`, \`pistas\`).
-- \`items[]\` e \`itemRecipes[]\`: catálogo de itens coletáveis e receitas de fusão (\`itemAId + itemBId -> resultItemId\`).
+- \`variables[]\`: atributos numéricos identificados por \`key\` único (ex: \`afinidade\`, \`coragem\`, \`pistas\`). **Importante:** \`min\` e \`max\` definem exclusivamente a escala visual das barras no HUD; a aritmética do runtime (\`variableEffects\`, \`variableEffectsOnUse\`) **não** faz *clamping* nesses limites.
+- \`items[]\` e \`itemRecipes[]\`: catálogo de itens coletáveis e receitas de fusão (\`itemAId + itemBId -> resultItemId\`). O campo \`quantity\` no item é reservado de schema; o runtime rastreia apenas IDs únicos presentes no inventário (\`inventory: string[]\`).
 - \`scenes[]\`: nós da história (Visual Novel padrão ou Point & Click).
 - \`endings[]\`: desfechos desbloqueáveis da galeria.
 
@@ -690,13 +718,13 @@ Esta referência descreve exclusivamente as mecânicas implementadas no runtime 
 - \`transition\`: \`"none"\`, \`"fade"\`, \`"dissolve"\`, \`"slide-left"\`, \`"slide-right"\`, \`"zoom"\`.
 - \`isCollectibleCG\`: quando \`true\`, desbloqueia automaticamente o plano de fundo da cena na Galeria de CGs ao entrar.
 - **Fluxo ao fim dos diálogos**:
-  1. Se \`isEnding === true\`, encerra o jogo chamando \`endingId\` (ou avaliando \`ending.requiredConditions\`).
-  2. Caso contrário, se \`choices.length > 0\`, exibe as opções ao jogador.
-  3. Se \`choices.length === 0\` e \`nextSceneId\` estiver definido, avança diretamente para \`nextSceneId\`.
+  1. Se \`isEnding === true\`, encerra o jogo resolvendo \`endingId\` (ou avaliando \`ending.requiredConditions\`, com fallback para o primeiro final).
+  2. Caso contrário, em \`mode: "novel"\`, se \`choices.length > 0\`, exibe as opções ao jogador; se \`choices.length === 0\` e \`nextSceneId\` estiver definido, avança diretamente para \`nextSceneId\`.
+  3. Em \`mode: "point_and_click"\`, o palco permanece em exploração aguardando interação com os \`hotspots[]\`.
 
 ## 3. Diálogos, Direção de Palco & Efeitos (\`VNDialogue\`)
 - **Interpolação de Variáveis**: use \`{chave}\` em \`text\` (ou em \`customDialogueText\` de hotspots) para renderizar o valor atual.
-- **Diálogos Condicionais**: defina \`condition\` (\`{ variableKey, operator, value }\`) e/ou \`requiredItemId\`. Se falso, a linha é ignorada pelo runtime.
+- **Diálogos Condicionais**: defina \`condition\` (\`{ variableKey, operator, value }\`, com os 6 operadores \`>=\`, \`<=\`, \`==\`, \`!=\`, \`>\`, \`<\`) e/ou \`requiredItemId\`. Se falso, a linha é ignorada pelo runtime.
 - **Efeitos de Linha**: \`variableEffects\` (soma/subtrai atributos ao exibir a fala) e \`itemRewardId\` (entrega item no momento da fala).
 - **Direção Dinâmica**: \`backgroundOverride\`, \`bgmOverride\`, \`cameraEffect\` (\`none|shake|zoom|flash\`), \`characterAction\` (\`none|enter-left|enter-right|fade-in|bounce|shake|exit\`).
 
@@ -711,32 +739,39 @@ Esta referência descreve exclusivamente as mecânicas implementadas no runtime 
 ## 5. Exploração Point & Click (\`VNHotspot\`)
 - Coordenadas normalizadas \`x\` e \`y\` de \`0\` a \`100\` (% do palco).
 - \`actionType\`: \`collect_item\`, \`change_scene\`, \`inspect_dialogue\`, \`modify_variables\`, \`custom_trigger\`.
+  - \`custom_trigger\`: aplica \`variableEffects\` e \`itemRewardId\`, exibe \`customDialogueText\` (se informado) e transiciona para \`targetSceneId\` caso esteja preenchido.
 - \`consumedOnce: true\` evita reativação após o primeiro clique.
 - \`requiredItemId\` bloqueia a interação até o jogador obter o item no inventário.
 
-## 6. Inventário & Crafting (\`VNInventoryItem\` + \`VNItemRecipe\`)
+## 6. Inventário, Crafting & Rodapé (\`VNInventoryItem\` + \`VNItemRecipe\`)
 - Itens com \`usable: true\` podem ser acionados na barra inferior aplicando \`variableEffectsOnUse\` e \`consumeOnUse\`.
 - Receitas em \`itemRecipes[]\` permitem combinar \`itemAId\` e \`itemBId\` (em qualquer ordem no inventário) para gerar \`resultItemId\`.
+- **Dependência de \`settings.showInventoryFooter\`**: por padrão \`true\`. Quando definido como \`false\`, o rodapé de atributos e mochila é ocultado e o jogador **não** consegue usar itens nem executar fusões in-game (respeitado tanto pelo Player quanto pelo HTML exportado e Simulador Headless).
 
 ## 7. Finais Condicionais (\`VNEnding\`)
 - Tipos suportados: \`good\`, \`bad\`, \`true\`, \`neutral\`, \`secret\`.
-- Quando uma cena marca \`isEnding: true\` sem \`endingId\`, o runtime seleciona o primeiro final em \`endings[]\` cujas \`requiredConditions\` sejam satisfeitas. Quando \`endingId\` é informado, a cena abre diretamente esse final (recomendamos manter coerência entre as escolhas que levam à cena e \`requiredConditions\`).
+- Ordem de resolução determinística (\`resolveEndingForScene\`):
+  1. Se a cena informa \`endingId\` válido, abre diretamente esse final.
+  2. Caso contrário, seleciona o primeiro final em \`endings[]\` que possua \`requiredConditions\` com todas as condições satisfeitas.
+  3. Se nenhum atender, utiliza \`endings[0]\` como fallback seguro.
 
 ## 8. Limites Explícitos da Engine
 - **Eventos aleatórios** e **temporizadores de escolha** não fazem parte do runtime determinístico atual (\`capabilities.json\` informa \`false\`). Toda ramificação deve usar condições explícitas em variáveis ou itens.
+- \`VNVariable.min\` / \`max\` são visuais (UI-only) e \`VNInventoryItem.quantity\` é reservado sem contagem múltipla no inventário.
+- URLs externas (\`http://\`, \`https://\`) exigem rede no player final; prefira mídias locais para builds 100% offline.
 `;
 }
 
 function generateAssetGuideMarkdown(): string {
   return `# VN Studio — Guia de Especificações Audiovisuais
 
-Este documento padroniza os formatos, dimensões recomendadas e IDs estáveis de mídia para projetos 100% offline.
+Este documento padroniza os formatos, dimensões recomendadas, portabilidade na exportação e IDs estáveis de mídia para projetos 100% offline.
 
 ## 1. Diretórios e Categorias no Banco de Mídias
 - **Personagens (\`src/images/characters/\`)**:
   - Formato recomendado: **PNG com fundo transparente (canal Alpha)** ou WebP transparente.
   - Proporção recomendada: retrato vertical \`3:4\` ou \`2:3\` (ex.: \`768x1024\` ou \`900x1200\`).
-  - **Expressões suportadas**: \`neutral\`, \`happy\`, \`serious\`, \`shocked\`, \`sad\`, \`blush\`.
+  - **Expressões suportadas**: \`neutral\`, \`happy\`, \`serious\`, \`shocked\`, \`sad\`, \`blush\`. Na exportação HTML5 e ZIP, todas as expressões cadastradas no Banco de Mídias são materializadas junto ao avatar do personagem.
   - IDs padrão integrados: ${PRESET_CHARACTERS.map((c) => `\`${c.id}\``).join(', ')}.
 - **Cenários (\`src/images/environments/\`)**:
   - Formato recomendado: **JPG, PNG ou WebP** em proporção **16:9** (ex.: \`1280x720\` ou \`1920x1080\`).
@@ -754,7 +789,12 @@ Este documento padroniza os formatos, dimensões recomendadas e IDs estáveis de
 - \`videoUrl\`: caminho padrão \`${DEFAULT_STUDIO_INTRO_VIDEO}\` (MP4 H.264/AAC recomendado em \`1280x720\`).
 - Em caso de falha de carregamento ou codec, o player executa automaticamente a tela vetorial de contingência pelo tempo definido em \`fallbackDuration\` (ms).
 
-## 3. Auto-Mockups & Manifesto de Assets
+## 3. Portabilidade na Distribuição (HTML Único vs Pacote ZIP)
+- **HTML5 Único (\`single-html\`)**: todas as imagens locais relativas (\`/src/...\`, \`/assets/...\`), sprites de expressões, custom SFX e vídeos de entrada acessíveis são convertidos automaticamente em Data URIs base64 embutidas. Vídeos muito grandes podem gerar arquivo HTML pesado ou requerer pacote ZIP.
+- **Pacotes ZIP (PC Local, Itch.io, YouTube Playables, Steam)**: todos os assets locais são copiados para a subpasta \`assets/\` do ZIP com reescrita automática de caminhos para funcionamento offline mesmo via \`file://\` ou servidores locais.
+- **Auditoria Pré-Exportação**: antes de gerar o pacote, o exportador sinaliza URLs externas (\`http://\` / \`https://\`), referências ausentes e recursos que não puderem ser materializados offline.
+
+## 4. Auto-Mockups & Manifesto de Assets
 - Caso uma referência de imagem esteja ausente ou quebrada no projeto, o **Asset Manager** gera automaticamente um mockup vetorial SVG Data URI offline identificando categoria, nome e ID do recurso.
 - Use **Exportar Manifesto (.json)** no Asset Manager para obter o inventário completo com \`id\`, \`category\`, \`description\`, \`specs\`, \`status\` e \`usages\`.
 `;

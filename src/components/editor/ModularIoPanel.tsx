@@ -4,7 +4,7 @@
  * for Scenes, Characters, Choices, Variables, Inventory/Recipes, Assets, and Endings.
  */
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { VNProject } from '../../types/vn';
 import {
   applyModularImport,
@@ -13,6 +13,7 @@ import {
   ModularCategory,
   ModularImportPreview,
   previewModularImport,
+  validateModularSelectionDependencies,
 } from '../../utils/modularIo';
 import { sanitizeProjectSlug, triggerTextDownload } from '../../utils/gameExporter';
 import { audioEngine } from '../../utils/audioEngine';
@@ -109,6 +110,16 @@ export const ModularIoPanel: React.FC<ModularIoPanelProps> = ({
     });
   };
 
+  const selectionDependencies = useMemo(() => {
+    if (!preview || !preview.valid) return [];
+    return validateModularSelectionDependencies(
+      project,
+      preview,
+      Array.from(selectedKeys),
+      conflictStrategy
+    );
+  }, [project, preview, selectedKeys, conflictStrategy]);
+
   const handleApplySelected = () => {
     if (!preview || !preview.valid || selectedKeys.size === 0) return;
     const result = applyModularImport(
@@ -119,12 +130,17 @@ export const ModularIoPanel: React.FC<ModularIoPanelProps> = ({
     );
     onChange(result.updatedProject);
     audioEngine.playSfx('chime');
+    const renamedPairs = Object.entries(result.renamedMap);
+    const renameSuffix =
+      renamedPairs.length > 0
+        ? ` Renomeações propagadas: ${renamedPairs.map(([a, b]) => `${a}→${b}`).join(', ')}.`
+        : '';
     setNotice(
-      `Importação parcial concluída: ${result.appliedCount} item(ns) aplicados, ${result.skippedCount} preservados/ignorados.`
+      `Importação parcial concluída: ${result.appliedCount} item(ns) aplicados, ${result.skippedCount} preservados/ignorados.${renameSuffix}`
     );
     setPreview(null);
     setRawJsonInput('');
-    setTimeout(() => setNotice(null), 4500);
+    setTimeout(() => setNotice(null), 5500);
   };
 
   return (
@@ -344,6 +360,29 @@ export const ModularIoPanel: React.FC<ModularIoPanelProps> = ({
                           );
                         })}
                       </div>
+
+                      {selectionDependencies.length > 0 && (
+                        <div className="p-2.5 rounded-xl bg-amber-950/35 border border-amber-700/50 space-y-1 text-[11px]">
+                          <div className="font-semibold text-amber-300 flex items-center gap-1.5">
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                            <span>
+                              Dependências da seleção efetiva ({selectionDependencies.length}):
+                            </span>
+                          </div>
+                          <div className="max-h-24 overflow-y-auto space-y-0.5 pl-5">
+                            {selectionDependencies.map((dep, dIdx) => (
+                              <div
+                                key={dIdx}
+                                className={
+                                  dep.severity === 'error' ? 'text-rose-300' : 'text-amber-200'
+                                }
+                              >
+                                [{dep.entryLabel}] {dep.message}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
 
                       <div className="pt-2 flex items-center justify-between border-t border-slate-800">
                         <span className="text-[11px] text-slate-400">

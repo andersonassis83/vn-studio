@@ -20,6 +20,9 @@ import {
   exportForSteamDesktop,
   exportAllPackagesSuperZip,
   generateStandaloneGameHtml,
+  auditProjectPortability,
+  materializeProjectMediaAsDataUris,
+  PortabilityAuditReport,
   triggerFileDownload,
   triggerTextDownload,
   sanitizeProjectSlug,
@@ -36,13 +39,10 @@ import {
   Youtube,
   Gamepad2,
   FileCode,
-  Layers,
   CheckCircle2,
   AlertTriangle,
   X,
-  ExternalLink,
   ShieldCheck,
-  Terminal,
   FileCheck,
   Play,
   Sparkles,
@@ -62,10 +62,15 @@ export const ExportDistributionModal: React.FC<ExportDistributionModalProps> = (
   const [activeTab, setActiveTab] = useState<'BUILDS' | 'VALIDATION' | 'GUIDES'>('BUILDS');
   const [isExporting, setIsExporting] = useState<string | null>(null);
   const [exportSuccessMessage, setExportSuccessMessage] = useState<string | null>(null);
+  const [exportWarningMessage, setExportWarningMessage] = useState<string | null>(null);
+  const [exportErrorMessage, setExportErrorMessage] = useState<string | null>(null);
 
-  // Validation report
-  const validation: VNValidationReport = validateAndRepairVNProject(project);
+  // Validation & Portability reports (do NOT silently mutate broken choice targets in preview)
+  const validation: VNValidationReport = validateAndRepairVNProject(project, {
+    repairBrokenChoiceTargets: false,
+  });
   const strictValidation = validateProjectStrict(project);
+  const portability: PortabilityAuditReport = auditProjectPortability(project);
   const slug = sanitizeProjectSlug(project.title);
 
   // Handle Export Actions
@@ -74,6 +79,9 @@ export const ExportDistributionModal: React.FC<ExportDistributionModalProps> = (
   ) => {
     try {
       setIsExporting(type);
+      setExportErrorMessage(null);
+      setExportWarningMessage(null);
+      setExportSuccessMessage(null);
       audioEngine.playSfx('choice');
 
       let filename = '';
@@ -99,9 +107,24 @@ export const ExportDistributionModal: React.FC<ExportDistributionModalProps> = (
         setExportSuccessMessage('Projeto Steam / Electron gerado com sucesso!');
       } else if (type === 'html') {
         filename = `${slug}_jogo_offline.html`;
-        const html = generateStandaloneGameHtml(project, 'generic');
+        const materialized = await materializeProjectMediaAsDataUris(project);
+        const html = generateStandaloneGameHtml(materialized.project, 'generic', {
+          characterExpressions: materialized.characterExpressions,
+        });
         triggerTextDownload(html, filename);
-        setExportSuccessMessage('Arquivo HTML executável baixado com sucesso!');
+        setExportSuccessMessage(
+          `Arquivo HTML executável baixado (${materialized.inlinedCount} mídia(s) locais embutidas).`
+        );
+        if (materialized.failedUrls.length > 0 || portability.externalUrls.length > 0) {
+          const notes: string[] = [];
+          if (materialized.failedUrls.length > 0) {
+            notes.push(`${materialized.failedUrls.length} mídia(s) local(is) não puderam ser embutidas`);
+          }
+          if (portability.externalUrls.length > 0) {
+            notes.push(`${portability.externalUrls.length} URL(s) externa(s) dependem de internet`);
+          }
+          setExportWarningMessage(`Atenção de portabilidade: ${notes.join(' · ')}.`);
+        }
       } else if (type === 'super') {
         filename = `${slug}_SUPER_PACOTE_DISTRIBUICAO.zip`;
         const blob = await exportAllPackagesSuperZip(project);
@@ -109,10 +132,18 @@ export const ExportDistributionModal: React.FC<ExportDistributionModalProps> = (
         setExportSuccessMessage('Super Pacote com TODAS as builds baixado com sucesso!');
       }
 
+      if (type !== 'html' && portability.externalUrls.length > 0) {
+        setExportWarningMessage(
+          `Aviso: o projeto referencia ${portability.externalUrls.length} URL(s) externa(s) (http/https), que requerem internet do jogador.`
+        );
+      }
+
       audioEngine.playSfx('chime');
     } catch (err) {
       console.error('Erro na exportação:', err);
-      alert('Houve um erro ao gerar a build. Tente novamente.');
+      setExportErrorMessage(
+        `Houve um erro ao gerar a build${err instanceof Error && err.message ? `: ${err.message}` : '. Tente novamente.'}`
+      );
     } finally {
       setIsExporting(null);
     }
@@ -217,7 +248,7 @@ export const ExportDistributionModal: React.FC<ExportDistributionModalProps> = (
           )}
         </div>
 
-        {/* Success Alert Banner */}
+        {/* Success / Warning / Error Alert Banners */}
         {exportSuccessMessage && (
           <div className="px-6 py-2.5 bg-emerald-500/10 border-b border-emerald-500/20 text-emerald-400 text-xs font-medium flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -227,6 +258,34 @@ export const ExportDistributionModal: React.FC<ExportDistributionModalProps> = (
             <button
               onClick={() => setExportSuccessMessage(null)}
               className="text-emerald-400 hover:text-emerald-300 font-bold"
+            >
+              &times;
+            </button>
+          </div>
+        )}
+        {exportWarningMessage && (
+          <div className="px-6 py-2.5 bg-amber-500/10 border-b border-amber-500/20 text-amber-300 text-xs font-medium flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>{exportWarningMessage}</span>
+            </div>
+            <button
+              onClick={() => setExportWarningMessage(null)}
+              className="text-amber-300 hover:text-amber-200 font-bold"
+            >
+              &times;
+            </button>
+          </div>
+        )}
+        {exportErrorMessage && (
+          <div className="px-6 py-2.5 bg-rose-500/10 border-b border-rose-500/20 text-rose-300 text-xs font-medium flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+              <span>{exportErrorMessage}</span>
+            </div>
+            <button
+              onClick={() => setExportErrorMessage(null)}
+              className="text-rose-300 hover:text-rose-200 font-bold"
             >
               &times;
             </button>
@@ -244,9 +303,9 @@ export const ExportDistributionModal: React.FC<ExportDistributionModalProps> = (
                     <Sparkles className="w-5 h-5" />
                   </div>
                   <div>
-                    <h3 className="text-xs font-bold text-white">Todas as Builds são 100% Autocontidas</h3>
+                    <h3 className="text-xs font-bold text-white">Builds Autocontidas & Auditoria Offline</h3>
                     <p className="text-[11px] text-slate-400">
-                      Roteiro, sons procedurais, ramificações e assets empacotados sem necessidade de servidor local.
+                      Roteiro, sprites com expressões, sons procedurais e assets locais empacotados nos pacotes ZIP e materializados no HTML único.
                     </p>
                   </div>
                 </div>
@@ -257,10 +316,15 @@ export const ExportDistributionModal: React.FC<ExportDistributionModalProps> = (
                     onClick={async () => {
                       try {
                         setIsExporting('sdk');
+                        setExportErrorMessage(null);
                         audioEngine.playSfx('choice');
                         await downloadStorySdkZip(project);
                         setExportSuccessMessage('Pacote Story SDK (.zip) baixado com sucesso!');
                         audioEngine.playSfx('chime');
+                      } catch (err) {
+                        setExportErrorMessage(
+                          `Erro ao gerar Story SDK${err instanceof Error ? `: ${err.message}` : ''}`
+                        );
                       } finally {
                         setIsExporting(null);
                       }
@@ -282,6 +346,34 @@ export const ExportDistributionModal: React.FC<ExportDistributionModalProps> = (
                   </button>
                 </div>
               </div>
+
+              {(portability.externalUrls.length > 0 || portability.localAssetsToBundle.length > 0) && (
+                <div className="bg-amber-950/25 border border-amber-700/40 rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div className="flex items-start gap-2.5 text-amber-200">
+                    <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                    <div>
+                      <span className="font-semibold">Auditoria de Portabilidade: </span>
+                      {portability.externalUrls.length > 0 && (
+                        <span>
+                          {portability.externalUrls.length} URL(s) externa(s) exigirão acesso à internet do jogador.{' '}
+                        </span>
+                      )}
+                      {portability.localAssetsToBundle.length > 0 && (
+                        <span>
+                          {portability.localAssetsToBundle.length} mídia(s) local(is) serão empacotadas nos ZIPs ou convertidas inline ao baixar o HTML único.
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('VALIDATION')}
+                    className="text-[11px] font-semibold text-amber-300 hover:underline shrink-0"
+                  >
+                    Ver detalhes
+                  </button>
+                </div>
+              )}
 
               {/* Build Cards Grid */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -536,6 +628,26 @@ export const ExportDistributionModal: React.FC<ExportDistributionModalProps> = (
                         }
                       >
                         [{iss.severity.toUpperCase()}] {iss.message}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {portability.issues.length > 0 && (
+                <div className="p-4 bg-slate-950/80 border border-amber-800/40 rounded-2xl space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-amber-300">
+                      Portabilidade de Mídias & Offline ({portability.issues.length} item(ns))
+                    </span>
+                    <span className="text-[10px] font-mono text-slate-400">
+                      {portability.externalUrls.length} externa(s) · {portability.localAssetsToBundle.length} local(is)
+                    </span>
+                  </div>
+                  <div className="space-y-1 max-h-36 overflow-y-auto text-[11px]">
+                    {portability.issues.slice(0, 12).map((iss, pIdx) => (
+                      <div key={pIdx} className="text-amber-200/90">
+                        [{iss.kind}] {iss.message}
                       </div>
                     ))}
                   </div>

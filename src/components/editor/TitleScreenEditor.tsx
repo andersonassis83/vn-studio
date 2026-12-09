@@ -255,7 +255,7 @@ export const TitleScreenEditor: React.FC<TitleScreenEditorProps> = ({ project, o
               </div>
             </div>
 
-            <div className="flex items-center gap-6 pt-2">
+            <div className="flex flex-wrap items-center gap-6 pt-2">
               <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
                 <input
                   type="checkbox"
@@ -274,6 +274,30 @@ export const TitleScreenEditor: React.FC<TitleScreenEditorProps> = ({ project, o
                   className="rounded border-slate-700 text-amber-500 focus:ring-amber-500"
                 />
                 <span>Exibir Botão de Configurações</span>
+              </label>
+
+              <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={project.settings?.showInventoryFooter !== false}
+                  onChange={(e) =>
+                    onChange({
+                      ...project,
+                      settings: {
+                        ...(project.settings || {
+                          textSpeed: 25,
+                          autoSpeed: 1800,
+                          soundEnabled: true,
+                          bgmVolume: 0.4,
+                          sfxVolume: 0.5,
+                        }),
+                        showInventoryFooter: e.target.checked,
+                      },
+                    })
+                  }
+                  className="rounded border-slate-700 text-amber-500 focus:ring-amber-500"
+                />
+                <span>Exibir Rodapé de Mochila & Atributos (Necessário para Uso/Fusão de Itens)</span>
               </label>
             </div>
 

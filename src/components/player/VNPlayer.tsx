@@ -22,7 +22,6 @@ import {
 import { audioEngine } from '../../utils/audioEngine';
 import {
   PRESET_BACKGROUNDS,
-  PRESET_CHARACTERS,
   ASSET_MANSION,
 } from '../../utils/fallbackRegistry';
 import {
@@ -33,11 +32,21 @@ import {
   recordUnlockedEnding,
   getUnlockedCGs,
   recordUnlockedCG,
+  clearUnlockedGalleries,
 } from '../../utils/storage';
 import {
   interpolateVariables,
   evaluateChoiceLock,
   shouldDisplayDialogue,
+  buildInitialVariables,
+  applyVariableEffects,
+  findNextDisplayableDialogueIndex,
+  areAllChoicesLocked,
+  resolveEndingForScene,
+  applyUseItem,
+  applyCombineItems,
+  applyChoiceEffects,
+  applyHotspotEffects,
 } from '../../utils/storyUtils';
 import {
   Play,
@@ -68,6 +77,8 @@ import {
   Image as ImageIcon,
   Plus,
   Minus,
+  AlertTriangle,
+  Trash2,
 } from 'lucide-react';
 import { WeatherLayer } from './WeatherLayer';
 import { StageLayerRenderer } from './StageLayerRenderer';
@@ -92,29 +103,6 @@ interface RollbackSnapshot {
   history: Array<{ speaker: string; text: string }>;
 }
 
-function buildInitialVariables(proj: VNProject): Record<string, number> {
-  const map: Record<string, number> = {};
-  (proj.variables || []).forEach((v) => {
-    map[v.key] = v.initialValue;
-  });
-  return map;
-}
-
-function findNextDisplayableDialogueIndex(
-  scene: VNScene | undefined,
-  startIdx: number,
-  vars: Record<string, number>,
-  inv: string[]
-): number {
-  if (!scene || !scene.dialogues || scene.dialogues.length === 0) return -1;
-  for (let i = Math.max(0, startIdx); i < scene.dialogues.length; i++) {
-    if (shouldDisplayDialogue(scene.dialogues[i], vars, inv)) {
-      return i;
-    }
-  }
-  return -1;
-}
-
 export const VNPlayer: React.FC<VNPlayerProps> = ({
   project,
   onExit,
@@ -134,9 +122,18 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
   const [currentSceneId, setCurrentSceneId] = useState<string>(
     initialTestTarget?.sceneId || project.initialSceneId || project.scenes[0]?.id || ''
   );
-  const [dialogueIndex, setDialogueIndex] = useState<number>(
-    initialTestTarget?.dialogueIndex ?? 0
-  );
+  const [dialogueIndex, setDialogueIndex] = useState<number>(() => {
+    const startSceneId = initialTestTarget?.sceneId || project.initialSceneId || project.scenes[0]?.id || '';
+    const startScene = project.scenes.find((s) => s.id === startSceneId) || project.scenes[0];
+    const startVars = buildInitialVariables(project);
+    const firstValid = findNextDisplayableDialogueIndex(
+      startScene,
+      initialTestTarget?.dialogueIndex ?? 0,
+      startVars,
+      []
+    );
+    return firstValid >= 0 ? firstValid : (initialTestTarget?.dialogueIndex ?? 0);
+  });
   const [variables, setVariables] = useState<Record<string, number>>(() =>
     initialTestTarget ? buildInitialVariables(project) : {}
   );
@@ -162,6 +159,9 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
   const [unlockedEndings, setUnlockedEndings] = useState<string[]>([]);
   const [unlockedCGs, setUnlockedCGs] = useState<string[]>([]);
   const [galleryTab, setGalleryTab] = useState<'endings' | 'cgs'>('endings');
+  const [confirmClearGallery, setConfirmClearGallery] = useState<boolean>(false);
+  const [, setSavesRevision] = useState<number>(0);
+  const [playtestNoticeDismissed, setPlaytestNoticeDismissed] = useState<boolean>(false);
   const [isMuted, setIsMuted] = useState<boolean>(audioEngine.getIsMuted());
   const [stageAspectMode, setStageAspectMode] = useState<'fluid' | 'cinema'>('fluid');
   const [sceneTransitionAnim, setSceneTransitionAnim] = useState<string>('');
@@ -199,7 +199,16 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
   // Sync playtest target if invoked dynamically
   useEffect(() => {
     if (initialTestTarget) {
-      setVariables(buildInitialVariables(project));
+      const freshVars = buildInitialVariables(project);
+      const targetScene =
+        project.scenes.find((s) => s.id === initialTestTarget.sceneId) || project.scenes[0];
+      const firstValidIdx = findNextDisplayableDialogueIndex(
+        targetScene,
+        initialTestTarget.dialogueIndex ?? 0,
+        freshVars,
+        []
+      );
+      setVariables(freshVars);
       setInventory([]);
       setTriggeredHotspots([]);
       setHistory([]);
@@ -207,8 +216,9 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
       setActiveEnding(null);
       setActiveObservation(null);
       setPacDialogueDismissed(false);
+      setPlaytestNoticeDismissed(false);
       setCurrentSceneId(initialTestTarget.sceneId);
-      setDialogueIndex(initialTestTarget.dialogueIndex ?? 0);
+      setDialogueIndex(firstValidIdx >= 0 ? firstValidIdx : (initialTestTarget.dialogueIndex ?? 0));
       setViewMode('PLAYING');
     }
   }, [initialTestTarget, project]);
@@ -221,12 +231,17 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
   const isPacMode = currentScene?.mode === 'point_and_click';
   const isNvlMode = currentScene?.dialogueMode === 'nvl';
   const uiStyle: VNDialogueBoxStyle = project.titleScreen?.uiStyle || 'glass';
+  const showInventoryFooter = project.settings?.showInventoryFooter !== false;
 
   // Record collectible CG when entering scene
   useEffect(() => {
     if (viewMode === 'PLAYING' && currentScene?.isCollectibleCG) {
-      recordUnlockedCG(project.id, currentScene.id);
+      const res = recordUnlockedCG(project.id, currentScene.id);
       setUnlockedCGs(getUnlockedCGs(project.id));
+      if (!res.ok && res.error) {
+        setFloatingNotification(res.error);
+        setTimeout(() => setFloatingNotification(null), 4000);
+      }
     }
   }, [viewMode, currentScene, project.id]);
 
@@ -333,82 +348,54 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
   // Use Item from Inventory Footer
   const handleUseItem = (item: VNInventoryItem) => {
     audioEngine.playSfx('choice');
-    if (item.variableEffectsOnUse) {
-      setVariables((prev) => {
-        const next = { ...prev };
-        Object.entries(item.variableEffectsOnUse!).forEach(([k, delta]) => {
-          next[k] = (next[k] ?? 0) + delta;
-        });
-        return next;
-      });
-    }
-
-    if (item.consumeOnUse) {
-      setInventory((prev) => prev.filter((id) => id !== item.id));
-    }
-
-    setFloatingNotification(item.useMessage || `Você utilizou ${item.name}!`);
+    const result = applyUseItem(item, variables, inventory, project.variables);
+    setVariables(result.variables);
+    setInventory(result.inventory);
+    setFloatingNotification(result.message);
     setTimeout(() => setFloatingNotification(null), 3500);
   };
 
   // Combine / Fuse Items (Drag and Drop in Inventory)
   const handleCombineItems = (itemAId: string, itemBId: string) => {
-    const recipes = project.itemRecipes || [];
-    const recipe = recipes.find(
-      (r) =>
-        (r.itemAId === itemAId && r.itemBId === itemBId) ||
-        (r.itemAId === itemBId && r.itemBId === itemAId)
+    const result = applyCombineItems(
+      project.itemRecipes,
+      project.items,
+      itemAId,
+      itemBId,
+      inventory
     );
-
-    const catalog = project.items || [];
-    const itemA = catalog.find((i) => i.id === itemAId);
-    const itemB = catalog.find((i) => i.id === itemBId);
-
-    if (recipe) {
-      const resultItem = catalog.find((i) => i.id === recipe.resultItemId);
-      const sfx = (recipe.sfx as any) || 'sparkle';
+    if (result.fused) {
+      const sfx = (result.recipe?.sfx as any) || 'sparkle';
       audioEngine.playSfx(sfx);
-
-      setInventory((prev) => {
-        let next = [...prev];
-        if (recipe.consumeIngredients !== false) {
-          next = next.filter((id) => id !== itemAId && id !== itemBId);
-        }
-        if (!next.includes(recipe.resultItemId)) {
-          next.push(recipe.resultItemId);
-        }
-        return next;
-      });
-
-      const msg =
-        recipe.message ||
-        `✦ Fusão Realizada: ${itemA?.name || itemAId} + ${itemB?.name || itemBId} ➔ ${resultItem?.name || recipe.resultItemId}!`;
-      setFloatingNotification(msg);
+      setInventory(result.inventory);
+      setFloatingNotification(result.message);
       setTimeout(() => setFloatingNotification(null), 4500);
     } else {
       audioEngine.playSfx('warning');
-      setFloatingNotification(
-        `Não é possível combinar "${itemA?.name || itemAId}" com "${itemB?.name || itemBId}".`
-      );
+      setFloatingNotification(result.message);
       setTimeout(() => setFloatingNotification(null), 3000);
     }
   };
 
   // Point and Click (PAC) Hotspot Interaction Handler
   const handleTriggerHotspot = (hotspot: VNHotspot) => {
-    // 1. Check required item lock
-    if (hotspot.requiredItemId && !inventory.includes(hotspot.requiredItemId)) {
+    const result = applyHotspotEffects(
+      hotspot,
+      variables,
+      inventory,
+      triggeredHotspots,
+      project.variables,
+      project.items
+    );
+
+    if (result.blocked) {
       audioEngine.playSfx('warning');
-      const reqItem = (project.items || []).find((i) => i.id === hotspot.requiredItemId);
-      setFloatingNotification(
-        hotspot.requiredItemFailedMessage ||
-          `Trancado! Requer: ${reqItem?.name || 'Item Especial'}`
-      );
+      setFloatingNotification(result.reason || 'Trancado!');
       setTimeout(() => setFloatingNotification(null), 3500);
       return;
     }
 
-    // 2. Play sound effect
+    // Play sound effect
     const sfxName =
       (hotspot.sfx as any) ||
       (hotspot.actionType === 'change_scene'
@@ -418,46 +405,31 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
         : 'click');
     audioEngine.playSfx(sfxName);
 
-    // 3. Item reward
-    if (hotspot.itemRewardId && !inventory.includes(hotspot.itemRewardId)) {
-      setInventory((prev) => [...prev, hotspot.itemRewardId!]);
-      const rewardItem = (project.items || []).find((i) => i.id === hotspot.itemRewardId);
-      setFloatingNotification(`✦ Item Encontrado: ${rewardItem?.name || hotspot.itemRewardId}!`);
+    // Apply synchronous state updates
+    setInventory(result.inventory);
+    setVariables(result.variables);
+    setTriggeredHotspots(result.triggeredHotspots);
+
+    if (result.collectedItemId) {
+      const rewardItem = (project.items || []).find((i) => i.id === result.collectedItemId);
+      setFloatingNotification(`✦ Item Encontrado: ${rewardItem?.name || result.collectedItemId}!`);
       setTimeout(() => setFloatingNotification(null), 4000);
+    } else if (result.changes.length > 0 && difficulty !== 'hard') {
+      setFloatingNotification(result.changes.join('  ·  '));
+      setTimeout(() => setFloatingNotification(null), 3500);
     }
 
-    // 4. Variables modification (+/-)
-    if (hotspot.variableEffects) {
-      const changes: string[] = [];
-      setVariables((prev) => {
-        const next = { ...prev };
-        Object.entries(hotspot.variableEffects!).forEach(([key, delta]) => {
-          const current = next[key] ?? 0;
-          next[key] = current + delta;
-          const varDef = project.variables.find((v) => v.key === key);
-          const sign = delta > 0 ? `+${delta}` : `${delta}`;
-          changes.push(`${sign} ${varDef?.name || key}`);
-        });
-        return next;
-      });
-
-      if (changes.length > 0 && !hotspot.itemRewardId && difficulty !== 'hard') {
-        setFloatingNotification(changes.join('  ·  '));
-        setTimeout(() => setFloatingNotification(null), 3500);
-      }
-    }
-
-    // 5. Consumed once
-    if (hotspot.consumedOnce) {
-      setTriggeredHotspots((prev) => [...prev, hotspot.id]);
-    }
-
-    // 6. Observation dialogue speech or direct transition
+    // Observation dialogue speech or direct transition (using updated res.variables)
     if (hotspot.customDialogueText) {
+      const interpolated = interpolateVariables(
+        hotspot.customDialogueText,
+        result.variables,
+        project.variables
+      );
       setActiveObservation({
         title: hotspot.title,
         speaker: hotspot.speaker || currentDialogue?.speaker || 'Arthur',
-        text: interpolateVariables(hotspot.customDialogueText, variables, project.variables),
+        text: interpolated,
         targetSceneId: hotspot.targetSceneId,
       });
 
@@ -465,12 +437,12 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
         ...prev,
         {
           speaker: hotspot.speaker || hotspot.title,
-          text: interpolateVariables(hotspot.customDialogueText!, variables, project.variables),
+          text: interpolated,
         },
       ]);
     } else if (hotspot.targetSceneId) {
       pushRollbackSnapshot();
-      transitionToScene(hotspot.targetSceneId);
+      transitionToScene(hotspot.targetSceneId, result.variables, result.inventory);
     }
   };
 
@@ -530,18 +502,15 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
     if (!suppressEffects && currentDialogue.variableEffects) {
       const entries = Object.entries(currentDialogue.variableEffects);
       if (entries.length > 0) {
-        const nextVars = { ...variables };
-        const changes: string[] = [];
-        entries.forEach(([key, delta]) => {
-          nextVars[key] = (nextVars[key] ?? 0) + delta;
-          const varDef = project.variables.find((v) => v.key === key);
-          const sign = delta > 0 ? `+${delta}` : `${delta}`;
-          changes.push(`${sign} ${varDef?.name || key}`);
-        });
-        updatedVarsForText = nextVars;
-        setVariables(nextVars);
-        if (difficulty !== 'hard') {
-          setFloatingNotification(changes.join('  ·  '));
+        const eff = applyVariableEffects(
+          variables,
+          currentDialogue.variableEffects,
+          project.variables
+        );
+        updatedVarsForText = eff.variables;
+        setVariables(eff.variables);
+        if (eff.changes.length > 0 && difficulty !== 'hard') {
+          setFloatingNotification(eff.changes.join('  ·  '));
           setTimeout(() => setFloatingNotification(null), 3200);
         }
       }
@@ -717,7 +686,7 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
 
   // Choice Selection
   const handleSelectChoice = (choice: VNChoice) => {
-    const lockResult = evaluateChoiceLock(choice, variables, inventory);
+    const lockResult = evaluateChoiceLock(choice, variables, inventory, project.items);
     if (lockResult.isLocked) {
       audioEngine.playSfx('warning');
       return;
@@ -726,79 +695,42 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
     pushRollbackSnapshot();
     audioEngine.playSfx('choice');
 
-    // Compute updated variables & inventory synchronously so next scene conditional lines evaluate immediately
-    let nextVars = { ...variables };
-    if (choice.variableEffects) {
-      const changes: string[] = [];
-      Object.entries(choice.variableEffects).forEach(([key, delta]) => {
-        nextVars[key] = (nextVars[key] ?? 0) + delta;
-        const varDef = project.variables.find((v) => v.key === key);
-        const varName = varDef?.name || key;
-        const sign = delta > 0 ? `+${delta}` : `${delta}`;
-        changes.push(`${sign} ${varName}`);
-      });
-      setVariables(nextVars);
+    const result = applyChoiceEffects(choice, variables, inventory, project.variables);
+    setVariables(result.variables);
+    setInventory(result.inventory);
 
-      if (changes.length > 0 && difficulty !== 'hard') {
-        setFloatingNotification(changes.join('  ·  '));
-        setTimeout(() => setFloatingNotification(null), 3200);
-      }
+    if (result.addedItems.length > 0) {
+      const names = result.addedItems
+        .map((id) => (project.items || []).find((i) => i.id === id)?.name || id)
+        .join(', ');
+      setFloatingNotification(`✦ Item Obtido: ${names}`);
+      setTimeout(() => setFloatingNotification(null), 3500);
+      audioEngine.playSfx('chime');
+    } else if (result.changes.length > 0 && difficulty !== 'hard') {
+      setFloatingNotification(result.changes.join('  ·  '));
+      setTimeout(() => setFloatingNotification(null), 3200);
     }
 
-    let nextInv = [...inventory];
-    // Process Item Rewards
-    if (choice.itemRewards && choice.itemRewards.length > 0) {
-      const newItems = choice.itemRewards.filter((id) => !nextInv.includes(id));
-      if (newItems.length > 0) {
-        nextInv = [...nextInv, ...newItems];
-        const names = newItems
-          .map((id) => (project.items || []).find((i) => i.id === id)?.name || id)
-          .join(', ');
-        setFloatingNotification(`✦ Item Obtido: ${names}`);
-        audioEngine.playSfx('chime');
-      }
-    }
-
-    // Process Item Removals (e.g. key consumed)
-    if (choice.itemRemovals && choice.itemRemovals.length > 0) {
-      nextInv = nextInv.filter((id) => !choice.itemRemovals!.includes(id));
-    }
-    setInventory(nextInv);
-
-    transitionToScene(choice.targetSceneId, nextVars, nextInv);
+    transitionToScene(choice.targetSceneId, result.variables, result.inventory);
   };
 
   // Evaluate lock status using shared multi-condition evaluator
-  const getChoiceLock = (choice: VNChoice) => evaluateChoiceLock(choice, variables, inventory);
+  const getChoiceLock = (choice: VNChoice) =>
+    evaluateChoiceLock(choice, variables, inventory, project.items);
 
-  // Trigger Ending sequence
+  // Trigger Ending sequence (aligned with shared 6-operator resolution)
   const triggerEnding = (endingId?: string) => {
     audioEngine.playSfx('chime');
-    let targetEnding: VNEnding | undefined;
-
-    if (endingId) {
-      targetEnding = project.endings.find((e) => e.id === endingId);
-    }
-
-    // If not found or not specified, pick based on conditions
-    if (!targetEnding) {
-      targetEnding =
-        project.endings.find((e) => {
-          if (!e.requiredConditions || e.requiredConditions.length === 0) return false;
-          return e.requiredConditions.every((cond) => {
-            const val = variables[cond.variableKey] ?? 0;
-            if (cond.operator === '>=') return val >= cond.value;
-            if (cond.operator === '<=') return val <= cond.value;
-            if (cond.operator === '==') return val === cond.value;
-            return true;
-          });
-        }) || project.endings[0];
-    }
+    const targetEnding = resolveEndingForScene(project, endingId, variables);
 
     if (targetEnding) {
-      recordUnlockedEnding(project.id, targetEnding.id);
+      const res = recordUnlockedEnding(project.id, targetEnding.id);
       setUnlockedEndings(getUnlockedEndings(project.id));
       setActiveEnding(targetEnding);
+      if (!res.ok && res.error) {
+        setFloatingNotification(res.error);
+        setTimeout(() => setFloatingNotification(null), 4000);
+      }
     }
     setViewMode('ENDING');
   };
@@ -809,17 +741,6 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
     const preset = PRESET_BACKGROUNDS.find((p) => p.id === bgKeyOrUrl);
     if (preset) return preset.url;
     return bgKeyOrUrl;
-  };
-
-  // Resolve character image with fallback
-  const getCharacterAvatar = (d?: VNDialogue): string | null => {
-    if (!d) return null;
-    if (d.characterImage) return d.characterImage;
-    if (d.characterId) {
-      const preset = PRESET_CHARACTERS.find((p) => p.id === d.characterId);
-      if (preset) return preset.avatar;
-    }
-    return null;
   };
 
   // Quick save to slot 1
@@ -841,9 +762,12 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
       history,
       playTimeSeconds: 0,
     };
-    saveGameSlot(saveState);
-    setFloatingNotification('Jogo salvo com sucesso no Slot 1');
-    setTimeout(() => setFloatingNotification(null), 2500);
+    const res = saveGameSlot(saveState);
+    setSavesRevision((r) => r + 1);
+    setFloatingNotification(
+      res.ok ? 'Jogo salvo com sucesso no Slot 1' : res.error || 'Falha ao salvar no Slot 1'
+    );
+    setTimeout(() => setFloatingNotification(null), res.ok ? 2500 : 4000);
   };
 
   // Quick load from slot 1
@@ -860,6 +784,7 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
 
   const loadSaveState = (slot: VNSaveState) => {
     audioEngine.playSfx('choice');
+    skipDialogueEffectsRef.current = true;
     setCurrentSceneId(slot.sceneId);
     setDialogueIndex(slot.dialogueIndex);
     setVariables(slot.variables || {});
@@ -868,6 +793,8 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
     if (slot.difficulty) {
       setDifficulty(slot.difficulty);
     }
+    setRollbackStack([]);
+    setActiveEnding(null);
     setActiveObservation(null);
     setPacDialogueDismissed(false);
     setHistory(slot.history || []);
@@ -1115,6 +1042,14 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
           <span className="hidden sm:inline">Engine VN Studio Offline · JSON Nativo</span>
         </div>
 
+        {/* Floating Toast Notification on Title/Modals */}
+        {floatingNotification && (
+          <div className="fixed top-6 left-1/2 -translate-x-1/2 z-[60] bg-slate-900/95 border border-amber-500/50 text-amber-300 px-5 py-2.5 rounded-full shadow-2xl text-xs font-semibold tracking-wide backdrop-blur-md flex items-center gap-2">
+            <Sparkles className="w-4 h-4 text-amber-400" />
+            <span>{floatingNotification}</span>
+          </div>
+        )}
+
         {/* Modals on Title Screen */}
         {renderSavesModal()}
         {renderSettingsModal()}
@@ -1224,6 +1159,12 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
 
   // Active Play View (Gameplay)
   const sceneBg = getSceneBackground(effectiveBackgroundKey);
+  const allChoicesLocked = areAllChoicesLocked(
+    currentScene?.choices,
+    variables,
+    inventory,
+    project.items
+  );
 
   // Dialogue Box style classes driven by TitleScreen.uiStyle preset
   const dialogueBoxStyleClasses =
@@ -1380,8 +1321,9 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
                       <button
                         onClick={() => {
                           const target = activeObservation.targetSceneId!;
+                          pushRollbackSnapshot();
                           setActiveObservation(null);
-                          transitionToScene(target);
+                          transitionToScene(target, variables, inventory);
                         }}
                         className="py-1.5 px-3.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs rounded-xl transition-colors flex items-center gap-1.5 shadow-md"
                       >
@@ -1648,6 +1590,25 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
                 onClick={(e) => e.stopPropagation()}
                 className="pt-4 border-t border-slate-800 space-y-2.5 animate-fadeIn"
               >
+                {allChoicesLocked && (
+                  <div className="p-3 rounded-xl bg-rose-950/60 border border-rose-500/50 text-rose-200 text-xs flex items-center justify-between gap-3">
+                    <span className="flex items-center gap-2">
+                      <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                      <span>
+                        Todas as escolhas desta cena estão bloqueadas no estado atual. Verifique os requisitos ou volte uma etapa.
+                      </span>
+                    </span>
+                    {rollbackStack.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleRollback}
+                        className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-rose-200 font-semibold shrink-0"
+                      >
+                        Voltar etapa
+                      </button>
+                    )}
+                  </div>
+                )}
                 {currentScene.choices.map((choice) => {
                   const lockEval = getChoiceLock(choice);
                   const isEnabled = !lockEval.isLocked;
@@ -1688,12 +1649,51 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
       ) : (
         !isUiHidden && (
         <div className="relative z-30 max-w-4xl w-full mx-auto px-4 pb-6 pt-2 flex flex-col gap-3">
+          {/* Direct Playtest Initial State Indicator */}
+          {isEditorPlaytest && !playtestNoticeDismissed && (
+            <div className="bg-cyan-950/90 border border-cyan-500/50 rounded-xl px-3.5 py-2 text-[11px] text-cyan-200 flex items-center justify-between gap-2 backdrop-blur-md shadow-lg">
+              <span className="flex items-center gap-2">
+                <Bug className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                <span>
+                  <strong>Playtest direto:</strong> iniciado com variáveis no valor inicial e inventário vazio. Use o <em>Debug HUD</em> para simular estados avançados.
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setPlaytestNoticeDismissed(true)}
+                className="text-cyan-400 hover:text-white p-0.5 rounded"
+                title="Ocultar aviso"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
           {/* Choices Overlay (Appears when at the end of dialogues or in PAC mode when choices exist) */}
           {((isEndOfDialogues || (isPacMode && pacDialogueDismissed)) && currentScene?.choices && currentScene.choices.length > 0) && (
             <div className="flex flex-col gap-2.5 animate-fadeIn mb-2">
               <div className="text-center text-xs font-semibold tracking-wider uppercase text-amber-400 drop-shadow">
                 {isPacMode ? 'Caminhos & Ações Disponíveis' : 'Faça sua escolha para prosseguir'}
               </div>
+              {allChoicesLocked && (
+                <div className="p-3 rounded-xl bg-rose-950/75 border border-rose-500/50 text-rose-200 text-xs flex items-center justify-between gap-3 backdrop-blur-md">
+                  <span className="flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                    <span>
+                      Todas as escolhas estão bloqueadas neste estado (variáveis ou itens insuficientes). Use/combine itens ou retroceda uma etapa.
+                    </span>
+                  </span>
+                  {rollbackStack.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleRollback}
+                      className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-rose-200 font-semibold shrink-0"
+                    >
+                      Rollback
+                    </button>
+                  )}
+                </div>
+              )}
               <div className="grid grid-cols-1 gap-2.5">
                 {currentScene.choices.map((choice) => {
                   const lockEval = getChoiceLock(choice);
@@ -1833,8 +1833,8 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
         )
       )}
 
-      {/* Interactive Inventory & Attributes Footer HUD */}
-      {!isUiHidden && (
+      {/* Interactive Inventory & Attributes Footer HUD (honors project.settings.showInventoryFooter) */}
+      {!isUiHidden && showInventoryFooter && (
         <InventoryFooter
           project={project}
           inventory={inventory}
@@ -2157,8 +2157,12 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
                       </button>
                       <button
                         onClick={() => {
-                          deleteSaveSlot(project.id, slotNum);
-                          setFloatingNotification(`Slot ${slotNum} apagado`);
+                          const res = deleteSaveSlot(project.id, slotNum);
+                          setSavesRevision((r) => r + 1);
+                          setFloatingNotification(
+                            res.ok ? `Slot ${slotNum} apagado` : res.error || 'Falha ao apagar slot'
+                          );
+                          setTimeout(() => setFloatingNotification(null), 2500);
                         }}
                         className="p-1.5 text-slate-500 hover:text-rose-400 rounded-lg hover:bg-slate-800 transition-colors"
                         title="Excluir salvamento"
@@ -2458,9 +2462,54 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
             </div>
           )}
 
-          <div className="pt-4 mt-4 border-t border-slate-800 flex justify-end">
+          <div className="pt-4 mt-4 border-t border-slate-800 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              {(unlockedEndings.length > 0 || unlockedCGs.length > 0) && (
+                confirmClearGallery ? (
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] text-rose-300">Zerar finais e CGs salvos?</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const res = clearUnlockedGalleries(project.id);
+                        setUnlockedEndings([]);
+                        setUnlockedCGs([]);
+                        setConfirmClearGallery(false);
+                        setFloatingNotification(
+                          res.ok ? 'Galeria de finais e CGs limpa.' : res.error || 'Falha ao limpar galeria.'
+                        );
+                        setTimeout(() => setFloatingNotification(null), 3000);
+                      }}
+                      className="px-2.5 py-1 text-[11px] font-bold bg-rose-600 hover:bg-rose-500 text-white rounded-lg transition-colors"
+                    >
+                      Confirmar Limpeza
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearGallery(false)}
+                      className="px-2 py-1 text-[11px] text-slate-400 hover:text-white"
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearGallery(true)}
+                    className="px-3 py-1.5 text-xs font-medium text-rose-300 bg-rose-950/50 hover:bg-rose-900/60 border border-rose-800/50 rounded-lg transition-colors flex items-center gap-1.5"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Limpar Galeria</span>
+                  </button>
+                )
+              )}
+            </div>
+
             <button
-              onClick={() => setViewMode('TITLE')}
+              onClick={() => {
+                setConfirmClearGallery(false);
+                setViewMode('TITLE');
+              }}
               className="px-4 py-2 text-xs font-medium text-slate-300 bg-slate-800 hover:bg-slate-700 rounded-lg transition-colors"
             >
               Voltar ao Menu

@@ -48,12 +48,12 @@ Ao exportar, o projeto é compilado em um pacote **autossuficiente em HTML5 / De
 - **Abertura de Estúdio (`StudioIntroScreen`)**: Tela de splash inicial configurável com suporte a vídeo MP4 e apresentação vetorial animada em *fallback* automático.
 
 ### 🛠️ Depuração, Validação Estrita, Simulador & Áudio Offline
-- **Validador Determinístico de Projeto (`projectValidator`)**: Audita projetos manuais ou importados sem corrigir silenciosamente erros de lógica narrativa. Classifica ocorrências em **Erros**, **Alertas** e **Informações**, checando schema/tipos, IDs duplicados, referências quebradas, loops sem saída, becos sem saída, condições contraditórias, finais inalcançáveis e mídias ausentes — com botão **"Localizar no Editor"** e exportação de relatório `.json`.
-- **Simulador Headless de Rotas (`routeSimulator`)**: Executa todas as bifurcações sem renderização audiovisual usando exatamente as regras do runtime (`shouldDisplayDialogue`, `evaluateChoiceLock`, crafting de inventário, PAC hotspots e finais condicionais). Verifica alcançabilidade de cenas/finais, detecta soft-locks e ciclos, respeita orçamento configurável de estados/profundidade sinalizando análises inconclusivas e exporta relatório `.json`.
-- **Importação & Exportação Modular (`modularIo`)**: Exporte e importe parcialmente **Cenas e Diálogos**, **Personagens e Expressões**, **Escolhas e Ramificações**, **Variáveis e Condições**, **Inventário e Receitas**, **Assets** ou **Finais**. Exibe *preview* de conflitos e referências antes de aplicar, preserva IDs e nunca sobrescreve conteúdo não selecionado.
+- **Validador Determinístico & JSON Schema Draft 2020-12 (`projectValidator`)**: Audita projetos manuais, colados ou importados (sem exceções com entradas malformadas) validando registros aninhados, enums, `schemaVersion`, IDs duplicados, referências quebradas, loops sem saída, becos sem saída, condições contraditórias, finais inalcançáveis e mídias ausentes. Separa validação de reparo: alterações sugeridas são exibidas em *diff* explícito antes de aplicar, sem redirecionar destinos quebrados silenciosamente, com opção de **Importar como Cópia** em colisões de ID e alertas em falhas de `localStorage`.
+- **Simulador Headless de Rotas (`routeSimulator`)**: Executa todas as bifurcações sem renderização audiovisual compartilhando as regras determinísticas de `storyUtils` (`applyUseItem`, `applyCombineItems`, `applyChoiceEffects`, `applyHotspotEffects`, `evaluateChoiceLock`, `findNextDisplayableDialogueIndex` e `resolveEndingForScene`). Modela uso opcional de itens, crafting não forçado (respeitando `settings.showInventoryFooter`), fases separadas (`enter` vs `explore`) que evitam reexecução de falas de entrada em loops PAC, soft-locks reais e resolução de finais no limite de profundidade, sinalizando análises inconclusivas ao atingir orçamento máximo.
+- **Importação & Exportação Modular (`modularIo`)**: Exporte e importe parcialmente **Cenas e Diálogos**, **Personagens e Expressões**, **Escolhas e Ramificações**, **Variáveis e Condições** (incluindo `endingConditions`), **Inventário e Receitas**, **Assets** ou **Finais**. Valida dependências exclusivamente sobre o conjunto efetivo selecionado, propaga renomeações (`rename`) para todas as referências afetadas e nunca sobrescreve conteúdo não selecionado.
 - **Asset Manager Centralizado (`assetManager`)**: Rastreia exatamente onde cada mídia é usada, permite **substituição global** em todo o projeto, gera **mockups SVG automáticos** offline para recursos ausentes e exporta um **Manifesto JSON** (`id`, `category`, `specs`, `status`, `usages`).
 - **Templates Reutilizáveis (`templateManager`)**: Presets editáveis, importáveis e exportáveis para investigação PAC, relacionamentos/afinidade, inventário + fusão, exploração hub, enigmas compostos e finais condicionais.
-- **Testar Daqui (1 Clique), Rollback & Debug HUD**: Execute a partir de qualquer cena/linha, volte decisões com Rollback estilo Ren'Py e inspecione variáveis/travas em tempo real.
+- **Testar Daqui (1 Clique), Rollback & Debug HUD**: Execute a partir de qualquer cena/linha (iniciando variáveis/inventário de estado limpo e sinalizando opções totalmente bloqueadas), volte decisões com Rollback consistente entre saves e inspecione variáveis/travas em tempo real.
 - **Sintetizador Web Audio Procedural (`audioEngine`)**: BGM e SFX gerados 100% offline sem dependência externa.
 
 ---
@@ -80,7 +80,7 @@ O **VN Studio** opera **100% offline** e não depende de APIs ou serviços exter
 
 ## 📦 Exportação Multiplataforma
 
-O módulo `gameExporter` gera pacotes prontos para distribuição sem necessidade de compiladores externos para web:
+O módulo `gameExporter` realiza **auditoria prévia de portabilidade** (sinalizando URLs externas `http(s)` ou recursos não portáveis antes da geração), serializa o JSON com escape seguro dentro de `<script>` (`safeSerializeJsonForHtmlScript`), materializa todas as mídias locais e sprites de expressões em Data URIs (HTML único) ou pasta `assets/` (ZIPs) e gera pacotes prontos para distribuição sem necessidade de compiladores externos para web:
 
 | Plataforma / Alvo | Conteúdo do Pacote Gerado |
 | :--- | :--- |
@@ -211,8 +211,8 @@ Narrador [bgm: theme_mystery]: Um vento frio atravessa o corredor.
 │       ├── schemaMigration.ts   # Versionamento e migração determinística v1 -> v2
 │       ├── storage.ts           # Persistência de projetos, saves, finais e CGs
 │       ├── storyAnalyzer.ts     # Analisador auxiliar de grafo narrativo
-│       ├── storySdk.ts          # Gerador do pacote Story SDK (.zip)
-│       ├── storyUtils.ts        # Interpolação {var}, condições e parser de Roteiro Rápido
+│       ├── storySdk.ts          # Gerador do pacote Story SDK (.zip) e Schema Draft 2020-12
+│       ├── storyUtils.ts        # Regras compartilhadas de runtime (condições, efeitos, inventário, finais) e Roteiro Rápido
 │       └── templateManager.ts   # Persistência e aplicação segura de templates
 ├── docs/
 │   └── TECHNICAL_ARCHITECTURE.md

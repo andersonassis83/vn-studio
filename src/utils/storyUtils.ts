@@ -6,11 +6,57 @@
 import {
   VNChoice,
   VNDialogue,
+  VNEnding,
+  VNHotspot,
+  VNInventoryItem,
+  VNItemRecipe,
   VNProject,
+  VNScene,
   VNVariable,
   VNVariableCondition,
 } from '../types/vn';
 import { PRESET_CHARACTERS } from './fallbackRegistry';
+
+/**
+ * Builds the initial variables map from project variable declarations.
+ */
+export function buildInitialVariables(project: VNProject): Record<string, number> {
+  const map: Record<string, number> = {};
+  (project.variables || []).forEach((v) => {
+    if (v && v.key) {
+      map[v.key] = v.initialValue ?? 0;
+    }
+  });
+  return map;
+}
+
+/**
+ * Applies numeric variable deltas deterministically (unclamped arithmetic;
+ * min/max on VNVariable are used strictly as UI progress gauge bounds).
+ */
+export function applyVariableEffects(
+  variables: Record<string, number>,
+  effects?: Record<string, number>,
+  projectVariables?: VNVariable[]
+): {
+  variables: Record<string, number>;
+  changes: string[];
+} {
+  const next = { ...variables };
+  const changes: string[] = [];
+  if (!effects) return { variables: next, changes };
+
+  Object.entries(effects).forEach(([key, delta]) => {
+    if (typeof delta !== 'number' || Number.isNaN(delta)) return;
+    const current = next[key] ?? 0;
+    next[key] = current + delta;
+    const varDef = projectVariables?.find((v) => v.key === key);
+    const sign = delta > 0 ? `+${delta}` : `${delta}`;
+    changes.push(`${sign} ${varDef?.name || key}`);
+  });
+
+  return { variables: next, changes };
+}
 
 /**
  * Replaces {variableKey} tokens in dialogue/narration text with live runtime values.
@@ -71,16 +117,20 @@ export function evaluateVariableCondition(
 export function evaluateChoiceLock(
   choice: VNChoice,
   variables: Record<string, number>,
-  inventory: string[]
+  inventory: string[],
+  projectItems?: VNInventoryItem[]
 ): {
   isLocked: boolean;
   reason?: string;
 } {
   // Check item requirement
   if (choice.requiredItemId && !inventory.includes(choice.requiredItemId)) {
+    const itemName =
+      projectItems?.find((i) => i.id === choice.requiredItemId)?.name ||
+      choice.requiredItemId;
     return {
       isLocked: true,
-      reason: choice.requiredItemFailedMessage || `Requer item: ${choice.requiredItemId}`,
+      reason: choice.requiredItemFailedMessage || `Requer item: ${itemName}`,
     };
   }
 
@@ -119,6 +169,21 @@ export function evaluateChoiceLock(
 }
 
 /**
+ * Returns true if the scene has at least one choice and every single choice is locked under current state.
+ */
+export function areAllChoicesLocked(
+  choices: VNChoice[] | undefined,
+  variables: Record<string, number>,
+  inventory: string[],
+  projectItems?: VNInventoryItem[]
+): boolean {
+  if (!choices || choices.length === 0) return false;
+  return choices.every(
+    (c) => evaluateChoiceLock(c, variables, inventory, projectItems).isLocked
+  );
+}
+
+/**
  * Checks whether a conditional VNDialogue should be displayed or skipped.
  */
 export function shouldDisplayDialogue(
@@ -133,6 +198,229 @@ export function shouldDisplayDialogue(
     return false;
   }
   return true;
+}
+
+/**
+ * Finds the next displayable dialogue index at or after `startIdx`.
+ * Returns -1 when no displayable line remains.
+ */
+export function findNextDisplayableDialogueIndex(
+  scene: VNScene | undefined,
+  startIdx: number,
+  variables: Record<string, number>,
+  inventory: string[]
+): number {
+  if (!scene || !scene.dialogues || scene.dialogues.length === 0) return -1;
+  for (let i = Math.max(0, startIdx); i < scene.dialogues.length; i++) {
+    if (shouldDisplayDialogue(scene.dialogues[i], variables, inventory)) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Resolves the target VNEnding consistently across VNPlayer, HTML Exporter, and Route Simulator.
+ * Priority: explicit endingId -> first conditional ending matching all 6 operators -> first project ending.
+ */
+export function resolveEndingForScene(
+  project: VNProject,
+  endingId?: string,
+  variables: Record<string, number> = {}
+): VNEnding | undefined {
+  const endings = project.endings || [];
+  if (endings.length === 0) return undefined;
+
+  if (endingId) {
+    const explicit = endings.find((e) => e.id === endingId);
+    if (explicit) return explicit;
+  }
+
+  const conditional = endings.find((e) => {
+    if (!e.requiredConditions || e.requiredConditions.length === 0) return false;
+    return e.requiredConditions.every((cond) =>
+      evaluateVariableCondition(cond, variables)
+    );
+  });
+
+  return conditional || endings[0];
+}
+
+/**
+ * Applies using a usable inventory item deterministically.
+ */
+export function applyUseItem(
+  item: VNInventoryItem,
+  variables: Record<string, number>,
+  inventory: string[],
+  projectVariables?: VNVariable[]
+): {
+  variables: Record<string, number>;
+  inventory: string[];
+  changes: string[];
+  message: string;
+} {
+  const eff = applyVariableEffects(
+    variables,
+    item.variableEffectsOnUse,
+    projectVariables
+  );
+  const nextInv = item.consumeOnUse
+    ? inventory.filter((id) => id !== item.id)
+    : [...inventory];
+
+  return {
+    variables: eff.variables,
+    inventory: nextInv,
+    changes: eff.changes,
+    message: item.useMessage || `Você utilizou ${item.name}!`,
+  };
+}
+
+/**
+ * Applies item fusion (crafting) deterministically.
+ */
+export function applyCombineItems(
+  recipes: VNItemRecipe[] | undefined,
+  catalog: VNInventoryItem[] | undefined,
+  itemAId: string,
+  itemBId: string,
+  inventory: string[]
+): {
+  fused: boolean;
+  recipe?: VNItemRecipe;
+  inventory: string[];
+  message: string;
+} {
+  const itemA = (catalog || []).find((i) => i.id === itemAId);
+  const itemB = (catalog || []).find((i) => i.id === itemBId);
+
+  const recipe = (recipes || []).find(
+    (r) =>
+      (r.itemAId === itemAId && r.itemBId === itemBId) ||
+      (r.itemAId === itemBId && r.itemBId === itemAId)
+  );
+
+  if (!recipe) {
+    return {
+      fused: false,
+      inventory: [...inventory],
+      message: `Não é possível combinar "${itemA?.name || itemAId}" com "${itemB?.name || itemBId}".`,
+    };
+  }
+
+  const resultItem = (catalog || []).find((i) => i.id === recipe.resultItemId);
+  let next = [...inventory];
+  if (recipe.consumeIngredients !== false) {
+    next = next.filter((id) => id !== itemAId && id !== itemBId);
+  }
+  if (!next.includes(recipe.resultItemId)) {
+    next.push(recipe.resultItemId);
+  }
+
+  return {
+    fused: true,
+    recipe,
+    inventory: next,
+    message:
+      recipe.message ||
+      `✦ Fusão Realizada: ${itemA?.name || itemAId} + ${itemB?.name || itemBId} ➔ ${resultItem?.name || recipe.resultItemId}!`,
+  };
+}
+
+/**
+ * Applies all choice side effects (variables, itemRewards, itemRemovals) synchronously.
+ */
+export function applyChoiceEffects(
+  choice: VNChoice,
+  variables: Record<string, number>,
+  inventory: string[],
+  projectVariables?: VNVariable[]
+): {
+  variables: Record<string, number>;
+  inventory: string[];
+  changes: string[];
+  addedItems: string[];
+} {
+  const eff = applyVariableEffects(variables, choice.variableEffects, projectVariables);
+  let nextInv = [...inventory];
+  const addedItems: string[] = [];
+
+  if (choice.itemRewards && choice.itemRewards.length > 0) {
+    choice.itemRewards.forEach((id) => {
+      if (id && !nextInv.includes(id)) {
+        nextInv.push(id);
+        addedItems.push(id);
+      }
+    });
+  }
+
+  if (choice.itemRemovals && choice.itemRemovals.length > 0) {
+    nextInv = nextInv.filter((id) => !choice.itemRemovals!.includes(id));
+  }
+
+  return {
+    variables: eff.variables,
+    inventory: nextInv,
+    changes: eff.changes,
+    addedItems,
+  };
+}
+
+/**
+ * Evaluates and applies a Point-and-Click hotspot interaction synchronously.
+ */
+export function applyHotspotEffects(
+  hotspot: VNHotspot,
+  variables: Record<string, number>,
+  inventory: string[],
+  triggeredHotspots: string[],
+  projectVariables?: VNVariable[],
+  projectItems?: VNInventoryItem[]
+): {
+  blocked: boolean;
+  reason?: string;
+  variables: Record<string, number>;
+  inventory: string[];
+  triggeredHotspots: string[];
+  changes: string[];
+  collectedItemId?: string;
+} {
+  if (hotspot.requiredItemId && !inventory.includes(hotspot.requiredItemId)) {
+    const reqItem = (projectItems || []).find((i) => i.id === hotspot.requiredItemId);
+    return {
+      blocked: true,
+      reason:
+        hotspot.requiredItemFailedMessage ||
+        `Trancado! Requer: ${reqItem?.name || 'Item Especial'}`,
+      variables: { ...variables },
+      inventory: [...inventory],
+      triggeredHotspots: [...triggeredHotspots],
+      changes: [],
+    };
+  }
+
+  let collectedItemId: string | undefined;
+  const nextInv = [...inventory];
+  if (hotspot.itemRewardId && !nextInv.includes(hotspot.itemRewardId)) {
+    nextInv.push(hotspot.itemRewardId);
+    collectedItemId = hotspot.itemRewardId;
+  }
+
+  const eff = applyVariableEffects(variables, hotspot.variableEffects, projectVariables);
+  const nextTriggered = [...triggeredHotspots];
+  if (hotspot.consumedOnce && !nextTriggered.includes(hotspot.id)) {
+    nextTriggered.push(hotspot.id);
+  }
+
+  return {
+    blocked: false,
+    variables: eff.variables,
+    inventory: nextInv,
+    triggeredHotspots: nextTriggered,
+    changes: eff.changes,
+    collectedItemId,
+  };
 }
 
 const VALID_EXPRESSIONS = new Set([

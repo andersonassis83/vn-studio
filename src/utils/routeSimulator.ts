@@ -16,15 +16,21 @@ import {
   VNScene,
 } from '../types/vn';
 import {
+  applyChoiceEffects,
+  applyCombineItems,
+  applyHotspotEffects,
+  applyUseItem,
+  applyVariableEffects,
+  buildInitialVariables,
   evaluateChoiceLock,
-  evaluateVariableCondition,
-  shouldDisplayDialogue,
+  findNextDisplayableDialogueIndex,
+  resolveEndingForScene,
 } from './storyUtils';
 
 export interface RouteTraceStep {
   sceneId: string;
   sceneTitle: string;
-  actionType: 'start' | 'choice' | 'next_scene' | 'pac_hotspot' | 'craft' | 'ending';
+  actionType: 'start' | 'choice' | 'next_scene' | 'pac_hotspot' | 'craft' | 'use_item' | 'ending';
   actionLabel: string;
 }
 
@@ -101,6 +107,7 @@ export interface RouteSimulationReport {
 }
 
 interface SimState {
+  phase: 'enter' | 'explore';
   sceneId: string;
   variables: Record<string, number>;
   inventory: string[];
@@ -111,6 +118,7 @@ interface SimState {
 }
 
 function canonicalStateKey(
+  phase: 'enter' | 'explore',
   sceneId: string,
   variables: Record<string, number>,
   inventory: string[],
@@ -122,89 +130,47 @@ function canonicalStateKey(
     .join(',');
   const invSorted = [...inventory].sort().join(',');
   const hsSorted = [...triggeredHotspots].sort().join(',');
-  return `${sceneId}|V:${varEntries}|I:${invSorted}|H:${hsSorted}`;
+  return `${phase}|${sceneId}|V:${varEntries}|I:${invSorted}|H:${hsSorted}`;
+}
+
+function recordsEqual(a: Record<string, number>, b: Record<string, number>): boolean {
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  return keysA.every((k) => a[k] === b[k]);
+}
+
+function arraysEqual(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  return a.every((v, idx) => v === b[idx]);
 }
 
 /**
- * Applies any craftable recipes automatically as available player inventory transitions
- * so conditional locks requiring fused items are accurately evaluated.
+ * Executes a scene's sequential displayable dialogues once upon entering the scene,
+ * using the exact findNextDisplayableDialogueIndex order as VNPlayer.tsx.
  */
-function expandCraftableInventory(
+function executeSceneEntryDialogues(
   project: VNProject,
-  inventory: string[]
-): { inventory: string[]; craftedNames: string[] } {
-  let nextInv = [...inventory];
-  const craftedNames: string[] = [];
-  const recipes = project.itemRecipes || [];
-  let changed = true;
-  let guard = 0;
-
-  while (changed && guard < 20) {
-    changed = false;
-    guard++;
-    for (const r of recipes) {
-      if (
-        nextInv.includes(r.itemAId) &&
-        nextInv.includes(r.itemBId) &&
-        !nextInv.includes(r.resultItemId)
-      ) {
-        if (r.consumeIngredients !== false) {
-          nextInv = nextInv.filter((id) => id !== r.itemAId && id !== r.itemBId);
-        }
-        nextInv.push(r.resultItemId);
-        craftedNames.push(r.resultItemId);
-        changed = true;
-      }
-    }
-  }
-  return { inventory: nextInv, craftedNames };
-}
-
-/**
- * Executes a scene's sequential displayable dialogues identically to VNPlayer.tsx.
- */
-function executeSceneDialogues(
   scene: VNScene,
   vars: Record<string, number>,
   inv: string[]
 ): { variables: Record<string, number>; inventory: string[] } {
   let nextVars = { ...vars };
-  let nextInv = [...inv];
+  const nextInv = [...inv];
 
-  for (const d of scene.dialogues || []) {
-    if (!shouldDisplayDialogue(d, nextVars, nextInv)) continue;
+  let idx = findNextDisplayableDialogueIndex(scene, 0, nextVars, nextInv);
+  while (idx >= 0) {
+    const d = scene.dialogues[idx];
     if (d.variableEffects) {
-      Object.entries(d.variableEffects).forEach(([k, delta]) => {
-        nextVars[k] = (nextVars[k] ?? 0) + delta;
-      });
+      nextVars = applyVariableEffects(nextVars, d.variableEffects, project.variables).variables;
     }
     if (d.itemRewardId && !nextInv.includes(d.itemRewardId)) {
-      const existsInCatalog = (scene && true) && d.itemRewardId;
-      if (existsInCatalog) {
-        nextInv.push(d.itemRewardId);
-      }
+      nextInv.push(d.itemRewardId);
     }
+    idx = findNextDisplayableDialogueIndex(scene, idx + 1, nextVars, nextInv);
   }
-  return { variables: nextVars, inventory: nextInv };
-}
 
-/**
- * Resolves ending using exact VNPlayer `triggerEnding` priority rules.
- */
-function resolveEndingForScene(
-  project: VNProject,
-  scene: VNScene,
-  variables: Record<string, number>
-): VNEnding | undefined {
-  if (scene.endingId) {
-    const direct = (project.endings || []).find((e) => e.id === scene.endingId);
-    if (direct) return direct;
-  }
-  const byCondition = (project.endings || []).find((e) => {
-    if (!e.requiredConditions || e.requiredConditions.length === 0) return false;
-    return e.requiredConditions.every((cond) => evaluateVariableCondition(cond, variables));
-  });
-  return byCondition || project.endings?.[0];
+  return { variables: nextVars, inventory: nextInv };
 }
 
 /**
@@ -220,10 +186,10 @@ export function simulateProjectRoutes(
   const sceneMap = new Map<string, VNScene>();
   (project.scenes || []).forEach((s) => sceneMap.set(s.id, s));
 
-  const initVars: Record<string, number> = {};
-  (project.variables || []).forEach((v) => {
-    initVars[v.key] = v.initialValue;
-  });
+  const initVars = buildInitialVariables(project);
+  const itemCatalog = project.items || [];
+  const recipes = project.itemRecipes || [];
+  const inventoryFooterActive = project.settings?.showInventoryFooter !== false;
 
   const visitedKeys = new Set<string>();
   const reachableScenes = new Set<string>();
@@ -234,8 +200,14 @@ export function simulateProjectRoutes(
   const loopsObserved: Array<{ fromSceneId: string; toSceneId: string; via: string }> = [];
 
   // Track which choices/hotspots were seen in reachable scenes and whether they ever unlocked
-  const encounteredChoices = new Map<string, { scene: VNScene; choice: VNChoice; everUnlocked: boolean; lastReason: string }>();
-  const encounteredHotspots = new Map<string, { scene: VNScene; hotspot: VNHotspot; everUnlocked: boolean; lastReason: string }>();
+  const encounteredChoices = new Map<
+    string,
+    { scene: VNScene; choice: VNChoice; everUnlocked: boolean; lastReason: string }
+  >();
+  const encounteredHotspots = new Map<
+    string,
+    { scene: VNScene; hotspot: VNHotspot; everUnlocked: boolean; lastReason: string }
+  >();
 
   let inconclusive = false;
   let inconclusiveReason: string | undefined;
@@ -280,6 +252,7 @@ export function simulateProjectRoutes(
 
   const queue: SimState[] = [
     {
+      phase: 'enter',
       sceneId: firstScene.id,
       variables: initVars,
       inventory: [],
@@ -308,13 +281,17 @@ export function simulateProjectRoutes(
     const scene = sceneMap.get(current.sceneId);
     if (!scene) continue;
 
-    // Note: dialogues execute on entering a scene (if scene hasn't just looped within PAC sub-step)
-    const afterDial = executeSceneDialogues(scene, current.variables, current.inventory);
-    const crafted = expandCraftableInventory(project, afterDial.inventory);
-    const stateVars = afterDial.variables;
-    const stateInv = crafted.inventory;
+    // Entry dialogues run ONLY on phase === 'enter'; in-scene 'explore' steps never replay entry effects.
+    const postEntry =
+      current.phase === 'enter'
+        ? executeSceneEntryDialogues(project, scene, current.variables, current.inventory)
+        : { variables: { ...current.variables }, inventory: [...current.inventory] };
+
+    const stateVars = postEntry.variables;
+    const stateInv = postEntry.inventory;
 
     const stateKey = canonicalStateKey(
+      current.phase,
       scene.id,
       stateVars,
       stateInv,
@@ -326,15 +303,9 @@ export function simulateProjectRoutes(
     reachableScenes.add(scene.id);
     if (current.depth > maxDepthReached) maxDepthReached = current.depth;
 
-    if (current.depth >= maxDepth) {
-      inconclusive = true;
-      inconclusiveReason = `Profundidade máxima (${maxDepth} transições) atingida em "${scene.title}".`;
-      continue;
-    }
-
-    // Check ending scene
+    // Check ending BEFORE depth limit so endings reached at depth === maxDepth resolve cleanly
     if (scene.isEnding) {
-      const resolvedEnding = resolveEndingForScene(project, scene, stateVars);
+      const resolvedEnding = resolveEndingForScene(project, scene.endingId, stateVars);
       if (resolvedEnding && !reachedEndings.has(resolvedEnding.id)) {
         reachedEndings.set(resolvedEnding.id, {
           endingId: resolvedEnding.id,
@@ -356,24 +327,131 @@ export function simulateProjectRoutes(
       continue;
     }
 
+    if (current.depth >= maxDepth) {
+      inconclusive = true;
+      inconclusiveReason = `Profundidade máxima (${maxDepth} transições) atingida em "${scene.title}".`;
+      continue;
+    }
+
     let outgoingTransitionsFromState = 0;
 
-    // Evaluate PAC hotspots if scene is point_and_click
+    // 1. Optional inventory actions (available only when inventory footer HUD is enabled)
+    if (inventoryFooterActive) {
+      // 1a. Usable items
+      for (const itemId of stateInv) {
+        const itemDef = itemCatalog.find((it) => it.id === itemId);
+        if (!itemDef || !itemDef.usable) continue;
+
+        const useRes = applyUseItem(itemDef, stateVars, stateInv, project.variables);
+        const stateChanged =
+          !recordsEqual(useRes.variables, stateVars) ||
+          !arraysEqual(useRes.inventory, stateInv);
+        if (!stateChanged) continue;
+
+        const nextKey = canonicalStateKey(
+          'explore',
+          scene.id,
+          useRes.variables,
+          useRes.inventory,
+          current.triggeredHotspots
+        );
+        if (!visitedKeys.has(nextKey)) {
+          outgoingTransitionsFromState++;
+          queue.push({
+            phase: 'explore',
+            sceneId: scene.id,
+            variables: useRes.variables,
+            inventory: useRes.inventory,
+            triggeredHotspots: [...current.triggeredHotspots],
+            depth: current.depth + 1,
+            pathSceneIds: current.pathSceneIds,
+            trace: [
+              ...current.trace,
+              {
+                sceneId: scene.id,
+                sceneTitle: scene.title,
+                actionType: 'use_item',
+                actionLabel: `Usar item: "${itemDef.name}"`,
+              },
+            ],
+          });
+        }
+      }
+
+      // 1b. Optional Crafting recipes (never auto-fused)
+      for (const recipe of recipes) {
+        if (!stateInv.includes(recipe.itemAId) || !stateInv.includes(recipe.itemBId)) continue;
+        const combRes = applyCombineItems(
+          recipes,
+          itemCatalog,
+          recipe.itemAId,
+          recipe.itemBId,
+          stateInv
+        );
+        if (!combRes.fused) continue;
+
+        const invChanged =
+          !arraysEqual(combRes.inventory, stateInv) ||
+          !stateInv.includes(recipe.resultItemId);
+        if (!invChanged) continue;
+
+        const nextKey = canonicalStateKey(
+          'explore',
+          scene.id,
+          stateVars,
+          combRes.inventory,
+          current.triggeredHotspots
+        );
+        if (!visitedKeys.has(nextKey)) {
+          outgoingTransitionsFromState++;
+          const resName =
+            itemCatalog.find((it) => it.id === recipe.resultItemId)?.name ||
+            recipe.resultItemId;
+          queue.push({
+            phase: 'explore',
+            sceneId: scene.id,
+            variables: { ...stateVars },
+            inventory: combRes.inventory,
+            triggeredHotspots: [...current.triggeredHotspots],
+            depth: current.depth + 1,
+            pathSceneIds: current.pathSceneIds,
+            trace: [
+              ...current.trace,
+              {
+                sceneId: scene.id,
+                sceneTitle: scene.title,
+                actionType: 'craft',
+                actionLabel: `Fusão: ${recipe.itemAId} + ${recipe.itemBId} → ${resName}`,
+              },
+            ],
+          });
+        }
+      }
+    }
+
+    // 2. Evaluate PAC hotspots if scene is point_and_click
     if (scene.mode === 'point_and_click' && Array.isArray(scene.hotspots)) {
       for (const hs of scene.hotspots) {
         if (hs.consumedOnce && current.triggeredHotspots.includes(hs.id)) continue;
 
         const hsKey = `${scene.id}::${hs.id}`;
-        const isLocked = Boolean(hs.requiredItemId && !stateInv.includes(hs.requiredItemId));
+        const hsOutcome = applyHotspotEffects(
+          hs,
+          stateVars,
+          stateInv,
+          current.triggeredHotspots,
+          project.variables,
+          itemCatalog
+        );
         const prevRecord = encounteredHotspots.get(hsKey);
 
-        if (isLocked) {
+        if (hsOutcome.blocked) {
           if (!prevRecord) {
             encounteredHotspots.set(hsKey, {
               scene,
               hotspot: hs,
               everUnlocked: false,
-              lastReason: hs.requiredItemFailedMessage || `Requer item: ${hs.requiredItemId}`,
+              lastReason: hsOutcome.reason || `Requer item: ${hs.requiredItemId}`,
             });
           }
           continue;
@@ -386,61 +464,78 @@ export function simulateProjectRoutes(
           lastReason: '',
         });
 
-        const nextVars = { ...stateVars };
-        if (hs.variableEffects) {
-          Object.entries(hs.variableEffects).forEach(([k, delta]) => {
-            nextVars[k] = (nextVars[k] ?? 0) + delta;
-          });
+        // If hotspot specifies targetSceneId, it must exist to be traversable
+        if (hs.targetSceneId && !sceneMap.has(hs.targetSceneId)) {
+          continue;
         }
-        let nextInv = [...stateInv];
-        if (hs.itemRewardId && !nextInv.includes(hs.itemRewardId)) {
-          nextInv.push(hs.itemRewardId);
+
+        const leavesCurrentScene = Boolean(hs.targetSceneId && hs.targetSceneId !== scene.id);
+        const targetId = leavesCurrentScene ? hs.targetSceneId! : scene.id;
+        const nextPhase: 'enter' | 'explore' = leavesCurrentScene ? 'enter' : 'explore';
+
+        // Non-leaving hotspots that neither consume once nor mutate vars/inventory change no state
+        const changesLocalState =
+          !recordsEqual(hsOutcome.variables, stateVars) ||
+          !arraysEqual(hsOutcome.inventory, stateInv) ||
+          !arraysEqual(hsOutcome.triggeredHotspots, current.triggeredHotspots);
+
+        if (!leavesCurrentScene && !changesLocalState) {
+          continue;
         }
-        nextInv = expandCraftableInventory(project, nextInv).inventory;
 
-        const nextHotspots = hs.consumedOnce
-          ? [...current.triggeredHotspots, hs.id]
-          : [...current.triggeredHotspots];
-
-        const targetId = hs.targetSceneId || scene.id;
-        if (hs.targetSceneId && current.pathSceneIds.includes(hs.targetSceneId)) {
-          const edgeKey = `${scene.id}->${hs.targetSceneId}::hs:${hs.id}`;
+        if (leavesCurrentScene && current.pathSceneIds.includes(targetId)) {
+          const edgeKey = `${scene.id}->${targetId}::hs:${hs.id}`;
           if (!loopEdgesSeen.has(edgeKey)) {
             loopEdgesSeen.add(edgeKey);
             loopsObserved.push({
               fromSceneId: scene.id,
-              toSceneId: hs.targetSceneId,
+              toSceneId: targetId,
               via: `Hotspot "${hs.title}"`,
             });
           }
         }
 
-        outgoingTransitionsFromState++;
-        queue.push({
-          sceneId: targetId,
-          variables: nextVars,
-          inventory: nextInv,
-          triggeredHotspots: nextHotspots,
-          depth: current.depth + 1,
-          pathSceneIds: hs.targetSceneId ? [...current.pathSceneIds, targetId] : current.pathSceneIds,
-          trace: [
-            ...current.trace,
-            {
-              sceneId: scene.id,
-              sceneTitle: scene.title,
-              actionType: 'pac_hotspot',
-              actionLabel: `Hotspot PAC: "${hs.title}"`,
-            },
-          ],
-        });
+        const nextKey = canonicalStateKey(
+          nextPhase,
+          targetId,
+          hsOutcome.variables,
+          hsOutcome.inventory,
+          hsOutcome.triggeredHotspots
+        );
+        if (!visitedKeys.has(nextKey)) {
+          outgoingTransitionsFromState++;
+          queue.push({
+            phase: nextPhase,
+            sceneId: targetId,
+            variables: hsOutcome.variables,
+            inventory: hsOutcome.inventory,
+            triggeredHotspots: hsOutcome.triggeredHotspots,
+            depth: current.depth + 1,
+            pathSceneIds: leavesCurrentScene
+              ? [...current.pathSceneIds, targetId]
+              : current.pathSceneIds,
+            trace: [
+              ...current.trace,
+              {
+                sceneId: scene.id,
+                sceneTitle: scene.title,
+                actionType: 'pac_hotspot',
+                actionLabel: `Hotspot PAC: "${hs.title}"`,
+              },
+            ],
+          });
+        } else if (leavesCurrentScene) {
+          // Exiting to an already-explored valid scene is NOT a soft-lock
+          outgoingTransitionsFromState++;
+        }
       }
     }
 
-    // Evaluate scene choices
+    // 3. Evaluate scene choices
     const choices = scene.choices || [];
     for (const ch of choices) {
       const chKey = `${scene.id}::${ch.id}`;
-      const lock = evaluateChoiceLock(ch, stateVars, stateInv);
+      const lock = evaluateChoiceLock(ch, stateVars, stateInv, itemCatalog);
       const prevRecord = encounteredChoices.get(chKey);
 
       if (lock.isLocked) {
@@ -464,21 +559,7 @@ export function simulateProjectRoutes(
 
       if (!sceneMap.has(ch.targetSceneId)) continue;
 
-      const nextVars = { ...stateVars };
-      if (ch.variableEffects) {
-        Object.entries(ch.variableEffects).forEach(([k, delta]) => {
-          nextVars[k] = (nextVars[k] ?? 0) + delta;
-        });
-      }
-
-      let nextInv = [...stateInv];
-      (ch.itemRewards || []).forEach((id) => {
-        if (!nextInv.includes(id)) nextInv.push(id);
-      });
-      if (ch.itemRemovals && ch.itemRemovals.length > 0) {
-        nextInv = nextInv.filter((id) => !ch.itemRemovals!.includes(id));
-      }
-      nextInv = expandCraftableInventory(project, nextInv).inventory;
+      const chOutcome = applyChoiceEffects(ch, stateVars, stateInv, project.variables);
 
       if (current.pathSceneIds.includes(ch.targetSceneId)) {
         const edgeKey = `${scene.id}->${ch.targetSceneId}::ch:${ch.id}`;
@@ -494,9 +575,10 @@ export function simulateProjectRoutes(
 
       outgoingTransitionsFromState++;
       queue.push({
+        phase: 'enter',
         sceneId: ch.targetSceneId,
-        variables: nextVars,
-        inventory: nextInv,
+        variables: chOutcome.variables,
+        inventory: chOutcome.inventory,
         triggeredHotspots: [...current.triggeredHotspots],
         depth: current.depth + 1,
         pathSceneIds: [...current.pathSceneIds, ch.targetSceneId],
@@ -512,8 +594,13 @@ export function simulateProjectRoutes(
       });
     }
 
-    // Direct nextSceneId when choices is empty
-    if (scene.mode !== 'point_and_click' && choices.length === 0 && scene.nextSceneId && sceneMap.has(scene.nextSceneId)) {
+    // 4. Direct nextSceneId when choices is empty (only in non-PAC scenes)
+    if (
+      scene.mode !== 'point_and_click' &&
+      choices.length === 0 &&
+      scene.nextSceneId &&
+      sceneMap.has(scene.nextSceneId)
+    ) {
       if (current.pathSceneIds.includes(scene.nextSceneId)) {
         const edgeKey = `${scene.id}->${scene.nextSceneId}::next`;
         if (!loopEdgesSeen.has(edgeKey)) {
@@ -527,6 +614,7 @@ export function simulateProjectRoutes(
       }
       outgoingTransitionsFromState++;
       queue.push({
+        phase: 'enter',
         sceneId: scene.nextSceneId,
         variables: { ...stateVars },
         inventory: [...stateInv],
@@ -545,14 +633,16 @@ export function simulateProjectRoutes(
       });
     }
 
-    // Soft-lock detection in live simulation
+    // 5. Soft-lock detection in live simulation
     if (outgoingTransitionsFromState === 0 && !softLockSeenScenes.has(scene.id)) {
       softLockSeenScenes.add(scene.id);
       softLocks.push({
         sceneId: scene.id,
         sceneTitle: scene.title,
         reason:
-          choices.length > 0
+          scene.mode === 'point_and_click'
+            ? 'Cena Point & Click sem saída desbloqueada neste estado da simulação.'
+            : choices.length > 0
             ? 'Nenhuma escolha estava desbloqueada neste estado da simulação.'
             : 'Cena não é Final e não possui nenhuma saída válida disponível.',
         traceToSoftLock: current.trace,

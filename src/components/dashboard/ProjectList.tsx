@@ -11,6 +11,8 @@ import {
   duplicateProject,
   exportProjectToJson,
   importProjectFromJson,
+  analyzeProjectImportJson,
+  ProjectImportAnalysis,
   saveOrUpdateProject,
 } from '../../utils/storage';
 import {
@@ -35,9 +37,11 @@ import {
   Award,
   Layers,
   X,
-  Bot,
+  FileCode,
   ShieldCheck,
   Package,
+  AlertTriangle,
+  CheckCircle2,
 } from 'lucide-react';
 import { ExportDistributionModal } from '../export/ExportDistributionModal';
 
@@ -56,7 +60,9 @@ export const ProjectList: React.FC<ProjectListProps> = ({
   const [newTitle, setNewTitle] = useState<string>('');
   const [selectedTemplate, setSelectedTemplate] = useState<'misterio' | 'romance' | 'em_branco'>('misterio');
   const [importJsonText, setImportJsonText] = useState<string>('');
-  const [importFeedback, setImportFeedback] = useState<string | null>(null);
+  const [importAnalysis, setImportAnalysis] = useState<ProjectImportAnalysis | null>(null);
+  const [importFeedback, setImportFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [storageError, setStorageError] = useState<string | null>(null);
   const [exportProject, setExportProject] = useState<VNProject | null>(null);
 
   const [currentTab, setCurrentTab] = useState<'PROJECTS' | 'ASSETS'>('PROJECTS');
@@ -135,10 +141,16 @@ export const ProjectList: React.FC<ProjectListProps> = ({
       };
     }
 
-    saveOrUpdateProject(newProj);
+    const saveRes = saveOrUpdateProject(newProj);
+    if (!saveRes.ok) {
+      setStorageError(saveRes.error || 'Erro ao salvar novo projeto.');
+      audioEngine.playSfx('warning');
+      return;
+    }
     refreshProjects();
     setShowCreateModal(false);
     setNewTitle('');
+    setStorageError(null);
     audioEngine.playSfx('choice');
     onOpenProject(newProj);
   };
@@ -148,63 +160,96 @@ export const ProjectList: React.FC<ProjectListProps> = ({
     audioEngine.playSfx('click');
     const cloned = duplicateProject(projectId);
     if (cloned) {
+      setStorageError(null);
       refreshProjects();
+    } else {
+      setStorageError('Não foi possível duplicar o projeto. Verifique o espaço disponível no navegador.');
+      audioEngine.playSfx('warning');
     }
   };
 
   // Handle Deletion
   const handleDelete = (projectId: string, title: string) => {
     if (projects.length <= 1) {
-      alert('Você deve manter pelo menos um projeto salvo.');
+      setStorageError('Você deve manter pelo menos um projeto salvo no estúdio.');
+      audioEngine.playSfx('warning');
       return;
     }
     if (!window.confirm(`Tem certeza que deseja excluir o projeto "${title}"?`)) {
       return;
     }
     audioEngine.playSfx('click');
-    deleteProject(projectId);
+    const ok = deleteProject(projectId);
+    if (!ok) {
+      setStorageError('Falha ao atualizar a lista de projetos após exclusão.');
+    } else {
+      setStorageError(null);
+    }
     refreshProjects();
   };
 
-  // Handle Direct JSON Import
-  const handleImportSubmit = () => {
-    if (!importJsonText.trim()) return;
-
-    const result = importProjectFromJson(importJsonText);
-    if (result.fixedProject) {
-      refreshProjects();
-      audioEngine.playSfx('chime');
-      setImportFeedback(`Sucesso! "${result.fixedProject.title}" importado.`);
-      setTimeout(() => {
-        setShowImportModal(false);
-        setImportJsonText('');
-        setImportFeedback(null);
-        onOpenProject(result.fixedProject);
-      }, 1200);
+  // Analyze incoming JSON before mutating storage
+  const handleAnalyzeImport = (textOverride?: string) => {
+    const content = textOverride ?? importJsonText;
+    if (!content.trim()) return;
+    const analysis = analyzeProjectImportJson(content);
+    setImportAnalysis(analysis);
+    setImportFeedback(null);
+    if (analysis.parseOk && (!analysis.strictReport || analysis.strictReport.summary.errors === 0)) {
+      audioEngine.playSfx('choice');
     } else {
       audioEngine.playSfx('warning');
-      setImportFeedback(result.errors.join(' ') || 'Erro ao validar JSON.');
     }
   };
 
-  // Handle File Input upload
+  // Confirm JSON Import with chosen collision strategy
+  const handleConfirmImport = (collisionStrategy: 'overwrite' | 'copy' = 'overwrite') => {
+    if (!importJsonText.trim()) return;
+
+    const result = importProjectFromJson(importJsonText, {
+      collisionStrategy,
+      applySafeRepairs: true,
+      repairBrokenChoiceTargets: false,
+    });
+
+    if (result.saved && result.fixedProject) {
+      refreshProjects();
+      audioEngine.playSfx('chime');
+      setImportFeedback({
+        type: 'success',
+        text: result.importedAsCopy
+          ? `Importado como cópia: "${result.fixedProject.title}".`
+          : `Sucesso! "${result.fixedProject.title}" importado.`,
+      });
+      setTimeout(() => {
+        setShowImportModal(false);
+        setImportJsonText('');
+        setImportAnalysis(null);
+        setImportFeedback(null);
+        onOpenProject(result.fixedProject);
+      }, 900);
+    } else {
+      audioEngine.playSfx('warning');
+      setImportFeedback({
+        type: 'error',
+        text:
+          result.storageResult?.error ||
+          result.errors.join(' ') ||
+          'Erro ao validar ou gravar o JSON no armazenamento local.',
+      });
+    }
+  };
+
+  // Handle File Input upload (analyzes first, never overwrites blindly)
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
     const reader = new FileReader();
     reader.onload = (event) => {
-      const content = event.target?.result as string;
+      const content = String(event.target?.result || '');
       setImportJsonText(content);
-      const result = importProjectFromJson(content);
-      if (result.fixedProject) {
-        refreshProjects();
-        audioEngine.playSfx('chime');
-        setShowImportModal(false);
-        onOpenProject(result.fixedProject);
-      } else {
-        setImportFeedback(result.errors.join(' '));
-      }
+      handleAnalyzeImport(content);
     };
     reader.readAsText(file);
   };
@@ -315,6 +360,22 @@ export const ProjectList: React.FC<ProjectListProps> = ({
 
           {/* Main Projects Section */}
           <main id="projetos" className="flex-1 max-w-6xl w-full mx-auto px-8 py-8 space-y-8">
+            {storageError && (
+              <div className="p-4 rounded-xl bg-rose-950/70 border border-rose-700/60 text-rose-200 text-xs flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                  <span>{storageError}</span>
+                </div>
+                <button
+                  onClick={() => setStorageError(null)}
+                  className="text-rose-300 hover:text-white p-1"
+                  aria-label="Fechar aviso"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
             <div className="flex items-center justify-between">
               <div>
                 <h2 className="text-xl font-bold text-white font-serif-novel">Meus Projetos de Jogos</h2>
@@ -497,12 +558,12 @@ export const ProjectList: React.FC<ProjectListProps> = ({
 
             <div className="p-6 bg-slate-900/70 border border-slate-800 rounded-2xl space-y-3">
               <div className="w-8 h-8 rounded-xl bg-purple-500/10 text-purple-400 flex items-center justify-center font-bold">
-                <Bot className="w-4 h-4" />
+                <FileCode className="w-4 h-4" />
               </div>
-              <h4 className="text-sm font-semibold text-white">Pronto para IAs Externas</h4>
+              <h4 className="text-sm font-semibold text-white">Story SDK & Padrão JSON Aberto</h4>
               <p className="text-xs text-slate-400 leading-relaxed">
-                Copie o prompt estruturado pronto para ChatGPT ou Claude gerar roteiros completos e
-                interativos em JSON que rodam no VN Studio com 1 clique.
+                Exporte JSON Schema Draft 2020-12, documentação de mecânicas e exemplos oficiais para
+                editar roteiros em qualquer ferramenta externa 100% offline.
               </p>
             </div>
           </div>
@@ -611,7 +672,7 @@ export const ProjectList: React.FC<ProjectListProps> = ({
       {/* Modal: Import JSON */}
       {showImportModal && (
         <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-xl w-full p-6 shadow-2xl space-y-4">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <h3 className="text-sm font-bold text-white flex items-center gap-2">
                 <Upload className="w-4 h-4 text-amber-400" />
@@ -620,6 +681,7 @@ export const ProjectList: React.FC<ProjectListProps> = ({
               <button
                 onClick={() => {
                   setShowImportModal(false);
+                  setImportAnalysis(null);
                   setImportFeedback(null);
                 }}
                 className="p-1 text-slate-400 hover:text-white rounded"
@@ -629,8 +691,7 @@ export const ProjectList: React.FC<ProjectListProps> = ({
             </div>
 
             <p className="text-xs text-slate-400">
-              Faça upload do arquivo .json ou cole o conteúdo gerado por IA abaixo. A integridade será
-              validada e mídias ausentes receberão fallbacks automaticamente.
+              Carregue um arquivo .json ou cole o conteúdo abaixo. O sistema exibe os erros de schema, diferenças de reparo estrutural e colisões de ID antes de gravar qualquer alteração.
             </p>
 
             <div className="flex items-center justify-center p-4 border-2 border-dashed border-slate-800 hover:border-amber-400/60 rounded-xl bg-slate-950/40 transition-colors">
@@ -646,39 +707,145 @@ export const ProjectList: React.FC<ProjectListProps> = ({
                 Ou cole o JSON completo:
               </label>
               <textarea
-                rows={6}
+                rows={5}
                 value={importJsonText}
-                onChange={(e) => setImportJsonText(e.target.value)}
+                onChange={(e) => {
+                  setImportJsonText(e.target.value);
+                  setImportAnalysis(null);
+                }}
                 placeholder='{"title": "...", "scenes": [...]}'
                 className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 font-mono text-xs text-slate-200 focus:outline-none focus:border-amber-400"
               />
             </div>
 
-            {importFeedback && (
-              <div className="p-3 bg-slate-950 rounded-xl text-xs text-amber-400 border border-slate-800">
-                {importFeedback}
+            {/* Analysis / Diff / Collision Preview */}
+            {importAnalysis && (
+              <div className="p-3.5 bg-slate-950 rounded-xl border border-slate-800 space-y-2.5 text-xs">
+                {!importAnalysis.parseOk ? (
+                  <div className="text-rose-300 flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>{importAnalysis.syntaxError}</span>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-white">
+                        Projeto: {importAnalysis.candidateProject?.title} (ID: <code className="text-amber-300">{importAnalysis.candidateProject?.id}</code>)
+                      </span>
+                      {importAnalysis.strictReport && (
+                        <span
+                          className={`px-2 py-0.5 rounded font-mono text-[10px] ${
+                            importAnalysis.strictReport.summary.errors === 0
+                              ? 'bg-emerald-950 text-emerald-300 border border-emerald-700/50'
+                              : 'bg-rose-950 text-rose-300 border border-rose-700/50'
+                          }`}
+                        >
+                          {importAnalysis.strictReport.summary.errors} erro(s) · {importAnalysis.strictReport.summary.warnings} alerta(s)
+                        </span>
+                      )}
+                    </div>
+
+                    {importAnalysis.collisionDetected && (
+                      <div className="p-2.5 rounded-lg bg-amber-950/40 border border-amber-700/50 text-amber-200 flex items-start gap-2">
+                        <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                        <span>
+                          Colisão de ID detectada com &quot;{importAnalysis.existingProjectTitle}&quot;. Escolha importar como cópia para preservar o projeto existente ou substituir.
+                        </span>
+                      </div>
+                    )}
+
+                    {importAnalysis.repairDiff.length > 0 && (
+                      <div className="space-y-1">
+                        <div className="text-[11px] font-semibold text-sky-300">
+                          Diferenças de normalização/reparo ({importAnalysis.repairDiff.length}):
+                        </div>
+                        <div className="max-h-28 overflow-y-auto space-y-1 pr-1 text-[11px] text-slate-300">
+                          {importAnalysis.repairDiff.map((diff, idx) => (
+                            <div key={idx} className="font-mono bg-slate-900/70 px-2 py-1 rounded border border-slate-800">
+                              [{diff.kind}] <span className="text-amber-300">{diff.path}</span>: {diff.description}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {importAnalysis.validationReport && importAnalysis.validationReport.errors.length > 0 && (
+                      <div className="space-y-1 max-h-28 overflow-y-auto text-[11px] text-rose-300">
+                        {importAnalysis.validationReport.errors.map((errMsg, idx) => (
+                          <div key={idx}>• {errMsg}</div>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
             )}
 
-            <div className="pt-3 border-t border-slate-800 flex items-center justify-end gap-2">
+            {importFeedback && (
+              <div
+                className={`p-3 rounded-xl text-xs border flex items-center gap-2 ${
+                  importFeedback.type === 'success'
+                    ? 'bg-emerald-950/50 text-emerald-300 border-emerald-700/50'
+                    : 'bg-rose-950/50 text-rose-300 border-rose-700/50'
+                }`}
+              >
+                {importFeedback.type === 'success' ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                ) : (
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                )}
+                <span>{importFeedback.text}</span>
+              </div>
+            )}
+
+            <div className="pt-3 border-t border-slate-800 flex flex-wrap items-center justify-end gap-2">
               <button
                 type="button"
                 onClick={() => {
                   setShowImportModal(false);
+                  setImportAnalysis(null);
                   setImportFeedback(null);
                 }}
                 className="px-4 py-2 text-xs font-medium text-slate-400 hover:text-white"
               >
                 Fechar
               </button>
-              <button
-                type="button"
-                onClick={handleImportSubmit}
-                disabled={!importJsonText.trim()}
-                className="px-5 py-2 text-xs font-bold text-slate-950 bg-amber-400 hover:bg-amber-300 disabled:opacity-40 rounded-xl transition-colors shadow"
-              >
-                Validar & Carregar Jogo
-              </button>
+
+              {(!importAnalysis || !importAnalysis.parseOk) ? (
+                <button
+                  type="button"
+                  onClick={() => handleAnalyzeImport()}
+                  disabled={!importJsonText.trim()}
+                  className="px-5 py-2 text-xs font-bold text-slate-950 bg-amber-400 hover:bg-amber-300 disabled:opacity-40 rounded-xl transition-colors shadow"
+                >
+                  Analisar JSON
+                </button>
+              ) : importAnalysis.collisionDetected ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => handleConfirmImport('overwrite')}
+                    className="px-4 py-2 text-xs font-semibold text-amber-300 bg-amber-950/60 hover:bg-amber-900/60 border border-amber-700/60 rounded-xl transition-colors"
+                  >
+                    Substituir Existente
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleConfirmImport('copy')}
+                    className="px-5 py-2 text-xs font-bold text-slate-950 bg-emerald-400 hover:bg-emerald-300 rounded-xl transition-colors shadow"
+                  >
+                    Importar como Cópia
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => handleConfirmImport('overwrite')}
+                  className="px-5 py-2 text-xs font-bold text-slate-950 bg-emerald-400 hover:bg-emerald-300 rounded-xl transition-colors shadow"
+                >
+                  Confirmar Importação
+                </button>
+              )}
             </div>
           </div>
         </div>

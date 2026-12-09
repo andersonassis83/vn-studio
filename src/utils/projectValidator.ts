@@ -23,6 +23,7 @@ import {
 import { VNAssetLibrary } from '../types/assets';
 import { migrateVNProject } from './schemaMigration';
 import { scanProjectAssetUsages } from './assetManager';
+import { generateProjectJsonSchema } from './storySdk';
 
 export type ValidatorSeverity = 'error' | 'warning' | 'info';
 
@@ -71,6 +72,174 @@ export interface StrictValidationReport {
     exitableCycles: number;
   };
   issues: ValidatorIssue[];
+}
+
+export interface JsonSchemaIssue {
+  path: string;
+  keyword: string;
+  message: string;
+}
+
+function resolveSchemaNode(
+  schema: Record<string, unknown>,
+  rootSchema: Record<string, unknown>
+): Record<string, unknown> {
+  if (typeof schema.$ref === 'string' && schema.$ref.startsWith('#/$defs/')) {
+    const defName = schema.$ref.slice('#/$defs/'.length);
+    const defs = rootSchema.$defs as Record<string, Record<string, unknown>> | undefined;
+    if (defs && defs[defName]) {
+      return defs[defName];
+    }
+  }
+  return schema;
+}
+
+/**
+ * Deterministic JSON Schema Draft 2020-12 validator (offline, zero-dependency).
+ * Validates $ref, type, required, properties, additionalProperties, enum, pattern, minLength, minItems, items, minimum, maximum.
+ */
+export function validateAgainstJsonSchema2020_12(
+  data: unknown,
+  rootSchema: Record<string, unknown> = generateProjectJsonSchema(),
+  maxIssues = 60
+): JsonSchemaIssue[] {
+  const issues: JsonSchemaIssue[] = [];
+
+  const pushSchemaErr = (path: string, keyword: string, message: string) => {
+    if (issues.length < maxIssues) {
+      issues.push({ path, keyword, message });
+    }
+  };
+
+  const checkNode = (val: unknown, rawSchema: Record<string, unknown>, path: string) => {
+    if (issues.length >= maxIssues) return;
+    const schema = resolveSchemaNode(rawSchema, rootSchema);
+
+    if (typeof schema.type === 'string') {
+      const t = schema.type;
+      if (t === 'object') {
+        if (!val || typeof val !== 'object' || Array.isArray(val)) {
+          pushSchemaErr(path, 'type', `${path}: esperado objeto, recebido ${Array.isArray(val) ? 'array' : typeof val}.`);
+          return;
+        }
+      } else if (t === 'array') {
+        if (!Array.isArray(val)) {
+          pushSchemaErr(path, 'type', `${path}: esperado array, recebido ${val === null ? 'null' : typeof val}.`);
+          return;
+        }
+      } else if (t === 'string') {
+        if (typeof val !== 'string') {
+          pushSchemaErr(path, 'type', `${path}: esperado string, recebido ${typeof val}.`);
+          return;
+        }
+      } else if (t === 'number') {
+        if (typeof val !== 'number' || !Number.isFinite(val)) {
+          pushSchemaErr(path, 'type', `${path}: esperado number finito.`);
+          return;
+        }
+      } else if (t === 'integer') {
+        if (typeof val !== 'number' || !Number.isInteger(val)) {
+          pushSchemaErr(path, 'type', `${path}: esperado integer.`);
+          return;
+        }
+      } else if (t === 'boolean') {
+        if (typeof val !== 'boolean') {
+          pushSchemaErr(path, 'type', `${path}: esperado boolean.`);
+          return;
+        }
+      }
+    }
+
+    if (Array.isArray(schema.enum)) {
+      if (!schema.enum.includes(val)) {
+        pushSchemaErr(
+          path,
+          'enum',
+          `${path}: valor "${String(val)}" fora do enum permitido (${schema.enum.join(', ')}).`
+        );
+      }
+    }
+
+    if (typeof val === 'string') {
+      if (typeof schema.minLength === 'number' && val.length < schema.minLength) {
+        pushSchemaErr(path, 'minLength', `${path}: texto deve ter no mínimo ${schema.minLength} caractere(s).`);
+      }
+      if (typeof schema.pattern === 'string') {
+        try {
+          const re = new RegExp(schema.pattern);
+          if (!re.test(val)) {
+            pushSchemaErr(path, 'pattern', `${path}: valor "${val}" não corresponde ao padrão "${schema.pattern}".`);
+          }
+        } catch {
+          // ignore malformed regex in custom schemas
+        }
+      }
+    }
+
+    if (typeof val === 'number') {
+      if (typeof schema.minimum === 'number' && val < schema.minimum) {
+        pushSchemaErr(path, 'minimum', `${path}: valor ${val} é menor que o mínimo ${schema.minimum}.`);
+      }
+      if (typeof schema.maximum === 'number' && val > schema.maximum) {
+        pushSchemaErr(path, 'maximum', `${path}: valor ${val} excede o máximo ${schema.maximum}.`);
+      }
+    }
+
+    if (Array.isArray(val)) {
+      if (typeof schema.minItems === 'number' && val.length < schema.minItems) {
+        pushSchemaErr(path, 'minItems', `${path}: array deve possuir ao menos ${schema.minItems} item(ns).`);
+      }
+      if (schema.items && typeof schema.items === 'object' && !Array.isArray(schema.items)) {
+        const itemSchema = schema.items as Record<string, unknown>;
+        val.forEach((entry, idx) => {
+          checkNode(entry, itemSchema, `${path}[${idx}]`);
+        });
+      }
+    }
+
+    if (val && typeof val === 'object' && !Array.isArray(val)) {
+      const obj = val as Record<string, unknown>;
+      const props = (schema.properties as Record<string, Record<string, unknown>> | undefined) || {};
+
+      if (Array.isArray(schema.required)) {
+        for (const reqKey of schema.required) {
+          if (typeof reqKey === 'string' && obj[reqKey] === undefined) {
+            pushSchemaErr(
+              `${path}.${reqKey}`,
+              'required',
+              `${path}: propriedade obrigatória "${reqKey}" ausente.`
+            );
+          }
+        }
+      }
+
+      for (const [k, propVal] of Object.entries(obj)) {
+        if (propVal === undefined) continue;
+        if (k in props) {
+          checkNode(propVal, props[k], `${path}.${k}`);
+        } else if (schema.additionalProperties === false) {
+          pushSchemaErr(
+            `${path}.${k}`,
+            'additionalProperties',
+            `${path}: propriedade desconhecida "${k}" não permitida pelo schema.`
+          );
+        } else if (
+          schema.additionalProperties &&
+          typeof schema.additionalProperties === 'object' &&
+          !Array.isArray(schema.additionalProperties)
+        ) {
+          checkNode(
+            propVal,
+            schema.additionalProperties as Record<string, unknown>,
+            `${path}.${k}`
+          );
+        }
+      }
+    }
+  };
+
+  checkNode(data, rootSchema, '$');
+  return issues;
 }
 
 const VALID_OPERATORS = new Set<ComparisonOperator>(['>=', '<=', '==', '!=', '>', '<']);
@@ -314,6 +483,33 @@ export function validateProjectStrict(
   }
 
   const rawObj = rawInput as Record<string, unknown>;
+
+  // 0. JSON Schema Draft 2020-12 structural verification (nested records, enums, additionalProperties)
+  const schemaViolations = validateAgainstJsonSchema2020_12(rawObj);
+  schemaViolations.forEach((sv) => {
+    pushIssue('error', 'JSON_SCHEMA_VIOLATION', 'schema', sv.message, {
+      elementId: sv.path,
+      suggestion: `Corrija a estrutura em ${sv.path} conforme o project.schema.json (Draft 2020-12).`,
+      target: { tab: 'JSON_AI' },
+    });
+  });
+
+  if (rawObj.schemaVersion !== undefined) {
+    if (typeof rawObj.schemaVersion !== 'number' || !Number.isInteger(rawObj.schemaVersion) || rawObj.schemaVersion < 1) {
+      pushIssue('error', 'INVALID_SCHEMA_VERSION', 'schema', `schemaVersion inválido: "${String(rawObj.schemaVersion)}".`, {
+        target: { tab: 'JSON_AI' },
+      });
+    } else if (rawObj.schemaVersion > CURRENT_SCHEMA_VERSION) {
+      pushIssue(
+        'warning',
+        'FUTURE_SCHEMA_VERSION',
+        'schema',
+        `Projeto declara schemaVersion v${rawObj.schemaVersion}, superior à versão suportada (v${CURRENT_SCHEMA_VERSION}).`,
+        { target: { tab: 'JSON_AI' } }
+      );
+    }
+  }
+
   const migrationCheck = migrateVNProject(rawObj);
   if (migrationCheck.fromVersion < CURRENT_SCHEMA_VERSION) {
     pushIssue(
@@ -495,7 +691,12 @@ export function validateProjectStrict(
   // Items validation
   const itemMap = new Map<string, VNInventoryItem>();
   items.forEach((it, idx) => {
-    if (!it || typeof it !== 'object') return;
+    if (!it || typeof it !== 'object' || Array.isArray(it)) {
+      pushIssue('error', 'INVALID_ITEM_OBJECT', 'schema', `Item na posição ${idx + 1} não é um objeto válido.`, {
+        target: { tab: 'ITEMS' },
+      });
+      return;
+    }
     if (!it.id || typeof it.id !== 'string') {
       pushIssue('error', 'MISSING_ITEM_ID', 'schema', `Item #${idx + 1} sem ID válido.`, {
         target: { tab: 'ITEMS' },
@@ -510,14 +711,14 @@ export function validateProjectStrict(
     } else {
       itemMap.set(it.id, it);
     }
-    if (it.variableEffectsOnUse) {
+    if (it.variableEffectsOnUse && typeof it.variableEffectsOnUse === 'object' && !Array.isArray(it.variableEffectsOnUse)) {
       Object.keys(it.variableEffectsOnUse).forEach((k) => {
         if (!varByKey.has(k)) {
           pushIssue(
             'warning',
             'UNDECLARED_VARIABLE_IN_ITEM',
             'reference',
-            `Item "${it.name}" altera variável não declarada "${k}".`,
+            `Item "${it.name || it.id}" altera variável não declarada "${k}".`,
             { elementId: it.id, target: { tab: 'ITEMS', itemId: it.id } }
           );
         }
@@ -529,8 +730,13 @@ export function validateProjectStrict(
   const recipeIds = new Set<string>();
   const obtainableItems = new Set<string>();
   recipes.forEach((rec, idx) => {
-    if (!rec || typeof rec !== 'object') return;
-    if (!rec.id) {
+    if (!rec || typeof rec !== 'object' || Array.isArray(rec)) {
+      pushIssue('error', 'INVALID_RECIPE_OBJECT', 'schema', `Receita na posição ${idx + 1} não é um objeto válido.`, {
+        target: { tab: 'ITEMS' },
+      });
+      return;
+    }
+    if (!rec.id || typeof rec.id !== 'string') {
       pushIssue('error', 'MISSING_RECIPE_ID', 'schema', `Receita de fusão #${idx + 1} sem ID.`, {
         target: { tab: 'ITEMS' },
       });
@@ -543,20 +749,20 @@ export function validateProjectStrict(
       recipeIds.add(rec.id);
     }
 
-    if (!itemMap.has(rec.itemAId)) {
-      pushIssue('error', 'INVALID_RECIPE_ITEM_A', 'reference', `Receita "${rec.id}" referencia itemAId inexistente "${rec.itemAId}".`, {
+    if (typeof rec.itemAId !== 'string' || !itemMap.has(rec.itemAId)) {
+      pushIssue('error', 'INVALID_RECIPE_ITEM_A', 'reference', `Receita "${rec.id || idx + 1}" referencia itemAId inexistente "${String(rec.itemAId)}".`, {
         elementId: rec.id,
         target: { tab: 'ITEMS', recipeId: rec.id },
       });
     }
-    if (!itemMap.has(rec.itemBId)) {
-      pushIssue('error', 'INVALID_RECIPE_ITEM_B', 'reference', `Receita "${rec.id}" referencia itemBId inexistente "${rec.itemBId}".`, {
+    if (typeof rec.itemBId !== 'string' || !itemMap.has(rec.itemBId)) {
+      pushIssue('error', 'INVALID_RECIPE_ITEM_B', 'reference', `Receita "${rec.id || idx + 1}" referencia itemBId inexistente "${String(rec.itemBId)}".`, {
         elementId: rec.id,
         target: { tab: 'ITEMS', recipeId: rec.id },
       });
     }
-    if (!itemMap.has(rec.resultItemId)) {
-      pushIssue('error', 'INVALID_RECIPE_RESULT', 'reference', `Receita "${rec.id}" referencia resultItemId inexistente "${rec.resultItemId}".`, {
+    if (typeof rec.resultItemId !== 'string' || !itemMap.has(rec.resultItemId)) {
+      pushIssue('error', 'INVALID_RECIPE_RESULT', 'reference', `Receita "${rec.id || idx + 1}" referencia resultItemId inexistente "${String(rec.resultItemId)}".`, {
         elementId: rec.id,
         target: { tab: 'ITEMS', recipeId: rec.id },
       });
@@ -574,10 +780,33 @@ export function validateProjectStrict(
     }
   });
 
+  // Warn if footer HUD is disabled while project has usable items or crafting recipes
+  const rawSettings =
+    rawObj.settings && typeof rawObj.settings === 'object' && !Array.isArray(rawObj.settings)
+      ? (rawObj.settings as Record<string, unknown>)
+      : undefined;
+  if (rawSettings?.showInventoryFooter === false && (items.some((i) => i && i.usable) || recipes.length > 0)) {
+    pushIssue(
+      'warning',
+      'INVENTORY_FOOTER_HIDDEN_WITH_ACTIONS',
+      'logic',
+      'settings.showInventoryFooter está false, ocultando o rodapé/mochila onde o jogador usa e funde itens.',
+      {
+        suggestion: 'Ative showInventoryFooter em Aparência & Tela Inicial ou evite depender de uso/fusão de itens.',
+        target: { tab: 'ITEMS' },
+      }
+    );
+  }
+
   // Endings validation
   const endingMap = new Map<string, VNEnding>();
   endings.forEach((end, idx) => {
-    if (!end || typeof end !== 'object') return;
+    if (!end || typeof end !== 'object' || Array.isArray(end)) {
+      pushIssue('error', 'INVALID_ENDING_OBJECT', 'schema', `Final na posição ${idx + 1} não é um objeto válido.`, {
+        target: { tab: 'ENDINGS' },
+      });
+      return;
+    }
     if (!end.id || typeof end.id !== 'string') {
       pushIssue('error', 'MISSING_ENDING_ID', 'schema', `Final #${idx + 1} sem ID.`, {
         target: { tab: 'ENDINGS' },
@@ -599,13 +828,22 @@ export function validateProjectStrict(
       });
     }
     if (Array.isArray(end.requiredConditions)) {
+      const validConds: VNVariableCondition[] = [];
       end.requiredConditions.forEach((cond) => {
+        if (!cond || typeof cond !== 'object' || Array.isArray(cond)) {
+          pushIssue('error', 'INVALID_ENDING_CONDITION', 'schema', `Final "${end.title || end.id}" possui condição malformada.`, {
+            elementId: end.id,
+            target: { tab: 'ENDINGS', endingId: end.id },
+          });
+          return;
+        }
+        validConds.push(cond);
         if (cond.variableKey && !varByKey.has(cond.variableKey)) {
           pushIssue(
             'error',
             'INVALID_ENDING_CONDITION_VAR',
             'reference',
-            `Final "${end.title}" exige variável não declarada "${cond.variableKey}".`,
+            `Final "${end.title || end.id}" exige variável não declarada "${cond.variableKey}".`,
             { elementId: end.id, target: { tab: 'ENDINGS', endingId: end.id } }
           );
         }
@@ -614,14 +852,14 @@ export function validateProjectStrict(
             'error',
             'INVALID_CONDITION_OPERATOR',
             'schema',
-            `Final "${end.title}" usa operador inválido "${cond.operator}".`,
+            `Final "${end.title || end.id}" usa operador inválido "${cond.operator}".`,
             { elementId: end.id, target: { tab: 'ENDINGS', endingId: end.id } }
           );
         }
       });
-      const contradiction = areConditionsContradictory(end.requiredConditions);
+      const contradiction = areConditionsContradictory(validConds);
       if (contradiction) {
-        pushIssue('error', 'IMPOSSIBLE_ENDING_CONDITIONS', 'logic', `Final "${end.title}": ${contradiction}`, {
+        pushIssue('error', 'IMPOSSIBLE_ENDING_CONDITIONS', 'logic', `Final "${end.title || end.id}": ${contradiction}`, {
           elementId: end.id,
           target: { tab: 'ENDINGS', endingId: end.id },
         });
@@ -690,7 +928,7 @@ export function validateProjectStrict(
 
   // Per-scene deep inspection
   scenes.forEach((scene) => {
-    if (!scene || !scene.id) return;
+    if (!scene || typeof scene !== 'object' || Array.isArray(scene) || !scene.id || typeof scene.id !== 'string') return;
     const neighbors = new Set<string>();
     const dialogues: VNDialogue[] = Array.isArray(scene.dialogues) ? scene.dialogues : [];
     const choices: VNChoice[] = Array.isArray(scene.choices) ? scene.choices : [];
@@ -712,25 +950,34 @@ export function validateProjectStrict(
 
     // Check duplicate stage character IDs
     const stageIds = new Set<string>();
-    (scene.charactersOnStage || []).forEach((ch) => {
-      if (stageIds.has(ch.id)) {
-        pushIssue(
-          'warning',
-          'DUPLICATE_STAGE_CHAR_ID',
-          'schema',
-          `Cena "${scene.title}" possui ID duplicado em charactersOnStage: "${ch.id}".`,
-          { elementId: ch.id, target: { tab: 'SCRIPT', sceneId: scene.id } }
-        );
-      } else {
-        stageIds.add(ch.id);
-      }
-    });
+    if (Array.isArray(scene.charactersOnStage)) {
+      scene.charactersOnStage.forEach((ch) => {
+        if (!ch || typeof ch !== 'object' || typeof ch.id !== 'string') return;
+        if (stageIds.has(ch.id)) {
+          pushIssue(
+            'warning',
+            'DUPLICATE_STAGE_CHAR_ID',
+            'schema',
+            `Cena "${scene.title}" possui ID duplicado em charactersOnStage: "${ch.id}".`,
+            { elementId: ch.id, target: { tab: 'SCRIPT', sceneId: scene.id } }
+          );
+        } else {
+          stageIds.add(ch.id);
+        }
+      });
+    }
 
     // Dialogues
     const dialogueIds = new Set<string>();
     dialogues.forEach((d, dIdx) => {
+      if (!d || typeof d !== 'object' || Array.isArray(d)) {
+        pushIssue('error', 'INVALID_DIALOGUE_OBJECT', 'schema', `Fala #${dIdx + 1} da cena "${scene.title || scene.id}" não é um objeto válido.`, {
+          target: { tab: 'SCRIPT', sceneId: scene.id },
+        });
+        return;
+      }
       const target: EditorLocateTarget = { tab: 'SCRIPT', sceneId: scene.id, dialogueId: d.id };
-      if (!d.id) {
+      if (!d.id || typeof d.id !== 'string') {
         pushIssue('error', 'MISSING_DIALOGUE_ID', 'schema', `Fala #${dIdx + 1} da cena "${scene.title}" está sem ID.`, {
           target: { tab: 'SCRIPT', sceneId: scene.id },
         });
@@ -746,7 +993,7 @@ export function validateProjectStrict(
         dialogueIds.add(d.id);
       }
 
-      if (d.itemRewardId) {
+      if (typeof d.itemRewardId === 'string' && d.itemRewardId) {
         if (!itemMap.has(d.itemRewardId)) {
           pushIssue(
             'error',
@@ -760,7 +1007,7 @@ export function validateProjectStrict(
         }
       }
 
-      if (d.requiredItemId) {
+      if (typeof d.requiredItemId === 'string' && d.requiredItemId) {
         if (!itemMap.has(d.requiredItemId)) {
           pushIssue(
             'error',
@@ -783,7 +1030,7 @@ export function validateProjectStrict(
       if (d.condition) {
         validateConditionObj(d.condition, `Fala #${dIdx + 1} em "${scene.title}"`, target);
       }
-      if (d.variableEffects) {
+      if (d.variableEffects && typeof d.variableEffects === 'object' && !Array.isArray(d.variableEffects)) {
         Object.keys(d.variableEffects).forEach((k) => {
           if (!varByKey.has(k)) {
             pushIssue(
@@ -801,8 +1048,14 @@ export function validateProjectStrict(
     // Choices
     const choiceIds = new Set<string>();
     choices.forEach((c, cIdx) => {
+      if (!c || typeof c !== 'object' || Array.isArray(c)) {
+        pushIssue('error', 'INVALID_CHOICE_OBJECT', 'schema', `Escolha #${cIdx + 1} em "${scene.title || scene.id}" não é um objeto válido.`, {
+          target: { tab: 'SCRIPT', sceneId: scene.id },
+        });
+        return;
+      }
       const target: EditorLocateTarget = { tab: 'SCRIPT', sceneId: scene.id, choiceId: c.id };
-      if (!c.id) {
+      if (!c.id || typeof c.id !== 'string') {
         pushIssue('error', 'MISSING_CHOICE_ID', 'schema', `Escolha #${cIdx + 1} em "${scene.title}" está sem ID.`, {
           target: { tab: 'SCRIPT', sceneId: scene.id },
         });
@@ -815,12 +1068,12 @@ export function validateProjectStrict(
         choiceIds.add(c.id);
       }
 
-      if (!c.targetSceneId || !sceneMap.has(c.targetSceneId)) {
+      if (typeof c.targetSceneId !== 'string' || !c.targetSceneId || !sceneMap.has(c.targetSceneId)) {
         pushIssue(
           'error',
           'BROKEN_CHOICE_TARGET',
           'reference',
-          `Escolha "${c.text}" em "${scene.title}" aponta para cena inexistente "${c.targetSceneId || '(vazio)'}".`,
+          `Escolha "${c.text || `#${cIdx + 1}`}" em "${scene.title}" aponta para cena inexistente "${c.targetSceneId || '(vazio)'}".`,
           { elementId: c.id, target }
         );
       } else {
@@ -828,10 +1081,14 @@ export function validateProjectStrict(
       }
 
       const allConds: VNVariableCondition[] = [];
-      if (c.condition) allConds.push(c.condition);
-      if (Array.isArray(c.conditions)) allConds.push(...c.conditions);
+      if (c.condition && typeof c.condition === 'object' && !Array.isArray(c.condition)) allConds.push(c.condition);
+      if (Array.isArray(c.conditions)) {
+        c.conditions.forEach((cond) => {
+          if (cond && typeof cond === 'object' && !Array.isArray(cond)) allConds.push(cond);
+        });
+      }
       allConds.forEach((cond) =>
-        validateConditionObj(cond, `Escolha "${c.text}" em "${scene.title}"`, target)
+        validateConditionObj(cond, `Escolha "${c.text || c.id}" em "${scene.title}"`, target)
       );
 
       if ((c.conditionLogic || 'all') === 'all' && allConds.length > 1) {
@@ -844,7 +1101,7 @@ export function validateProjectStrict(
         }
       }
 
-      if (c.variableEffects) {
+      if (c.variableEffects && typeof c.variableEffects === 'object' && !Array.isArray(c.variableEffects)) {
         Object.keys(c.variableEffects).forEach((k) => {
           if (!varByKey.has(k)) {
             pushIssue(
@@ -858,7 +1115,7 @@ export function validateProjectStrict(
         });
       }
 
-      if (c.requiredItemId) {
+      if (typeof c.requiredItemId === 'string' && c.requiredItemId) {
         if (!itemMap.has(c.requiredItemId)) {
           pushIssue(
             'error',
@@ -878,38 +1135,50 @@ export function validateProjectStrict(
         }
       }
 
-      (c.itemRewards || []).forEach((itId) => {
-        if (!itemMap.has(itId)) {
-          pushIssue(
-            'error',
-            'INVALID_ITEM_REF',
-            'reference',
-            `Escolha "${c.text}" concede item inexistente "${itId}".`,
-            { elementId: c.id, target }
-          );
-        } else {
-          obtainableItems.add(itId);
-        }
-      });
+      if (Array.isArray(c.itemRewards)) {
+        c.itemRewards.forEach((itId) => {
+          if (typeof itId !== 'string') return;
+          if (!itemMap.has(itId)) {
+            pushIssue(
+              'error',
+              'INVALID_ITEM_REF',
+              'reference',
+              `Escolha "${c.text}" concede item inexistente "${itId}".`,
+              { elementId: c.id, target }
+            );
+          } else {
+            obtainableItems.add(itId);
+          }
+        });
+      }
 
-      (c.itemRemovals || []).forEach((itId) => {
-        if (!itemMap.has(itId)) {
-          pushIssue(
-            'error',
-            'INVALID_ITEM_REF',
-            'reference',
-            `Escolha "${c.text}" remove item inexistente "${itId}".`,
-            { elementId: c.id, target }
-          );
-        }
-      });
+      if (Array.isArray(c.itemRemovals)) {
+        c.itemRemovals.forEach((itId) => {
+          if (typeof itId !== 'string') return;
+          if (!itemMap.has(itId)) {
+            pushIssue(
+              'error',
+              'INVALID_ITEM_REF',
+              'reference',
+              `Escolha "${c.text}" remove item inexistente "${itId}".`,
+              { elementId: c.id, target }
+            );
+          }
+        });
+      }
     });
 
     // Hotspots (PAC)
     const hotspotIds = new Set<string>();
     hotspots.forEach((h, hIdx) => {
+      if (!h || typeof h !== 'object' || Array.isArray(h)) {
+        pushIssue('error', 'INVALID_HOTSPOT_OBJECT', 'schema', `Hotspot #${hIdx + 1} em "${scene.title || scene.id}" não é um objeto válido.`, {
+          target: { tab: 'SCRIPT', sceneId: scene.id },
+        });
+        return;
+      }
       const target: EditorLocateTarget = { tab: 'SCRIPT', sceneId: scene.id, hotspotId: h.id };
-      if (!h.id) {
+      if (!h.id || typeof h.id !== 'string') {
         pushIssue('error', 'MISSING_HOTSPOT_ID', 'schema', `Hotspot #${hIdx + 1} em "${scene.title}" sem ID.`, {
           target: { tab: 'SCRIPT', sceneId: scene.id },
         });
@@ -952,19 +1221,17 @@ export function validateProjectStrict(
         );
       }
 
-      if (h.actionType === 'change_scene') {
-        if (!h.targetSceneId) {
-          pushIssue(
-            'error',
-            'HOTSPOT_MISSING_TARGET',
-            'logic',
-            `Hotspot "${h.title}" está configurado como "change_scene", mas não define targetSceneId.`,
-            { elementId: h.id, target }
-          );
-        }
+      if (h.actionType === 'change_scene' && !h.targetSceneId) {
+        pushIssue(
+          'error',
+          'HOTSPOT_MISSING_TARGET',
+          'logic',
+          `Hotspot "${h.title}" está configurado como "change_scene", mas não define targetSceneId.`,
+          { elementId: h.id, target }
+        );
       }
 
-      if (h.targetSceneId) {
+      if (typeof h.targetSceneId === 'string' && h.targetSceneId) {
         if (!sceneMap.has(h.targetSceneId)) {
           pushIssue(
             'error',
@@ -978,7 +1245,7 @@ export function validateProjectStrict(
         }
       }
 
-      if (h.itemRewardId) {
+      if (typeof h.itemRewardId === 'string' && h.itemRewardId) {
         if (!itemMap.has(h.itemRewardId)) {
           pushIssue(
             'error',
@@ -992,7 +1259,7 @@ export function validateProjectStrict(
         }
       }
 
-      if (h.requiredItemId) {
+      if (typeof h.requiredItemId === 'string' && h.requiredItemId) {
         if (!itemMap.has(h.requiredItemId)) {
           pushIssue(
             'error',
@@ -1012,7 +1279,7 @@ export function validateProjectStrict(
         }
       }
 
-      if (h.variableEffects) {
+      if (h.variableEffects && typeof h.variableEffects === 'object' && !Array.isArray(h.variableEffects)) {
         Object.keys(h.variableEffects).forEach((k) => {
           if (!varByKey.has(k)) {
             pushIssue(
