@@ -65,9 +65,12 @@ export function getStoredProjects(): VNProject[] {
       return INITIAL_SAMPLE_PROJECTS;
     }
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed) || parsed.length === 0) {
+    if (!Array.isArray(parsed)) {
       saveStoredProjects(INITIAL_SAMPLE_PROJECTS);
       return INITIAL_SAMPLE_PROJECTS;
+    }
+    if (parsed.length === 0) {
+      return [];
     }
     const repaired = parsed.map(
       (p) => validateAndRepairVNProject(migrateVNProject(p).project).fixedProject
@@ -76,6 +79,17 @@ export function getStoredProjects(): VNProject[] {
   } catch {
     return INITIAL_SAMPLE_PROJECTS;
   }
+}
+
+export function restoreSampleProjects(): VNProject[] {
+  const existing = getStoredProjects();
+  const existingIds = new Set(existing.map((p) => p.id));
+  const merged = [
+    ...existing,
+    ...INITIAL_SAMPLE_PROJECTS.filter((s) => !existingIds.has(s.id)),
+  ];
+  saveStoredProjects(merged);
+  return merged;
 }
 
 export function saveStoredProjects(projects: VNProject[]): StorageOperationResult {
@@ -172,6 +186,7 @@ export interface ProjectImportAnalysis {
   repairDiff: ProjectRepairDiffItem[];
   collisionDetected: boolean;
   existingProjectTitle?: string;
+  targetProjectTitle?: string;
   candidateProject: VNProject | null;
 }
 
@@ -179,6 +194,7 @@ export interface ImportProjectOptions {
   collisionStrategy?: 'overwrite' | 'copy';
   applySafeRepairs?: boolean;
   repairBrokenChoiceTargets?: boolean;
+  targetProjectId?: string;
 }
 
 export interface ImportProjectResult extends VNValidationReport {
@@ -186,6 +202,7 @@ export interface ImportProjectResult extends VNValidationReport {
   repairDiff: ProjectRepairDiffItem[];
   collisionDetected: boolean;
   existingProjectTitle?: string;
+  replacedExistingProject: boolean;
   importedAsCopy: boolean;
   saved: boolean;
   storageResult: StorageOperationResult;
@@ -195,7 +212,10 @@ export interface ImportProjectResult extends VNValidationReport {
  * Inspects and validates an incoming project JSON WITHOUT saving or mutating localStorage.
  * Computes exact schema issues, narrative validation errors, repair diffs, and ID collisions.
  */
-export function analyzeProjectImportJson(jsonString: string): ProjectImportAnalysis {
+export function analyzeProjectImportJson(
+  jsonString: string,
+  options?: { targetProjectId?: string }
+): ProjectImportAnalysis {
   try {
     const raw = JSON.parse(jsonString);
     const migrated = migrateVNProject(raw);
@@ -204,7 +224,12 @@ export function analyzeProjectImportJson(jsonString: string): ProjectImportAnaly
       repairBrokenChoiceTargets: false,
     });
     const repairDiff = computeProjectRepairDiff(raw, validationReport.fixedProject);
-    const existing = getProjectById(validationReport.fixedProject.id);
+    const targetProj = options?.targetProjectId
+      ? getProjectById(options.targetProjectId)
+      : null;
+    const existing = targetProj
+      ? null
+      : getProjectById(validationReport.fixedProject.id);
 
     return {
       parseOk: true,
@@ -213,7 +238,14 @@ export function analyzeProjectImportJson(jsonString: string): ProjectImportAnaly
       repairDiff,
       collisionDetected: Boolean(existing),
       existingProjectTitle: existing?.title,
-      candidateProject: validationReport.fixedProject,
+      targetProjectTitle: targetProj?.title,
+      candidateProject: targetProj
+        ? {
+            ...validationReport.fixedProject,
+            id: targetProj.id,
+            createdAt: targetProj.createdAt,
+          }
+        : validationReport.fixedProject,
     };
   } catch (err) {
     return {
@@ -242,7 +274,10 @@ export function importProjectFromJson(
     });
     const repairDiff = computeProjectRepairDiff(raw, report.fixedProject);
 
-    const existing = getProjectById(report.fixedProject.id);
+    const targetProj = options?.targetProjectId
+      ? getProjectById(options.targetProjectId)
+      : null;
+    const existing = targetProj ? null : getProjectById(report.fixedProject.id);
     const collisionDetected = Boolean(existing);
     const applySafeRepairs = options?.applySafeRepairs !== false;
 
@@ -252,8 +287,18 @@ export function importProjectFromJson(
       ? (migrated.project as unknown as VNProject)
       : null;
 
+    let replacedExistingProject = false;
     let importedAsCopy = false;
-    if (projectToSave && collisionDetected && options?.collisionStrategy === 'copy') {
+
+    if (projectToSave && targetProj) {
+      projectToSave = {
+        ...projectToSave,
+        id: targetProj.id,
+        createdAt: targetProj.createdAt,
+        updatedAt: Date.now(),
+      };
+      replacedExistingProject = true;
+    } else if (projectToSave && collisionDetected && options?.collisionStrategy === 'copy') {
       const existingIds = new Set(getStoredProjects().map((p) => p.id));
       let copyIdx = 1;
       let copyId = `${projectToSave.id}_copy_${copyIdx}`;
@@ -292,6 +337,7 @@ export function importProjectFromJson(
       repairDiff,
       collisionDetected,
       existingProjectTitle: existing?.title,
+      replacedExistingProject,
       importedAsCopy,
       saved,
       storageResult,
@@ -307,6 +353,7 @@ export function importProjectFromJson(
       strictReport: null,
       repairDiff: [],
       collisionDetected: false,
+      replacedExistingProject: false,
       importedAsCopy: false,
       saved: false,
       storageResult: { ok: false, error: syntaxMsg },

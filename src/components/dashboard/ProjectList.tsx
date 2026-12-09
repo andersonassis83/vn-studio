@@ -14,6 +14,7 @@ import {
   analyzeProjectImportJson,
   ProjectImportAnalysis,
   saveOrUpdateProject,
+  restoreSampleProjects,
 } from '../../utils/storage';
 import {
   createMinimalFallbackProject,
@@ -42,6 +43,7 @@ import {
   Package,
   AlertTriangle,
   CheckCircle2,
+  RefreshCw,
 } from 'lucide-react';
 import { ExportDistributionModal } from '../export/ExportDistributionModal';
 
@@ -60,9 +62,11 @@ export const ProjectList: React.FC<ProjectListProps> = ({
   const [newTitle, setNewTitle] = useState<string>('');
   const [selectedTemplate, setSelectedTemplate] = useState<'misterio' | 'romance' | 'em_branco'>('misterio');
   const [importJsonText, setImportJsonText] = useState<string>('');
+  const [replaceTargetProjectId, setReplaceTargetProjectId] = useState<string>('');
   const [importAnalysis, setImportAnalysis] = useState<ProjectImportAnalysis | null>(null);
   const [importFeedback, setImportFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [storageError, setStorageError] = useState<string | null>(null);
+  const [deleteCandidate, setDeleteCandidate] = useState<VNProject | null>(null);
   const [exportProject, setExportProject] = useState<VNProject | null>(null);
 
   const [currentTab, setCurrentTab] = useState<'PROJECTS' | 'ASSETS'>('PROJECTS');
@@ -168,31 +172,45 @@ export const ProjectList: React.FC<ProjectListProps> = ({
     }
   };
 
-  // Handle Deletion
-  const handleDelete = (projectId: string, title: string) => {
-    if (projects.length <= 1) {
-      setStorageError('Você deve manter pelo menos um projeto salvo no estúdio.');
-      audioEngine.playSfx('warning');
-      return;
-    }
-    if (!window.confirm(`Tem certeza que deseja excluir o projeto "${title}"?`)) {
-      return;
-    }
+  // Request Deletion Confirmation Modal
+  const handleRequestDelete = (proj: VNProject) => {
     audioEngine.playSfx('click');
-    const ok = deleteProject(projectId);
+    setDeleteCandidate(proj);
+  };
+
+  // Confirm Deletion inside Modal
+  const handleConfirmDelete = () => {
+    if (!deleteCandidate) return;
+    audioEngine.playSfx('click');
+    const ok = deleteProject(deleteCandidate.id);
     if (!ok) {
       setStorageError('Falha ao atualizar a lista de projetos após exclusão.');
     } else {
       setStorageError(null);
     }
+    setDeleteCandidate(null);
     refreshProjects();
   };
 
+  // Open Import/Replace Modal (optionally pre-targeted to an existing project)
+  const openImportModalForTarget = (targetId = '') => {
+    setReplaceTargetProjectId(targetId);
+    setImportJsonText('');
+    setImportAnalysis(null);
+    setImportFeedback(null);
+    setShowImportModal(true);
+    audioEngine.playSfx('click');
+  };
+
   // Analyze incoming JSON before mutating storage
-  const handleAnalyzeImport = (textOverride?: string) => {
+  const handleAnalyzeImport = (textOverride?: string, targetOverride?: string) => {
     const content = textOverride ?? importJsonText;
     if (!content.trim()) return;
-    const analysis = analyzeProjectImportJson(content);
+    const effectiveTargetId = targetOverride !== undefined ? targetOverride : replaceTargetProjectId;
+    const analysis = analyzeProjectImportJson(
+      content,
+      effectiveTargetId ? { targetProjectId: effectiveTargetId } : undefined
+    );
     setImportAnalysis(analysis);
     setImportFeedback(null);
     if (analysis.parseOk && (!analysis.strictReport || analysis.strictReport.summary.errors === 0)) {
@@ -202,7 +220,7 @@ export const ProjectList: React.FC<ProjectListProps> = ({
     }
   };
 
-  // Confirm JSON Import with chosen collision strategy
+  // Confirm JSON Import or Replacement
   const handleConfirmImport = (collisionStrategy: 'overwrite' | 'copy' = 'overwrite') => {
     if (!importJsonText.trim()) return;
 
@@ -210,6 +228,7 @@ export const ProjectList: React.FC<ProjectListProps> = ({
       collisionStrategy,
       applySafeRepairs: true,
       repairBrokenChoiceTargets: false,
+      targetProjectId: replaceTargetProjectId || undefined,
     });
 
     if (result.saved && result.fixedProject) {
@@ -217,13 +236,16 @@ export const ProjectList: React.FC<ProjectListProps> = ({
       audioEngine.playSfx('chime');
       setImportFeedback({
         type: 'success',
-        text: result.importedAsCopy
+        text: result.replacedExistingProject
+          ? `JSON atualizado! Projeto "${result.fixedProject.title}" substituído mantendo seu registro.`
+          : result.importedAsCopy
           ? `Importado como cópia: "${result.fixedProject.title}".`
           : `Sucesso! "${result.fixedProject.title}" importado.`,
       });
       setTimeout(() => {
         setShowImportModal(false);
         setImportJsonText('');
+        setReplaceTargetProjectId('');
         setImportAnalysis(null);
         setImportFeedback(null);
         onOpenProject(result.fixedProject);
@@ -298,10 +320,7 @@ export const ProjectList: React.FC<ProjectListProps> = ({
         {/* Zone 3: 1 primary action */}
         <div className="flex items-center gap-2.5 shrink-0">
           <button
-            onClick={() => {
-              setShowImportModal(true);
-              audioEngine.playSfx('click');
-            }}
+            onClick={() => openImportModalForTarget('')}
             className="px-3.5 py-2 text-xs font-semibold text-slate-200 bg-slate-900 hover:bg-slate-800 border border-slate-700/80 rounded-xl transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5"
           >
             <Upload className="w-3.5 h-3.5" />
@@ -395,7 +414,38 @@ export const ProjectList: React.FC<ProjectListProps> = ({
           </div>
         </div>
 
-        {/* Project Cards Grid */}
+        {/* Project Cards Grid or Empty State */}
+        {projects.length === 0 ? (
+          <div className="p-10 bg-slate-900/70 border border-slate-800 rounded-2xl text-center space-y-4">
+            <p className="text-sm text-slate-300 font-medium">
+              Nenhum projeto salvo no momento.
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-3">
+              <button
+                onClick={() => setShowCreateModal(true)}
+                className="px-4 py-2 text-xs font-bold text-slate-950 bg-amber-400 hover:bg-amber-300 rounded-xl transition-colors"
+              >
+                Criar Novo Jogo
+              </button>
+              <button
+                onClick={() => openImportModalForTarget('')}
+                className="px-4 py-2 text-xs font-semibold text-slate-200 bg-slate-800 hover:bg-slate-700 rounded-xl transition-colors"
+              >
+                Importar JSON
+              </button>
+              <button
+                onClick={() => {
+                  const restored = restoreSampleProjects();
+                  setProjects(restored);
+                  audioEngine.playSfx('chime');
+                }}
+                className="px-4 py-2 text-xs font-semibold text-amber-300 bg-amber-950/50 hover:bg-amber-900/50 border border-amber-700/60 rounded-xl transition-colors"
+              >
+                Restaurar Projetos de Exemplo
+              </button>
+            </div>
+          </div>
+        ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {projects.map((proj) => {
             const thumbnail = proj.thumbnail || proj.titleScreen?.background || ASSET_MANSION;
@@ -460,21 +510,21 @@ export const ProjectList: React.FC<ProjectListProps> = ({
                 </div>
 
                 {/* Card Actions Footer */}
-                <div className="px-5 py-3.5 bg-slate-950/60 border-t border-slate-800 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
+                <div className="px-4 py-3 bg-slate-950/60 border-t border-slate-800 space-y-2.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       onClick={() => onOpenProject(proj)}
-                      className="px-3 py-1.5 text-xs font-semibold text-slate-200 bg-slate-800 hover:bg-slate-700 rounded-lg transition-colors flex items-center gap-1"
+                      className="flex-1 min-w-[78px] px-2.5 py-1.5 text-xs font-semibold text-slate-200 bg-slate-800 hover:bg-slate-700 rounded-lg transition-colors flex items-center justify-center gap-1"
                     >
-                      <Edit3 className="w-3.5 h-3.5" />
+                      <Edit3 className="w-3.5 h-3.5 shrink-0" />
                       <span>Editar</span>
                     </button>
 
                     <button
                       onClick={() => onPlayProject(proj)}
-                      className="px-3 py-1.5 text-xs font-bold text-slate-950 bg-amber-400 hover:bg-amber-300 rounded-lg transition-colors flex items-center gap-1"
+                      className="flex-1 min-w-[78px] px-2.5 py-1.5 text-xs font-bold text-slate-950 bg-amber-400 hover:bg-amber-300 rounded-lg transition-colors flex items-center justify-center gap-1"
                     >
-                      <Play className="w-3 h-3 fill-slate-950" />
+                      <Play className="w-3 h-3 fill-slate-950 shrink-0" />
                       <span>Jogar</span>
                     </button>
 
@@ -483,35 +533,49 @@ export const ProjectList: React.FC<ProjectListProps> = ({
                         setExportProject(proj);
                         audioEngine.playSfx('choice');
                       }}
-                      className="px-2.5 py-1.5 text-xs font-semibold text-amber-400 bg-amber-400/10 hover:bg-amber-400/20 border border-amber-400/30 rounded-lg transition-colors flex items-center gap-1"
+                      className="flex-1 min-w-[84px] px-2.5 py-1.5 text-xs font-semibold text-amber-400 bg-amber-400/10 hover:bg-amber-400/20 border border-amber-400/30 rounded-lg transition-colors flex items-center justify-center gap-1"
                       title="Exportar para PC, Itch.io, YouTube Games e Steam"
                     >
-                      <Package className="w-3.5 h-3.5" />
+                      <Package className="w-3.5 h-3.5 shrink-0" />
                       <span>Exportar</span>
                     </button>
                   </div>
 
-                  <div className="flex items-center gap-1 text-slate-400">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 pt-2 border-t border-slate-800/80 text-[11px] text-slate-400">
+                    <div className="flex flex-wrap items-center gap-1">
+                      <button
+                        onClick={() => openImportModalForTarget(proj.id)}
+                        className="px-2 py-1 hover:text-amber-300 rounded hover:bg-slate-800 transition-colors flex items-center gap-1"
+                        title="Substituir / Atualizar JSON deste projeto"
+                      >
+                        <RefreshCw className="w-3 h-3 shrink-0" />
+                        <span>Atualizar JSON</span>
+                      </button>
+                      <button
+                        onClick={() => handleDuplicate(proj.id)}
+                        className="px-2 py-1 hover:text-white rounded hover:bg-slate-800 transition-colors flex items-center gap-1"
+                        title="Duplicar projeto"
+                      >
+                        <Copy className="w-3 h-3 shrink-0" />
+                        <span>Duplicar</span>
+                      </button>
+                      <button
+                        onClick={() => exportProjectToJson(proj)}
+                        className="px-2 py-1 hover:text-white rounded hover:bg-slate-800 transition-colors flex items-center gap-1"
+                        title="Baixar arquivo .json"
+                      >
+                        <Download className="w-3 h-3 shrink-0" />
+                        <span>.json</span>
+                      </button>
+                    </div>
+
                     <button
-                      onClick={() => handleDuplicate(proj.id)}
-                      className="p-1.5 hover:text-white rounded hover:bg-slate-800 transition-colors"
-                      title="Duplicar projeto"
-                    >
-                      <Copy className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      onClick={() => exportProjectToJson(proj)}
-                      className="p-1.5 hover:text-white rounded hover:bg-slate-800 transition-colors"
-                      title="Exportar arquivo .json"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      onClick={() => handleDelete(proj.id, proj.title)}
-                      className="p-1.5 hover:text-rose-400 rounded hover:bg-slate-800 transition-colors"
+                      onClick={() => handleRequestDelete(proj)}
+                      className="px-2 py-1 text-rose-400 hover:text-rose-300 rounded hover:bg-rose-950/60 transition-colors flex items-center gap-1 shrink-0"
                       title="Excluir projeto"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Trash2 className="w-3 h-3 shrink-0" />
+                      <span>Excluir</span>
                     </button>
                   </div>
                 </div>
@@ -519,6 +583,7 @@ export const ProjectList: React.FC<ProjectListProps> = ({
             );
           })}
         </div>
+        )}
       </main>
 
       {/* Feature Highlights Section */}
@@ -669,18 +734,27 @@ export const ProjectList: React.FC<ProjectListProps> = ({
         </div>
       )}
 
-      {/* Modal: Import JSON */}
+      {/* Modal: Import or Replace Project JSON */}
       {showImportModal && (
         <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-y-auto p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <h3 className="text-sm font-bold text-white flex items-center gap-2">
-                <Upload className="w-4 h-4 text-amber-400" />
-                <span>Importar Jogo em Formato JSON</span>
+                {replaceTargetProjectId ? (
+                  <RefreshCw className="w-4 h-4 text-amber-400" />
+                ) : (
+                  <Upload className="w-4 h-4 text-amber-400" />
+                )}
+                <span>
+                  {replaceTargetProjectId
+                    ? 'Atualizar / Substituir JSON de Projeto'
+                    : 'Importar Jogo em Formato JSON'}
+                </span>
               </h3>
               <button
                 onClick={() => {
                   setShowImportModal(false);
+                  setReplaceTargetProjectId('');
                   setImportAnalysis(null);
                   setImportFeedback(null);
                 }}
@@ -689,6 +763,39 @@ export const ProjectList: React.FC<ProjectListProps> = ({
                 <X className="w-4 h-4" />
               </button>
             </div>
+
+            {projects.length > 0 && (
+              <div className="p-3 bg-slate-950/80 border border-slate-800 rounded-xl space-y-1.5">
+                <label className="block text-[11px] font-semibold text-slate-300">
+                  Destino da Importação
+                </label>
+                <select
+                  value={replaceTargetProjectId}
+                  onChange={(e) => {
+                    const nextTarget = e.target.value;
+                    setReplaceTargetProjectId(nextTarget);
+                    if (importJsonText.trim() && importAnalysis) {
+                      handleAnalyzeImport(importJsonText, nextTarget);
+                    } else {
+                      setImportAnalysis(null);
+                    }
+                  }}
+                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
+                >
+                  <option value="">Importar como projeto (detecção automática de colisão pelo ID)</option>
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      Substituir JSON de: {p.title} (ID: {p.id})
+                    </option>
+                  ))}
+                </select>
+                {replaceTargetProjectId && (
+                  <p className="text-[11px] text-amber-300/90">
+                    O novo JSON substituirá diretamente o projeto selecionado mantendo seu ID original, mesmo que o arquivo importado tenha um ID diferente.
+                  </p>
+                )}
+              </div>
+            )}
 
             <p className="text-xs text-slate-400">
               Carregue um arquivo .json ou cole o conteúdo abaixo. O sistema exibe os erros de schema, diferenças de reparo estrutural e colisões de ID antes de gravar qualquer alteração.
@@ -730,7 +837,14 @@ export const ProjectList: React.FC<ProjectListProps> = ({
                   <>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-semibold text-white">
-                        Projeto: {importAnalysis.candidateProject?.title} (ID: <code className="text-amber-300">{importAnalysis.candidateProject?.id}</code>)
+                        {importAnalysis.targetProjectTitle
+                          ? `Atualizando "${importAnalysis.targetProjectTitle}" ➔ Novo conteúdo: "${importAnalysis.candidateProject?.title}"`
+                          : `Projeto: ${importAnalysis.candidateProject?.title} (ID: `}
+                        {!importAnalysis.targetProjectTitle && (
+                          <>
+                            <code className="text-amber-300">{importAnalysis.candidateProject?.id}</code>)
+                          </>
+                        )}
                       </span>
                       {importAnalysis.strictReport && (
                         <span
@@ -745,7 +859,7 @@ export const ProjectList: React.FC<ProjectListProps> = ({
                       )}
                     </div>
 
-                    {importAnalysis.collisionDetected && (
+                    {importAnalysis.collisionDetected && !replaceTargetProjectId && (
                       <div className="p-2.5 rounded-lg bg-amber-950/40 border border-amber-700/50 text-amber-200 flex items-start gap-2">
                         <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
                         <span>
@@ -803,6 +917,7 @@ export const ProjectList: React.FC<ProjectListProps> = ({
                 type="button"
                 onClick={() => {
                   setShowImportModal(false);
+                  setReplaceTargetProjectId('');
                   setImportAnalysis(null);
                   setImportFeedback(null);
                 }}
@@ -819,6 +934,15 @@ export const ProjectList: React.FC<ProjectListProps> = ({
                   className="px-5 py-2 text-xs font-bold text-slate-950 bg-amber-400 hover:bg-amber-300 disabled:opacity-40 rounded-xl transition-colors shadow"
                 >
                   Analisar JSON
+                </button>
+              ) : replaceTargetProjectId ? (
+                <button
+                  type="button"
+                  onClick={() => handleConfirmImport('overwrite')}
+                  className="px-5 py-2 text-xs font-bold text-slate-950 bg-amber-400 hover:bg-amber-300 rounded-xl transition-colors shadow flex items-center gap-1.5"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Substituir JSON do Projeto</span>
                 </button>
               ) : importAnalysis.collisionDetected ? (
                 <>
@@ -846,6 +970,56 @@ export const ProjectList: React.FC<ProjectListProps> = ({
                   Confirmar Importação
                 </button>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Delete Project Confirmation */}
+      {deleteCandidate && (
+        <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-rose-800/60 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+              <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                <Trash2 className="w-4 h-4 text-rose-400" />
+                <span>Excluir Projeto</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setDeleteCandidate(null)}
+                className="p-1 text-slate-400 hover:text-white rounded"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2 text-xs text-slate-300 leading-relaxed">
+              <p>
+                Tem certeza que deseja excluir permanentemente o projeto{' '}
+                <strong className="text-white">&quot;{deleteCandidate.title}&quot;</strong>?
+              </p>
+              <p className="text-[11px] text-slate-400">
+                ID: <code className="text-amber-300">{deleteCandidate.id}</code> · {deleteCandidate.scenes.length} cenas · {deleteCandidate.endings.length} finais.
+                Saves locais, galerias de finais e CGs deste projeto também serão removidos. Esta ação não pode ser desfeita.
+              </p>
+            </div>
+
+            <div className="pt-3 border-t border-slate-800 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setDeleteCandidate(null)}
+                className="px-4 py-2 text-xs font-medium text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 rounded-xl transition-colors"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDelete}
+                className="px-5 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-500 rounded-xl transition-colors shadow flex items-center gap-1.5"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Confirmar Exclusão</span>
+              </button>
             </div>
           </div>
         </div>

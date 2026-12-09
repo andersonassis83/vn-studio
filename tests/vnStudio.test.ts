@@ -39,6 +39,8 @@ import {
 } from '../src/utils/fallbackRegistry';
 import {
   analyzeProjectImportJson,
+  deleteProject,
+  getStoredProjects,
   importProjectFromJson,
 } from '../src/utils/storage';
 import {
@@ -467,6 +469,26 @@ test('9. Validation/Repair separation computes explicit diffs, preserves broken 
     assert.equal(copyImport.saved, true);
     assert.equal(copyImport.importedAsCopy, true);
     assert.notEqual(copyImport.fixedProject.id, validSample.id);
+
+    // Target replacement updates existing project in-place even when incoming JSON has a different ID
+    const countBeforeReplace = getStoredProjects().length;
+    const refinedPayload = {
+      ...generateProjectTemplate(),
+      id: 'id_gerado_por_ia_externa',
+      title: 'Título Refinado V2',
+    };
+    const replaceRes = importProjectFromJson(JSON.stringify(refinedPayload), {
+      targetProjectId: validSample.id,
+    });
+    assert.equal(replaceRes.saved, true);
+    assert.equal(replaceRes.replacedExistingProject, true);
+    assert.equal(replaceRes.fixedProject.id, validSample.id);
+    assert.equal(replaceRes.fixedProject.title, 'Título Refinado V2');
+    assert.equal(getStoredProjects().length, countBeforeReplace);
+
+    // Deleting a copy removes it cleanly without creating duplicates
+    assert.equal(deleteProject(copyImport.fixedProject.id), true);
+    assert.equal(getStoredProjects().length, countBeforeReplace - 1);
 
     // Quota exceeded must fail loudly with storageResult.ok === false
     simulateQuotaError = true;

@@ -71,7 +71,9 @@ export const JsonDiagnosticsEditor: React.FC<JsonDiagnosticsEditorProps> = ({
   const [importRepairDiff, setImportRepairDiff] = useState<ProjectRepairDiffItem[]>([]);
   const [importMigratedObj, setImportMigratedObj] = useState<VNProject | null>(null);
   const [repairChoiceTargetsOptIn, setRepairChoiceTargetsOptIn] = useState(false);
+  const [preserveActiveProjectId, setPreserveActiveProjectId] = useState(true);
   const [hubError, setHubError] = useState<string | null>(null);
+  const [hubSuccess, setHubSuccess] = useState<string | null>(null);
 
   const assetLibrary = useMemo(() => getAssetLibrary(), []);
 
@@ -185,26 +187,40 @@ export const JsonDiagnosticsEditor: React.FC<JsonDiagnosticsEditorProps> = ({
     }
   };
 
-  const handleConfirmStrictImport = () => {
-    if (!importMigratedObj) return;
-    onChange(importMigratedObj);
+  const applyUpdatedProjectJson = (candidate: VNProject) => {
+    const nextProject: VNProject = preserveActiveProjectId
+      ? {
+          ...candidate,
+          id: project.id,
+          createdAt: project.createdAt,
+          updatedAt: Date.now(),
+        }
+      : {
+          ...candidate,
+          updatedAt: Date.now(),
+        };
+    onChange(nextProject);
     setPasteJsonText('');
     setImportStrictReport(null);
     setImportRepairReport(null);
     setImportRepairDiff([]);
     setImportMigratedObj(null);
+    setHubSuccess(
+      preserveActiveProjectId
+        ? `JSON de "${nextProject.title}" atualizado neste projeto (ID ${nextProject.id} preservado).`
+        : `Projeto "${nextProject.title}" atualizado a partir do JSON importado.`
+    );
     audioEngine.playSfx('chime');
+  };
+
+  const handleConfirmStrictImport = () => {
+    if (!importMigratedObj) return;
+    applyUpdatedProjectJson(importMigratedObj);
   };
 
   const handleConfirmWithSafeFallback = () => {
     if (!importRepairReport?.fixedProject) return;
-    onChange(importRepairReport.fixedProject);
-    setPasteJsonText('');
-    setImportStrictReport(null);
-    setImportRepairReport(null);
-    setImportRepairDiff([]);
-    setImportMigratedObj(null);
-    audioEngine.playSfx('chime');
+    applyUpdatedProjectJson(importRepairReport.fixedProject);
   };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -248,6 +264,22 @@ export const JsonDiagnosticsEditor: React.FC<JsonDiagnosticsEditorProps> = ({
           <span>{isExportingSdk ? 'Gerando SDK...' : 'Exportar Story SDK (.zip)'}</span>
         </button>
       </div>
+
+      {hubSuccess && (
+        <div className="p-3.5 rounded-xl bg-emerald-950/70 border border-emerald-700/60 text-emerald-200 text-xs flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>{hubSuccess}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setHubSuccess(null)}
+            className="text-emerald-300 hover:text-white underline text-[11px]"
+          >
+            Fechar
+          </button>
+        </div>
+      )}
 
       {hubError && (
         <div className="p-3.5 rounded-xl bg-rose-950/70 border border-rose-700/60 text-rose-200 text-xs flex items-center justify-between gap-2">
@@ -483,23 +515,37 @@ export const JsonDiagnosticsEditor: React.FC<JsonDiagnosticsEditorProps> = ({
                 className="w-full bg-slate-950 border border-slate-800 rounded-xl p-4 font-mono text-xs text-slate-200 placeholder-slate-600 focus:outline-none focus:border-amber-400 leading-relaxed"
               />
 
-              <label className="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={repairChoiceTargetsOptIn}
-                  onChange={(e) => {
-                    const checked = e.target.checked;
-                    setRepairChoiceTargetsOptIn(checked);
-                    if (pasteJsonText.trim() && importStrictReport) {
-                      analyzeIncomingJson(pasteJsonText, checked);
-                    }
-                  }}
-                  className="accent-amber-400"
-                />
-                <span>
-                  Permitir redirecionamento de destinos inválidos (se desmarcado, preserva destinos quebrados como erro explícito)
-                </span>
-              </label>
+              <div className="space-y-2">
+                <label className="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={preserveActiveProjectId}
+                    onChange={(e) => setPreserveActiveProjectId(e.target.checked)}
+                    className="accent-amber-400"
+                  />
+                  <span>
+                    Manter o ID atual (<code className="text-amber-300">{project.id}</code>) para atualizar este projeto sem criar duplicata
+                  </span>
+                </label>
+
+                <label className="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={repairChoiceTargetsOptIn}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setRepairChoiceTargetsOptIn(checked);
+                      if (pasteJsonText.trim() && importStrictReport) {
+                        analyzeIncomingJson(pasteJsonText, checked);
+                      }
+                    }}
+                    className="accent-amber-400"
+                  />
+                  <span>
+                    Permitir redirecionamento de destinos inválidos (se desmarcado, preserva destinos quebrados como erro explícito)
+                  </span>
+                </label>
+              </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
                 <button
@@ -518,7 +564,7 @@ export const JsonDiagnosticsEditor: React.FC<JsonDiagnosticsEditorProps> = ({
                       className="px-4 py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs rounded-xl transition-colors shadow-md flex items-center gap-1.5"
                     >
                       <CheckCircle2 className="w-4 h-4" />
-                      <span>Importar Projeto Validado</span>
+                      <span>Substituir JSON Neste Projeto</span>
                     </button>
                   )}
 
@@ -528,7 +574,7 @@ export const JsonDiagnosticsEditor: React.FC<JsonDiagnosticsEditorProps> = ({
                       className="px-4 py-2.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs rounded-xl transition-colors shadow-md flex items-center gap-1.5"
                     >
                       <ShieldCheck className="w-4 h-4" />
-                      <span>Aplicar Reparos Listados ({importRepairDiff.length})</span>
+                      <span>Aplicar Reparos e Atualizar ({importRepairDiff.length})</span>
                     </button>
                   )}
                 </div>
