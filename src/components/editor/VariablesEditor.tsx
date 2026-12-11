@@ -50,6 +50,7 @@ export const VariablesEditor: React.FC<VariablesEditorProps> = ({ project, onCha
       max: 20,
       description: 'Atributo configurado pelo criador.',
       visibleToPlayer: true,
+      showInFooter: true,
       category: 'stat',
       color: '#f59e0b',
     };
@@ -225,29 +226,32 @@ export const VariablesEditor: React.FC<VariablesEditorProps> = ({ project, onCha
 
               {/* Footer HUD Integration (Requisito do Admin) */}
               <div className="p-3 bg-slate-950/90 rounded-xl border border-slate-800 space-y-2.5">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <PanelBottom className="w-4 h-4 text-amber-400" />
+                    <PanelBottom className="w-4 h-4 text-amber-400 shrink-0" />
                     <div>
                       <div className="text-xs font-semibold text-white">Exibir no Footer do Jogo (HUD)</div>
                       <div className="text-[10px] text-slate-400">
-                        Fixa este atributo na barra inferior do jogador durante toda a narrativa.
+                        {variable.visibleToPlayer === false
+                          ? 'Desativado enquanto a variável estiver marcada como interna (apenas Debug).'
+                          : 'Fixa este atributo na barra inferior do jogador durante toda a narrativa.'}
                       </div>
                     </div>
                   </div>
                   <input
                     type="checkbox"
-                    checked={Boolean(variable.showInFooter)}
+                    disabled={variable.visibleToPlayer === false}
+                    checked={variable.visibleToPlayer !== false && variable.showInFooter !== false}
                     onChange={(e) => {
                       handleUpdateVariable(idx, { showInFooter: e.target.checked });
                       audioEngine.playSfx('click');
                     }}
-                    className="w-4 h-4 accent-amber-400 rounded cursor-pointer"
+                    className="w-4 h-4 accent-amber-400 rounded cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                   />
                 </div>
 
                 {/* Icon Selector for Footer */}
-                {variable.showInFooter && (
+                {variable.visibleToPlayer !== false && variable.showInFooter !== false && (
                   <div className="pt-2 border-t border-slate-800/80 space-y-1.5">
                     <label className="block text-[10px] text-slate-400">Ícone no Footer HUD:</label>
                     <div className="flex flex-wrap gap-1.5">
@@ -302,15 +306,24 @@ export const VariablesEditor: React.FC<VariablesEditorProps> = ({ project, onCha
               </div>
 
               {/* Options & Visibility */}
-              <div className="flex items-center justify-between pt-2 border-t border-slate-800/60 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/60 text-xs">
                 <label className="flex items-center gap-2 text-slate-300 cursor-pointer">
                   <input
                     type="checkbox"
-                    checked={variable.visibleToPlayer}
-                    onChange={(e) => handleUpdateVariable(idx, { visibleToPlayer: e.target.checked })}
+                    checked={variable.visibleToPlayer !== false}
+                    onChange={(e) =>
+                      handleUpdateVariable(idx, {
+                        visibleToPlayer: e.target.checked,
+                        ...(e.target.checked ? {} : { showInFooter: false }),
+                      })
+                    }
                     className="rounded border-slate-700 text-amber-500 focus:ring-amber-500"
                   />
-                  <span>Exibir no painel geral do jogador</span>
+                  <span>
+                    {variable.visibleToPlayer !== false
+                      ? 'Visível ao jogador (Aba de Atributos)'
+                      : 'Variável interna (exclusiva do Debug HUD)'}
+                  </span>
                 </label>
 
                 <div className="flex items-center gap-1.5">

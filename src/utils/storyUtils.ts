@@ -31,6 +31,26 @@ export function buildInitialVariables(project: VNProject): Record<string, number
 }
 
 /**
+ * Returns true if a variable may appear in player-facing UI (Attributes sheet, ending summary, toasts).
+ * Internal variables (visibleToPlayer === false) must only appear in Debug HUD.
+ */
+export function isVariableVisibleToPlayer(
+  variable: Pick<VNVariable, 'visibleToPlayer'>
+): boolean {
+  return variable.visibleToPlayer !== false;
+}
+
+/**
+ * Returns true if a variable may appear pinned in the player's inventory footer.
+ * Requires BOTH visibleToPlayer !== false AND showInFooter !== false.
+ */
+export function isVariableShownInFooter(
+  variable: Pick<VNVariable, 'visibleToPlayer' | 'showInFooter'>
+): boolean {
+  return isVariableVisibleToPlayer(variable) && variable.showInFooter !== false;
+}
+
+/**
  * Applies numeric variable deltas deterministically (unclamped arithmetic;
  * min/max on VNVariable are used strictly as UI progress gauge bounds).
  */
@@ -41,10 +61,12 @@ export function applyVariableEffects(
 ): {
   variables: Record<string, number>;
   changes: string[];
+  visibleChanges: string[];
 } {
   const next = { ...variables };
   const changes: string[] = [];
-  if (!effects) return { variables: next, changes };
+  const visibleChanges: string[] = [];
+  if (!effects) return { variables: next, changes, visibleChanges };
 
   Object.entries(effects).forEach(([key, delta]) => {
     if (typeof delta !== 'number' || Number.isNaN(delta)) return;
@@ -52,10 +74,14 @@ export function applyVariableEffects(
     next[key] = current + delta;
     const varDef = projectVariables?.find((v) => v.key === key);
     const sign = delta > 0 ? `+${delta}` : `${delta}`;
-    changes.push(`${sign} ${varDef?.name || key}`);
+    const label = `${sign} ${varDef?.name || key}`;
+    changes.push(label);
+    if (!varDef || isVariableVisibleToPlayer(varDef)) {
+      visibleChanges.push(label);
+    }
   });
 
-  return { variables: next, changes };
+  return { variables: next, changes, visibleChanges };
 }
 
 /**
@@ -169,6 +195,54 @@ export function evaluateChoiceLock(
 }
 
 /**
+ * Evaluates all choices in a scene, applying default hiding for locked choices
+ * unless choice.showWhenLocked === true is explicitly opted in.
+ */
+export function evaluateSceneChoices(
+  choices: VNChoice[] | undefined,
+  variables: Record<string, number>,
+  inventory: string[],
+  projectItems?: VNInventoryItem[]
+): {
+  evaluated: Array<{
+    choice: VNChoice;
+    lock: { isLocked: boolean; reason?: string };
+    visible: boolean;
+  }>;
+  visibleChoices: Array<{
+    choice: VNChoice;
+    lock: { isLocked: boolean; reason?: string };
+  }>;
+  unlockedCount: number;
+  lockedCount: number;
+  hiddenLockedCount: number;
+  allLocked: boolean;
+} {
+  const list = choices || [];
+  const evaluated = list.map((choice) => {
+    const lock = evaluateChoiceLock(choice, variables, inventory, projectItems);
+    const visible = !lock.isLocked || choice.showWhenLocked === true;
+    return { choice, lock, visible };
+  });
+  const visibleChoices = evaluated
+    .filter((entry) => entry.visible)
+    .map(({ choice, lock }) => ({ choice, lock }));
+  const unlockedCount = evaluated.filter((entry) => !entry.lock.isLocked).length;
+  const lockedCount = evaluated.length - unlockedCount;
+  const hiddenLockedCount = evaluated.filter(
+    (entry) => entry.lock.isLocked && !entry.visible
+  ).length;
+  return {
+    evaluated,
+    visibleChoices,
+    unlockedCount,
+    lockedCount,
+    hiddenLockedCount,
+    allLocked: evaluated.length > 0 && unlockedCount === 0,
+  };
+}
+
+/**
  * Returns true if the scene has at least one choice and every single choice is locked under current state.
  */
 export function areAllChoicesLocked(
@@ -177,10 +251,7 @@ export function areAllChoicesLocked(
   inventory: string[],
   projectItems?: VNInventoryItem[]
 ): boolean {
-  if (!choices || choices.length === 0) return false;
-  return choices.every(
-    (c) => evaluateChoiceLock(c, variables, inventory, projectItems).isLocked
-  );
+  return evaluateSceneChoices(choices, variables, inventory, projectItems).allLocked;
 }
 
 /**
@@ -258,6 +329,7 @@ export function applyUseItem(
   variables: Record<string, number>;
   inventory: string[];
   changes: string[];
+  visibleChanges: string[];
   message: string;
 } {
   const eff = applyVariableEffects(
@@ -273,6 +345,7 @@ export function applyUseItem(
     variables: eff.variables,
     inventory: nextInv,
     changes: eff.changes,
+    visibleChanges: eff.visibleChanges,
     message: item.useMessage || `Você utilizou ${item.name}!`,
   };
 }
@@ -340,6 +413,7 @@ export function applyChoiceEffects(
   variables: Record<string, number>;
   inventory: string[];
   changes: string[];
+  visibleChanges: string[];
   addedItems: string[];
 } {
   const eff = applyVariableEffects(variables, choice.variableEffects, projectVariables);
@@ -363,6 +437,7 @@ export function applyChoiceEffects(
     variables: eff.variables,
     inventory: nextInv,
     changes: eff.changes,
+    visibleChanges: eff.visibleChanges,
     addedItems,
   };
 }
@@ -384,6 +459,7 @@ export function applyHotspotEffects(
   inventory: string[];
   triggeredHotspots: string[];
   changes: string[];
+  visibleChanges: string[];
   collectedItemId?: string;
 } {
   if (hotspot.requiredItemId && !inventory.includes(hotspot.requiredItemId)) {
@@ -397,6 +473,7 @@ export function applyHotspotEffects(
       inventory: [...inventory],
       triggeredHotspots: [...triggeredHotspots],
       changes: [],
+      visibleChanges: [],
     };
   }
 
@@ -419,6 +496,7 @@ export function applyHotspotEffects(
     inventory: nextInv,
     triggeredHotspots: nextTriggered,
     changes: eff.changes,
+    visibleChanges: eff.visibleChanges,
     collectedItemId,
   };
 }

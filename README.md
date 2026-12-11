@@ -38,9 +38,11 @@ Ao exportar, o projeto é compilado em um pacote **autossuficiente em HTML5 / De
 - **Direção Dinâmica no Meio da Cena**: Troca de cenário (`backgroundOverride`), troca de música (`bgmOverride`), efeitos de câmera (`shake`, `zoom`, `flash`), animações de entrada (`characterAction`), transições entre cenas (`fade`, `dissolve`, `slide-left`, `slide-right`, `zoom`) e efeitos climáticos (`rain`, `snow`, `fog`, `embers`, `vignette`).
 
 ### 🧩 Mecânicas de Gameplay & Narrativa
-- **Modos ADV & NVL**: Alterne por cena entre caixa de diálogo clássica na base (**ADV**) e leitura literária em tela cheia (**NVL**), com 4 estilos visuais de interface (`glass`, `classic`, `cyber`, `minimal`).
+- **Modos ADV & NVL**: Em **ADV**, a caixa de diálogo e as escolhas ficam ancoradas na região inferior do palco preservando a visualização de personagens e cenários; em **NVL**, a leitura literária rola em tela cheia com escolhas integradas ao fluxo, com 4 estilos visuais (`glass`, `classic`, `cyber`, `minimal`).
+- **Escolhas Indisponíveis & `showWhenLocked`**: Por padrão, escolhas cujas condições ou item obrigatório não sejam atendidos ficam ocultas do jogador. Cada escolha pode habilitar opcionalmente `showWhenLocked` para aparecer desabilitada com mensagem personalizada; mudanças de estado reavaliam as condições ao vivo e cenas sem nenhuma opção disponível exibem aviso com opção de **Rollback**.
+- **Atributos & Visibilidade Estrita**: O jogador vê apenas variáveis com `visibleToPlayer !== false` (com fixação opcional no rodapé via `showInFooter`), em painel rolável de atributos; variáveis internas ficam isoladas exclusivamente no **Debug HUD**.
 - **Modo Point & Click (PAC)**: Posicionamento visual de *hotspots* clicáveis no cenário com detecção de item necessário, recompensas, efeitos em atributos e ocultamento automático no modo **Difícil**.
-- **Inventário & Fusão de Itens**: Barra inferior retrátil, inspeção de itens consumíveis e sistema de *crafting* por arrastar-e-soltar (`Item A + Item B ➔ Item C`).
+- **Inventário Global & Fusão de Itens**: Quando habilitada (`showInventoryFooter !== false`), a mochila permanece acessível em qualquer modo ou cena, permitindo inspecionar, usar consumíveis e fundir itens (`Item A + Item B ➔ Item C`) tanto por arrastar-e-soltar quanto por clique/toque (**Combinar com...**).
 - **Condições Compostas & Interpolação Dinâmica**:
   - Escolhas e linhas de diálogo condicionais com múltiplas regras (`all` / `any`) e trava por item.
   - Interpolação de variáveis em tempo real em qualquer fala ou escolha com `{chave_da_variavel}`.
@@ -53,7 +55,7 @@ Ao exportar, o projeto é compilado em um pacote **autossuficiente em HTML5 / De
 - **Importação & Exportação Modular (`modularIo`)**: Exporte e importe parcialmente **Cenas e Diálogos**, **Personagens e Expressões**, **Escolhas e Ramificações**, **Variáveis e Condições** (incluindo `endingConditions`), **Inventário e Receitas**, **Assets** ou **Finais**. Valida dependências exclusivamente sobre o conjunto efetivo selecionado, propaga renomeações (`rename`) para todas as referências afetadas e nunca sobrescreve conteúdo não selecionado.
 - **Asset Manager Centralizado (`assetManager`)**: Rastreia exatamente onde cada mídia é usada, permite **substituição global** em todo o projeto, gera **mockups SVG automáticos** offline para recursos ausentes e exporta um **Manifesto JSON** (`id`, `category`, `specs`, `status`, `usages`).
 - **Templates Reutilizáveis (`templateManager`)**: Presets editáveis, importáveis e exportáveis para investigação PAC, relacionamentos/afinidade, inventário + fusão, exploração hub, enigmas compostos e finais condicionais.
-- **Testar Daqui (1 Clique), Rollback & Debug HUD**: Execute a partir de qualquer cena/linha (iniciando variáveis/inventário de estado limpo e sinalizando opções totalmente bloqueadas), volte decisões com Rollback consistente entre saves e inspecione variáveis/travas em tempo real.
+- **Testar Daqui (1 Clique), Rollback & Debug HUD Ao Vivo**: Execute a partir de qualquer cena/linha (iniciando variáveis/inventário de estado limpo e sinalizando opções totalmente bloqueadas), volte decisões com Rollback consistente entre saves e altere itens/variáveis no **Debug HUD** com reavaliação imediata de diálogos condicionais, escolhas, crafting e hotspots (sem confundir posse de itens com histórico independente de eventos PAC), em interface responsiva com rolagem localizada (`100dvh`).
 - **Sintetizador Web Audio Procedural (`audioEngine`)**: BGM e SFX gerados 100% offline sem dependência externa.
 
 ---

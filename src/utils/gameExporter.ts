@@ -483,7 +483,7 @@ export function generateStandaloneGameHtml(
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>${escapeHtml(cleanProject.title)}</title>
   <meta name="description" content="${escapeHtml(cleanProject.description || 'Uma Visual Novel interativa criada com VN Studio.')}">
   <meta name="author" content="${escapeHtml(cleanProject.author || 'VN Studio Creator')}">
@@ -512,7 +512,8 @@ export function generateStandaloneGameHtml(
     }
     html, body {
       width: 100%;
-      height: 100%;
+      height: 100vh;
+      height: 100dvh;
       overflow: hidden;
       background-color: #020617;
       color: #f8fafc;
@@ -541,11 +542,12 @@ export function generateStandaloneGameHtml(
       background: #020617;
       display: flex;
       flex-direction: column;
+      justify-content: space-between;
       box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.7);
     }
 
     .aspect-cinema {
-      max-width: calc(100vh * (16 / 9));
+      max-width: calc(100dvh * (16 / 9));
       max-height: calc(100vw * (9 / 16));
       border: 1px solid rgba(255, 255, 255, 0.1);
       border-radius: 12px;
@@ -581,7 +583,7 @@ export function generateStandaloneGameHtml(
       z-index: 4;
     }
 
-    /* Characters Stage */
+    /* Characters Stage (framed above ADV dialogue dock) */
     #characters-stage {
       position: absolute;
       inset: 0;
@@ -590,12 +592,12 @@ export function generateStandaloneGameHtml(
       justify-content: space-around;
       pointer-events: none;
       z-index: 6;
-      padding: 0 4%;
+      padding: 0 4% clamp(135px, 24dvh, 210px) 4%;
     }
     .actor-container {
       position: relative;
-      height: 85%;
-      max-width: 32%;
+      height: 78%;
+      max-width: 34%;
       display: flex;
       flex-direction: column;
       align-items: center;
@@ -618,31 +620,63 @@ export function generateStandaloneGameHtml(
       transform: scale(1.02);
     }
 
-    /* Dialogue HUD */
-    #dialogue-hud {
-      position: absolute;
-      bottom: 46px;
-      left: 0;
-      right: 0;
-      padding: 0.85rem 1.5rem 0.6rem 1.5rem;
-      background: linear-gradient(to top, rgba(2, 6, 23, 0.96) 0%, rgba(15, 23, 42, 0.88) 75%, rgba(15, 23, 42, 0) 100%);
-      backdrop-filter: blur(8px);
-      z-index: 10;
+    /* Interactive Stage Middle Area (NVL + ADV bottom dock) */
+    #stage-middle-region {
+      position: relative;
+      z-index: 18;
+      flex: 1 1 0%;
+      min-height: 0;
       display: flex;
       flex-direction: column;
-      gap: 0.75rem;
-      cursor: pointer;
-      transition: bottom 0.25s ease;
+      justify-content: flex-end;
+      pointer-events: none;
     }
-    .hud-collapsed #dialogue-hud,
-    .hud-hidden-footer #dialogue-hud {
-      bottom: 0px;
+
+    /* ADV Bottom Dock (anchors choices + dialogue box at bottom, preserving stage above) */
+    #adv-bottom-dock {
+      width: 100%;
+      max-width: 920px;
+      margin: 0 auto;
+      padding: 0.35rem 1rem 0.65rem 1rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.55rem;
+      pointer-events: none;
+    }
+
+    /* PAC Observation Floating Card */
+    #pac-observation-box {
+      display: none;
+      pointer-events: auto;
+      background: rgba(15, 23, 42, 0.96);
+      border: 2px solid rgba(245, 158, 11, 0.85);
+      border-radius: 1rem;
+      padding: 1rem 1.25rem;
+      box-shadow: 0 20px 45px rgba(0, 0, 0, 0.88);
+      backdrop-filter: blur(12px);
+      max-height: 45dvh;
+      overflow-y: auto;
+      flex-direction: column;
+      gap: 0.65rem;
+    }
+
+    /* Dialogue HUD (Bottom-Anchored ADV) */
+    #dialogue-hud {
+      position: relative;
+      pointer-events: auto;
+      z-index: 19;
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+      cursor: pointer;
     }
     .hud-hidden-footer #inventory-footer {
       display: none !important;
     }
     .hud-collapsed #inventory-footer {
-      height: 28px;
+      min-height: 30px;
+      padding: 0.25rem 0.75rem;
+      justify-content: center;
     }
     .hud-collapsed #inventory-footer .hide-when-collapsed {
       display: none !important;
@@ -786,37 +820,37 @@ export function generateStandaloneGameHtml(
       box-shadow: 0 4px 12px rgba(244, 63, 94, 0.3);
     }
 
-    /* Inventory & Variables Footer HUD */
+    /* Inventory & Variables Footer HUD (globally accessible across all modes & scenes) */
     #inventory-footer {
-      position: absolute;
-      bottom: 0;
-      left: 0;
-      right: 0;
-      height: 46px;
-      z-index: 15;
-      background: rgba(2, 6, 23, 0.95);
-      border-top: 1px solid rgba(255, 255, 255, 0.12);
+      position: relative;
+      flex-shrink: 0;
+      width: 100%;
+      min-height: 44px;
+      z-index: 30;
+      background: rgba(2, 6, 23, 0.96);
+      border-top: 1px solid rgba(255, 255, 255, 0.14);
       backdrop-filter: blur(12px);
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      padding: 0 1rem;
-      gap: 0.75rem;
+      padding: 0.35rem 0.9rem;
+      gap: 0.5rem;
       font-size: 0.75rem;
-      transition: height 0.25s ease;
+      transition: all 0.2s ease;
     }
     .footer-left {
       display: flex;
       align-items: center;
-      gap: 0.5rem;
-      overflow-x: auto;
-      max-width: 50%;
+      flex-wrap: wrap;
+      gap: 0.4rem;
+      min-width: 0;
     }
     .attr-chip {
       display: inline-flex;
       align-items: center;
       gap: 0.35rem;
-      padding: 0.2rem 0.6rem;
+      padding: 0.2rem 0.55rem;
       border-radius: 9999px;
       background: rgba(15, 23, 42, 0.9);
       border: 1px solid rgba(255, 255, 255, 0.15);
@@ -833,16 +867,18 @@ export function generateStandaloneGameHtml(
     .footer-right {
       display: flex;
       align-items: center;
+      flex-wrap: wrap;
       gap: 0.4rem;
-      overflow-x: auto;
+      margin-left: auto;
+      min-width: 0;
     }
     .inv-slot {
       display: inline-flex;
       align-items: center;
       gap: 0.35rem;
       padding: 0.25rem 0.6rem;
-      background: rgba(30, 41, 59, 0.8);
-      border: 1px solid rgba(245, 158, 11, 0.4);
+      background: rgba(30, 41, 59, 0.85);
+      border: 1px solid rgba(245, 158, 11, 0.45);
       border-radius: 0.5rem;
       color: #f8fafc;
       font-size: 0.7rem;
@@ -865,14 +901,16 @@ export function generateStandaloneGameHtml(
       top: 3.5rem;
       left: 50%;
       transform: translateX(-50%);
-      z-index: 55;
-      background: rgba(15, 23, 42, 0.94);
+      z-index: 75;
+      background: rgba(15, 23, 42, 0.95);
       border: 1px solid #f59e0b;
       color: #fbbf24;
-      padding: 0.5rem 1.25rem;
+      padding: 0.5rem 1.1rem;
       border-radius: 9999px;
-      font-size: 0.8rem;
+      font-size: 0.78rem;
       font-weight: 700;
+      max-width: 90%;
+      text-align: center;
       box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.8);
       backdrop-filter: blur(10px);
       pointer-events: none;
@@ -880,18 +918,19 @@ export function generateStandaloneGameHtml(
       transition: opacity 0.3s;
     }
     .dialogue-box-card {
-      background: rgba(15, 23, 42, 0.75);
-      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(15, 23, 42, 0.88);
+      border: 1px solid rgba(255, 255, 255, 0.14);
       border-radius: 1rem;
-      padding: 1.1rem 1.25rem;
-      box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.6);
+      padding: 0.95rem 1.15rem;
+      box-shadow: 0 12px 30px -5px rgba(0, 0, 0, 0.75);
+      backdrop-filter: blur(10px);
       display: flex;
-      gap: 1.25rem;
+      gap: 1rem;
       align-items: flex-start;
     }
     .avatar-wrapper {
-      width: 72px;
-      height: 72px;
+      width: 64px;
+      height: 64px;
       border-radius: 0.75rem;
       overflow: hidden;
       border: 2px solid ${cleanProject.titleScreen?.themeColor || '#f59e0b'};
@@ -909,110 +948,120 @@ export function generateStandaloneGameHtml(
     }
     .speaker-badge {
       display: inline-block;
-      font-size: 0.85rem;
+      font-size: 0.8rem;
       font-weight: 700;
       letter-spacing: 0.05em;
       text-transform: uppercase;
       color: ${cleanProject.titleScreen?.themeColor || '#f59e0b'};
-      margin-bottom: 0.35rem;
+      margin-bottom: 0.3rem;
     }
     .dialogue-text {
-      font-size: 1.05rem;
-      line-height: 1.6;
+      font-size: clamp(0.92rem, 2.2vw, 1.05rem);
+      line-height: 1.55;
       color: #f1f5f9;
       font-weight: 400;
-      min-height: 3.2rem;
+      min-height: 2.8rem;
+      max-height: 20dvh;
+      overflow-y: auto;
       word-break: break-word;
     }
 
     /* HUD Top Controls */
     #hud-top-bar {
-      position: absolute;
-      top: 0;
-      left: 0;
-      right: 0;
-      padding: 0.75rem 1rem;
+      position: relative;
+      flex-shrink: 0;
+      padding: 0.6rem 0.85rem;
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      z-index: 20;
-      background: linear-gradient(to bottom, rgba(2, 6, 23, 0.85), transparent);
+      gap: 0.4rem;
+      z-index: 25;
+      background: linear-gradient(to bottom, rgba(2, 6, 23, 0.92), rgba(2, 6, 23, 0.35), transparent);
       pointer-events: none;
     }
     .hud-btn-group {
       display: flex;
-      gap: 0.5rem;
+      flex-wrap: wrap;
+      gap: 0.35rem;
+      align-items: center;
       pointer-events: auto;
     }
     .btn-icon {
-      background: rgba(15, 23, 42, 0.75);
-      border: 1px solid rgba(255, 255, 255, 0.15);
+      background: rgba(15, 23, 42, 0.82);
+      border: 1px solid rgba(255, 255, 255, 0.16);
       color: #e2e8f0;
-      padding: 0.4rem 0.75rem;
+      padding: 0.35rem 0.65rem;
       border-radius: 0.5rem;
-      font-size: 0.75rem;
+      font-size: 0.72rem;
       font-weight: 600;
       cursor: pointer;
-      display: flex;
+      display: inline-flex;
       align-items: center;
-      gap: 0.4rem;
+      gap: 0.35rem;
       transition: all 0.2s;
+      white-space: nowrap;
     }
-    .btn-icon:hover {
-      background: rgba(30, 41, 59, 0.9);
+    .btn-icon:hover:not(:disabled) {
+      background: rgba(30, 41, 59, 0.95);
       color: #fff;
       border-color: ${cleanProject.titleScreen?.themeColor || '#f59e0b'};
     }
+    .btn-icon:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
 
-    /* Branching Choices Container */
+    /* Branching Choices Container (Bottom-Docked in ADV, preserving stage above) */
     #choices-container {
-      position: absolute;
-      inset: 0;
-      z-index: 15;
+      width: 100%;
+      pointer-events: auto;
+      z-index: 20;
       display: flex;
       flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 0.85rem;
-      padding: 1.5rem;
-      background: rgba(2, 6, 23, 0.75);
-      backdrop-filter: blur(6px);
+      align-items: stretch;
+      gap: 0.5rem;
+      max-height: 36dvh;
+      overflow-y: auto;
+      padding: 0.15rem 0.2rem;
     }
     .choice-btn {
       width: 100%;
-      max-width: 680px;
-      padding: 1.1rem 1.5rem;
-      background: rgba(15, 23, 42, 0.9);
-      border: 1px solid rgba(245, 158, 11, 0.4);
+      padding: 0.85rem 1.15rem;
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid rgba(245, 158, 11, 0.42);
       color: #ffffff;
-      font-size: 1rem;
+      font-size: clamp(0.86rem, 2vw, 0.98rem);
       font-weight: 600;
-      border-radius: 0.85rem;
+      border-radius: 0.8rem;
       cursor: pointer;
       transition: all 0.2s ease;
       box-shadow: 0 4px 15px rgba(0, 0, 0, 0.5);
+      backdrop-filter: blur(8px);
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 1rem;
+      gap: 0.5rem 0.85rem;
       text-align: left;
     }
-    .choice-btn:hover {
-      background: rgba(245, 158, 11, 0.15);
+    .choice-btn:hover:not(:disabled) {
+      background: rgba(30, 41, 59, 0.96);
       border-color: #f59e0b;
-      transform: translateY(-2px);
-      box-shadow: 0 8px 25px rgba(245, 158, 11, 0.25);
+      transform: translateY(-1px);
+      box-shadow: 0 8px 25px rgba(245, 158, 11, 0.22);
     }
     .choice-btn:disabled {
-      opacity: 0.45;
+      opacity: 0.62;
       cursor: not-allowed;
-      border-color: rgba(255, 255, 255, 0.1);
+      border-color: rgba(255, 255, 255, 0.12);
+      background: rgba(2, 6, 23, 0.82);
       transform: none;
     }
     .choice-badge {
-      font-size: 0.75rem;
-      padding: 0.2rem 0.5rem;
-      background: rgba(245, 158, 11, 0.2);
+      font-size: 0.72rem;
+      padding: 0.18rem 0.45rem;
+      background: rgba(245, 158, 11, 0.18);
       border-radius: 0.35rem;
       color: #fbbf24;
       font-weight: 700;
@@ -1027,7 +1076,9 @@ export function generateStandaloneGameHtml(
       flex-direction: column;
       align-items: center;
       justify-content: space-between;
-      padding: 3rem 1.5rem;
+      padding: 1.5rem;
+      overflow-y: auto;
+      gap: 1rem;
       background-size: cover;
       background-position: center;
     }
@@ -1213,28 +1264,37 @@ export function generateStandaloneGameHtml(
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 1.5rem;
+      padding: 0.85rem;
     }
     .modal-card {
       width: 100%;
       max-width: 580px;
-      max-height: 85vh;
-      overflow-y: auto;
+      max-height: 88dvh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
       background: #0f172a;
       border: 1px solid rgba(255, 255, 255, 0.15);
       border-radius: 1.25rem;
-      padding: 1.75rem;
+      padding: 1.25rem;
       box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.9);
       position: relative;
     }
+    .modal-scroll-body {
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      padding-right: 0.2rem;
+    }
     .modal-title {
-      font-size: 1.25rem;
+      font-size: 1.1rem;
       font-weight: 700;
-      margin-bottom: 1rem;
+      margin-bottom: 0.85rem;
       color: #fff;
       display: flex;
       align-items: center;
       justify-content: space-between;
+      flex-shrink: 0;
     }
     .modal-close {
       cursor: pointer;
@@ -1254,7 +1314,8 @@ export function generateStandaloneGameHtml(
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      padding: 2rem;
+      padding: 1.5rem;
+      overflow-y: auto;
       text-align: center;
     }
     .ending-badge {
@@ -1271,17 +1332,17 @@ export function generateStandaloneGameHtml(
       border: 1px solid rgba(245, 158, 11, 0.4);
     }
     .ending-title {
-      font-size: 2.25rem;
+      font-size: clamp(1.5rem, 4vw, 2.25rem);
       font-weight: 900;
       color: #fff;
       margin-bottom: 0.75rem;
     }
     .ending-desc {
-      font-size: 1.05rem;
+      font-size: clamp(0.95rem, 2.2vw, 1.05rem);
       color: #cbd5e1;
       max-width: 580px;
       line-height: 1.6;
-      margin-bottom: 2rem;
+      margin-bottom: 1.25rem;
     }
 
     /* Audio unlock banner for iframes */
@@ -1337,23 +1398,33 @@ export function generateStandaloneGameHtml(
 
     /* NVL Full-Screen Literary Mode */
     #nvl-overlay {
-      position: absolute;
-      inset: 58px 8% 58px 8%;
-      z-index: 12;
-      background: rgba(2, 6, 23, 0.84);
+      flex: 1 1 0%;
+      min-height: 0;
+      margin: 0.35rem 6%;
+      pointer-events: auto;
+      z-index: 18;
+      background: rgba(2, 6, 23, 0.86);
       border: 1px solid rgba(255, 255, 255, 0.14);
       border-radius: 1rem;
-      padding: 1.5rem 2rem;
+      padding: 1.25rem 1.5rem;
       overflow-y: auto;
       backdrop-filter: blur(10px);
       display: none;
       flex-direction: column;
-      gap: 1rem;
+      gap: 0.9rem;
       cursor: pointer;
     }
-    .nvl-line { font-size: 1.05rem; line-height: 1.65; color: #f1f5f9; }
+    .nvl-line { font-size: clamp(0.95rem, 2.2vw, 1.05rem); line-height: 1.65; color: #f1f5f9; }
     .nvl-line-past { opacity: 0.62; }
     .nvl-speaker { color: #f59e0b; font-weight: 700; text-transform: uppercase; font-size: 0.8rem; margin-right: 0.5rem; }
+
+    @media (max-width: 640px) {
+      #characters-stage { padding: 0 2% clamp(118px, 22dvh, 175px) 2%; }
+      #adv-bottom-dock { padding: 0.25rem 0.6rem 0.5rem 0.6rem; }
+      #nvl-overlay { margin: 0.25rem 3%; padding: 0.9rem 1rem; }
+      .dialogue-box-card { padding: 0.75rem 0.9rem; gap: 0.75rem; }
+      .avatar-wrapper { width: 48px; height: 48px; }
+    }
   </style>
 </head>
 <body>
@@ -1396,50 +1467,60 @@ export function generateStandaloneGameHtml(
         </div>
       </div>
 
-      <!-- NVL Mode Literary Reader Overlay -->
-      <div id="nvl-overlay" onclick="handleDialogueClick()"></div>
+      <!-- Middle Stage Container (NVL Reader + Bottom-Docked ADV Choices & Dialogue) -->
+      <div id="stage-middle-region">
+        <!-- NVL Mode Literary Reader Overlay -->
+        <div id="nvl-overlay" onclick="handleDialogueClick()"></div>
 
-      <!-- Dialogue HUD -->
-      <div id="dialogue-hud" onclick="handleDialogueClick()">
-        <div class="dialogue-box-card">
-          <div class="avatar-wrapper" id="speaker-avatar-wrap">
-            <img id="speaker-avatar-img" src="" alt="Avatar">
-          </div>
-          <div class="text-content-wrapper">
-            <div class="speaker-badge" id="speaker-name">Narrador</div>
-            <div class="dialogue-text" id="dialogue-content"></div>
+        <!-- Bottom-Docked ADV Container -->
+        <div id="adv-bottom-dock">
+          <!-- Point & Click Observation Speech Card -->
+          <div id="pac-observation-box"></div>
+
+          <!-- Branching Choices (Bottom-Docked above Dialogue Box) -->
+          <div id="choices-container" style="display: none;"></div>
+
+          <!-- Dialogue HUD -->
+          <div id="dialogue-hud" onclick="handleDialogueClick()">
+            <div class="dialogue-box-card">
+              <div class="avatar-wrapper" id="speaker-avatar-wrap">
+                <img id="speaker-avatar-img" src="" alt="Avatar">
+              </div>
+              <div class="text-content-wrapper">
+                <div class="speaker-badge" id="speaker-name">Narrador</div>
+                <div class="dialogue-text" id="dialogue-content"></div>
+              </div>
+            </div>
           </div>
         </div>
       </div>
 
-      <!-- Interactive Inventory & Attributes Footer HUD -->
+      <!-- Interactive Inventory & Attributes Footer HUD (Always accessible globally) -->
       <div id="inventory-footer">
         <div class="footer-left">
           <button class="btn-icon" style="padding: 0.2rem 0.5rem; font-size: 0.7rem;" onclick="toggleAttributesModal()" title="Ver todos os atributos">
             📊 <span class="hide-when-collapsed">Atributos</span>
           </button>
-          <div id="pinned-attributes-list" style="display: flex; gap: 0.35rem; align-items: center;"></div>
+          <div id="pinned-attributes-list" class="hide-when-collapsed" style="display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center;"></div>
         </div>
 
         <div class="footer-right">
-          <div id="inventory-items-list" class="hide-when-collapsed" style="display: flex; gap: 0.35rem; align-items: center;"></div>
+          <div id="inventory-items-list" class="hide-when-collapsed" style="display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center;"></div>
           <button class="btn-icon" style="padding: 0.2rem 0.5rem; font-size: 0.7rem;" onclick="openBackpackModal()" title="Abrir Mochila">
             🎒 <span id="backpack-count-badge" style="color: #f59e0b; font-weight: bold;">0</span>
           </button>
-          <button class="btn-icon" id="btn-toggle-footer" style="padding: 0.2rem 0.4rem; font-size: 0.65rem;" onclick="toggleFooterCollapse()" title="Recolher / Expandir Footer">
+          <button class="btn-icon" id="btn-toggle-footer" style="padding: 0.2rem 0.45rem; font-size: 0.65rem;" onclick="toggleFooterCollapse()" title="Recolher / Expandir Footer">
             ▼
           </button>
         </div>
       </div>
-
-      <!-- Branching Choices Screen -->
-      <div id="choices-container" style="display: none;"></div>
 
       <!-- Ending Screen -->
       <div id="ending-screen" style="display: none;">
         <span class="ending-badge" id="ending-badge-type">Final Concluído</span>
         <h2 class="ending-title" id="ending-title-text">Fim da História</h2>
         <p class="ending-desc" id="ending-desc-text"></p>
+        <div id="ending-attributes-summary" style="display: none; width: 100%; max-width: 400px; background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(255,255,255,0.12); border-radius: 0.85rem; padding: 1rem; margin-bottom: 1.25rem; text-align: left;"></div>
         <button class="title-btn title-btn-primary" onclick="returnToTitleScreen()">Voltar à Tela Inicial</button>
       </div>
 
@@ -1520,7 +1601,7 @@ export function generateStandaloneGameHtml(
         <span id="saves-modal-title">Salvar / Carregar Progresso</span>
         <button class="modal-close" onclick="closeModal('modal-saves')">&times;</button>
       </div>
-      <div id="save-slots-list" style="display: flex; flex-direction: column; gap: 0.75rem;"></div>
+      <div id="save-slots-list" class="modal-scroll-body" style="display: flex; flex-direction: column; gap: 0.75rem;"></div>
     </div>
   </div>
 
@@ -1531,8 +1612,8 @@ export function generateStandaloneGameHtml(
         <span>Galeria de Finais & CGs</span>
         <button class="modal-close" onclick="closeModal('modal-endings')">&times;</button>
       </div>
-      <div id="endings-grid" style="display: flex; flex-direction: column; gap: 0.75rem;"></div>
-      <div style="margin-top: 1rem; padding-top: 0.75rem; border-top: 1px solid rgba(255,255,255,0.1); display: flex; justify-content: space-between; align-items: center;">
+      <div id="endings-grid" class="modal-scroll-body" style="display: flex; flex-direction: column; gap: 0.75rem;"></div>
+      <div style="margin-top: 1rem; padding-top: 0.75rem; border-top: 1px solid rgba(255,255,255,0.1); display: flex; justify-content: space-between; align-items: center; flex-shrink: 0;">
         <button class="btn-icon" id="btn-clear-gallery" style="color: #fda4af; border-color: rgba(244, 63, 94, 0.35);" onclick="clearGalleryConfirm()">Limpar Galeria</button>
         <button class="btn-icon" onclick="closeModal('modal-endings')">Fechar</button>
       </div>
@@ -1541,23 +1622,23 @@ export function generateStandaloneGameHtml(
 
   <!-- Backlog History Modal -->
   <div id="modal-backlog" class="modal-overlay" style="display: none;">
-    <div class="modal-card" style="max-height: 80vh;">
+    <div class="modal-card" style="max-height: 85dvh;">
       <div class="modal-title">
         <span>Histórico de Falas (Backlog)</span>
         <button class="modal-close" onclick="closeModal('modal-backlog')">&times;</button>
       </div>
-      <div id="backlog-content" style="display: flex; flex-direction: column; gap: 0.85rem; font-size: 0.9rem; line-height: 1.5; color: #cbd5e1;"></div>
+      <div id="backlog-content" class="modal-scroll-body" style="display: flex; flex-direction: column; gap: 0.85rem; font-size: 0.9rem; line-height: 1.5; color: #cbd5e1;"></div>
     </div>
   </div>
 
-  <!-- Attributes / Variables Modal -->
+  <!-- Attributes / Variables Modal (Scrollable + strictly visibleToPlayer) -->
   <div id="modal-attributes" class="modal-overlay" style="display: none;">
     <div class="modal-card">
       <div class="modal-title">
         <span>Atributos & Afinidades</span>
         <button class="modal-close" onclick="closeModal('modal-attributes')">&times;</button>
       </div>
-      <div id="attributes-list" style="display: flex; flex-direction: column; gap: 0.75rem;"></div>
+      <div id="attributes-list" class="modal-scroll-body" style="display: flex; flex-direction: column; gap: 0.75rem;"></div>
     </div>
   </div>
 
@@ -1568,7 +1649,7 @@ export function generateStandaloneGameHtml(
         <span>Configurações</span>
         <button class="modal-close" onclick="closeModal('modal-settings')">&times;</button>
       </div>
-      <div style="display: flex; flex-direction: column; gap: 1.25rem;">
+      <div class="modal-scroll-body" style="display: flex; flex-direction: column; gap: 1.25rem;">
         <div>
           <label style="display: block; font-size: 0.85rem; color: #94a3b8; margin-bottom: 0.35rem;">Velocidade do Texto:</label>
           <input type="range" id="setting-text-speed" min="10" max="60" value="${cleanProject.settings?.textSpeed || 25}" onchange="updateSettings()" style="width: 100%;">
@@ -1606,15 +1687,18 @@ export function generateStandaloneGameHtml(
         <span id="inspect-item-name">Detalhes do Item</span>
         <button class="modal-close" onclick="closeModal('modal-item-inspect')">&times;</button>
       </div>
-      <div style="text-align: center; margin-bottom: 1rem;">
-        <div id="inspect-item-icon" style="font-size: 2.5rem; margin-bottom: 0.5rem;">📦</div>
-        <span id="inspect-item-category" class="ending-badge" style="font-size: 0.7rem; margin-bottom: 0.5rem;">Item</span>
-        <p id="inspect-item-desc" style="color: #cbd5e1; font-size: 0.9rem; line-height: 1.5; margin-top: 0.5rem;"></p>
+      <div class="modal-scroll-body">
+        <div style="text-align: center; margin-bottom: 1rem;">
+          <div id="inspect-item-icon" style="font-size: 2.5rem; margin-bottom: 0.5rem;">📦</div>
+          <span id="inspect-item-category" class="ending-badge" style="font-size: 0.7rem; margin-bottom: 0.5rem;">Item</span>
+          <p id="inspect-item-desc" style="color: #cbd5e1; font-size: 0.9rem; line-height: 1.5; margin-top: 0.5rem;"></p>
+        </div>
+        <div id="inspect-item-effects" style="background: #1e293b; padding: 0.75rem; border-radius: 0.5rem; font-size: 0.8rem; margin-bottom: 1rem; display: none;"></div>
       </div>
-      <div id="inspect-item-effects" style="background: #1e293b; padding: 0.75rem; border-radius: 0.5rem; font-size: 0.8rem; margin-bottom: 1rem; display: none;"></div>
-      <div style="display: flex; gap: 0.5rem; justify-content: flex-end;">
+      <div style="display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: flex-end; margin-top: 0.75rem; flex-shrink: 0;">
         <button class="btn-icon" onclick="closeModal('modal-item-inspect')">Fechar</button>
-        <button id="btn-use-item" class="title-btn title-btn-primary" style="padding: 0.5rem 1rem; font-size: 0.85rem;" onclick="useSelectedItem()">Usar Item</button>
+        <button id="btn-combine-item" class="btn-icon" style="color: #fbbf24; border-color: rgba(245, 158, 11, 0.4);" onclick="startCombineFromInspect()">🔗 Combinar com...</button>
+        <button id="btn-use-item" class="title-btn title-btn-primary" style="padding: 0.45rem 0.95rem; font-size: 0.82rem;" onclick="useSelectedItem()">Usar Item</button>
       </div>
     </div>
   </div>
@@ -1623,10 +1707,14 @@ export function generateStandaloneGameHtml(
   <div id="modal-backpack" class="modal-overlay" style="display: none;">
     <div class="modal-card">
       <div class="modal-title">
-        <span>Mochila & Inventário</span>
-        <button class="modal-close" onclick="closeModal('modal-backpack')">&times;</button>
+        <span id="backpack-modal-title">Mochila & Inventário</span>
+        <button class="modal-close" onclick="closeBackpackModal()">&times;</button>
       </div>
-      <div id="backpack-grid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 0.75rem;"></div>
+      <div id="backpack-combine-banner" style="display: none; padding: 0.6rem 0.85rem; margin-bottom: 0.75rem; border-radius: 0.65rem; background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.45); color: #fde68a; font-size: 0.78rem; justify-content: space-between; align-items: center; gap: 0.5rem; flex-shrink: 0;">
+        <span id="backpack-combine-label">Selecione outro item para combinar</span>
+        <button class="btn-icon" onclick="cancelBackpackCombine()">Cancelar</button>
+      </div>
+      <div id="backpack-grid" class="modal-scroll-body" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 0.75rem; align-content: start;"></div>
     </div>
   </div>
 
@@ -1643,6 +1731,8 @@ export function generateStandaloneGameHtml(
     let variables = {};
     let inventory = [];
     let selectedInspectItemId = null;
+    let combiningSourceItemId = null;
+    let isChoicesOpen = false;
     let isFooterCollapsed = false;
     let dialogueHistory = [];
     let rollbackStack = [];
@@ -1660,6 +1750,27 @@ export function generateStandaloneGameHtml(
     let autoSpeed = PROJECT.settings?.autoSpeed ?? 2000;
     let isFluidAspect = false;
     let currentDifficulty = PROJECT.titleScreen?.defaultDifficulty || 'easy';
+
+    function isVarVisibleToPlayer(v) {
+      return Boolean(v) && v.visibleToPlayer !== false;
+    }
+
+    function isVarShownInFooter(v) {
+      return isVarVisibleToPlayer(v) && v.showInFooter !== false;
+    }
+
+    function getVisibleVarChangeLabels(effects) {
+      if (!effects) return [];
+      const labels = [];
+      Object.entries(effects).forEach(([k, delta]) => {
+        if (typeof delta !== 'number' || Number.isNaN(delta)) return;
+        const vDef = (PROJECT.variables || []).find(v => v.key === k);
+        if (vDef && !isVarVisibleToPlayer(vDef)) return;
+        const sign = delta > 0 ? '+' + delta : String(delta);
+        labels.push(sign + ' ' + (vDef ? vDef.name : k));
+      });
+      return labels;
+    }
 
     function interpolateVars(str) {
       if (!str || str.indexOf('{') === -1) return str || '';
@@ -1759,12 +1870,22 @@ export function generateStandaloneGameHtml(
       inventory = snap.inventory || [];
       triggeredHotspots = snap.triggeredHotspots || [];
       dialogueHistory = snap.history || [];
+      isChoicesOpen = false;
+      combiningSourceItemId = null;
       const choicesCont = document.getElementById('choices-container');
       if (choicesCont) choicesCont.style.display = 'none';
+      const nvlChoicesCont = document.getElementById('nvl-choices-container');
+      if (nvlChoicesCont) nvlChoicesCont.style.display = 'none';
+      const obsBox = document.getElementById('pac-observation-box');
+      if (obsBox) { obsBox.style.display = 'none'; obsBox.innerHTML = ''; }
       const endScreen = document.getElementById('ending-screen');
       if (endScreen) endScreen.style.display = 'none';
       playSfx('click');
       updateInventoryFooter();
+      const attrModal = document.getElementById('modal-attributes');
+      if (attrModal && attrModal.style.display !== 'none') {
+        renderAttributesModalList();
+      }
       renderSceneVisuals(PROJECT.scenes.find(s => s.id === currentSceneId) || PROJECT.scenes[0], false);
       renderDialogue();
     }
@@ -2220,6 +2341,11 @@ export function generateStandaloneGameHtml(
       const scene = PROJECT.scenes.find(s => s.id === sceneId) || PROJECT.scenes[0];
       if (!scene) return;
       currentSceneId = scene.id;
+      isChoicesOpen = false;
+      const obsBox = document.getElementById('pac-observation-box');
+      if (obsBox) obsBox.style.display = 'none';
+      const choicesCont = document.getElementById('choices-container');
+      if (choicesCont) choicesCont.style.display = 'none';
       recordCollectibleCG(scene);
       const firstIdx = findNextValidDialogue(scene, 0);
       dialogueIndex = firstIdx !== -1 ? firstIdx : (scene.dialogues ? scene.dialogues.length : 0);
@@ -2384,26 +2510,28 @@ export function generateStandaloneGameHtml(
       playSfx(h.sfx || (h.actionType === 'change_scene' ? 'gate_creak' : h.actionType === 'collect_item' ? 'chime' : 'click'));
 
       // Item reward
+      let stateChanged = false;
       if (h.itemRewardId && !inventory.includes(h.itemRewardId)) {
         inventory.push(h.itemRewardId);
         const itemObj = (PROJECT.items || []).find(i => i.id === h.itemRewardId);
         showToast('✦ Item Encontrado: ' + (itemObj ? itemObj.name : h.itemRewardId));
-        updateInventoryFooter();
+        stateChanged = true;
       }
 
-      // Variable effects
+      // Variable effects (filter visibleToPlayer for player toasts)
       if (h.variableEffects) {
-        const changes = [];
         Object.entries(h.variableEffects).forEach(([k, delta]) => {
           variables[k] = (variables[k] || 0) + delta;
-          const vDef = (PROJECT.variables || []).find(v => v.key === k);
-          const sign = delta > 0 ? '+' + delta : delta;
-          changes.push(sign + ' ' + (vDef ? vDef.name : k));
         });
-        if (changes.length > 0 && !h.itemRewardId && currentDifficulty !== 'hard') {
-          showToast(changes.join('  ·  '));
+        const visChanges = getVisibleVarChangeLabels(h.variableEffects);
+        if (visChanges.length > 0 && !h.itemRewardId && currentDifficulty !== 'hard') {
+          showToast(visChanges.join('  ·  '));
         }
-        updateInventoryFooter();
+        stateChanged = true;
+      }
+
+      if (stateChanged) {
+        refreshInteractiveViews();
       }
 
       // Consumed once
@@ -2426,28 +2554,58 @@ export function generateStandaloneGameHtml(
     }
 
     function showObservationDialog(title, speaker, text, targetSceneId) {
-      const hud = document.getElementById('dialogue-hud');
-      document.getElementById('speaker-name').innerText = speaker || title;
-      const contentEl = document.getElementById('dialogue-content');
-      contentEl.innerText = text;
-      hud.style.display = 'flex';
-      hud.classList.remove('hud-collapsed');
+      const obsBox = document.getElementById('pac-observation-box');
+      if (!obsBox) return;
+      obsBox.innerHTML = '';
 
-      const choicesCont = document.getElementById('choices-container');
-      choicesCont.innerHTML = '';
+      const header = document.createElement('div');
+      header.style.display = 'flex';
+      header.style.justifyContent = 'space-between';
+      header.style.alignItems = 'center';
+      header.style.gap = '0.5rem';
+      header.innerHTML = '<span style="background: #f59e0b; color: #020617; font-weight: 800; padding: 0.15rem 0.6rem; border-radius: 9999px; font-size: 0.72rem; text-transform: uppercase;">✦ ' + escapeHtml(speaker || title) + '</span><span style="font-size: 0.72rem; color: #94a3b8;">' + escapeHtml(title) + '</span>';
+      obsBox.appendChild(header);
+
+      const body = document.createElement('p');
+      body.style.color = '#f1f5f9';
+      body.style.fontSize = '0.95rem';
+      body.style.lineHeight = '1.5';
+      body.innerText = text;
+      obsBox.appendChild(body);
+
+      const actions = document.createElement('div');
+      actions.style.display = 'flex';
+      actions.style.justifyContent = 'flex-end';
+      actions.style.gap = '0.5rem';
+      actions.style.paddingTop = '0.45rem';
+      actions.style.borderTop = '1px solid rgba(255,255,255,0.1)';
+
       if (targetSceneId) {
-        choicesCont.style.display = 'flex';
-        const btn = document.createElement('button');
-        btn.className = 'choice-btn';
-        btn.innerHTML = '<span>Acessar Passagem ➔</span>';
-        btn.onclick = (e) => {
+        const goBtn = document.createElement('button');
+        goBtn.className = 'title-btn title-btn-primary';
+        goBtn.style.padding = '0.4rem 0.9rem';
+        goBtn.style.fontSize = '0.78rem';
+        goBtn.innerText = 'Acessar Passagem ➔';
+        goBtn.onclick = (e) => {
           e.stopPropagation();
           pushRollback();
-          choicesCont.style.display = 'none';
+          obsBox.style.display = 'none';
           loadScene(targetSceneId);
         };
-        choicesCont.appendChild(btn);
+        actions.appendChild(goBtn);
+      } else {
+        const okBtn = document.createElement('button');
+        okBtn.className = 'btn-icon';
+        okBtn.innerText = 'Entendido';
+        okBtn.onclick = (e) => {
+          e.stopPropagation();
+          obsBox.style.display = 'none';
+        };
+        actions.appendChild(okBtn);
       }
+
+      obsBox.appendChild(actions);
+      obsBox.style.display = 'flex';
     }
 
     function renderDialogue() {
@@ -2458,16 +2616,20 @@ export function generateStandaloneGameHtml(
       const choicesCont = document.getElementById('choices-container');
       const nvlEl = document.getElementById('nvl-overlay');
       const hudEl = document.getElementById('dialogue-hud');
+      const isNvl = scene.dialogueMode === 'nvl';
 
       if (!dialogue) {
-        if (nvlEl) nvlEl.style.display = 'none';
         renderCharacters(scene.charactersOnStage || [], null);
         // End of dialogues in this scene
         if (scene.mode === 'point_and_click' && !scene.isEnding) {
+          if (nvlEl) nvlEl.style.display = 'none';
           if (scene.choices && scene.choices.length > 0) {
-            renderChoices(scene.choices);
+            isChoicesOpen = true;
+            if (hudEl) hudEl.style.display = 'none';
+            renderChoices(scene.choices, choicesCont);
           } else {
-            choicesCont.style.display = 'none';
+            isChoicesOpen = false;
+            if (choicesCont) choicesCont.style.display = 'none';
             if (hudEl) {
               hudEl.style.display = 'flex';
               document.getElementById('speaker-name').innerText = 'Exploração (Point & Click)';
@@ -2477,13 +2639,43 @@ export function generateStandaloneGameHtml(
             }
           }
         } else if (scene.isEnding) {
+          isChoicesOpen = false;
+          if (nvlEl) nvlEl.style.display = 'none';
           showEnding(scene.endingId);
         } else if (scene.choices && scene.choices.length > 0) {
-          renderChoices(scene.choices);
+          isChoicesOpen = true;
+          if (isNvl && nvlEl) {
+            if (hudEl) hudEl.style.display = 'none';
+            if (choicesCont) choicesCont.style.display = 'none';
+            nvlEl.style.display = 'flex';
+            renderNvlLines(scene, false);
+            let nvlChoices = document.getElementById('nvl-choices-container');
+            if (!nvlChoices) {
+              nvlChoices = document.createElement('div');
+              nvlChoices.id = 'nvl-choices-container';
+              nvlChoices.style.display = 'flex';
+              nvlChoices.style.flexDirection = 'column';
+              nvlChoices.style.gap = '0.5rem';
+              nvlChoices.style.paddingTop = '0.75rem';
+              nvlChoices.style.borderTop = '1px solid rgba(255,255,255,0.12)';
+              nvlChoices.onclick = (e) => e.stopPropagation();
+              nvlEl.appendChild(nvlChoices);
+            }
+            renderChoices(scene.choices, nvlChoices);
+            nvlEl.scrollTop = nvlEl.scrollHeight;
+          } else {
+            if (nvlEl) nvlEl.style.display = 'none';
+            if (hudEl) hudEl.style.display = 'flex';
+            renderChoices(scene.choices, choicesCont);
+          }
         } else if (scene.nextSceneId) {
+          isChoicesOpen = false;
+          if (nvlEl) nvlEl.style.display = 'none';
           loadScene(scene.nextSceneId);
         } else {
-          choicesCont.style.display = 'none';
+          isChoicesOpen = false;
+          if (nvlEl) nvlEl.style.display = 'none';
+          if (choicesCont) choicesCont.style.display = 'none';
           if (hudEl) {
             hudEl.style.display = 'flex';
             document.getElementById('speaker-name').innerText = 'Aviso de Fluxo';
@@ -2493,7 +2685,8 @@ export function generateStandaloneGameHtml(
         return;
       }
 
-      choicesCont.style.display = 'none';
+      isChoicesOpen = false;
+      if (choicesCont) choicesCont.style.display = 'none';
 
       // Update stage character sprites dynamically per expression
       renderCharacters(scene.charactersOnStage || [], dialogue);
@@ -2521,16 +2714,14 @@ export function generateStandaloneGameHtml(
       const suppressEffects = skipDialogueSideEffects;
       skipDialogueSideEffects = false;
 
-      // Apply dialogue-level side effects
+      // Apply dialogue-level side effects (only show visibleToPlayer variable changes in toast)
       if (!suppressEffects && dialogue.variableEffects) {
-        const changes = [];
         Object.entries(dialogue.variableEffects).forEach(([k, delta]) => {
           variables[k] = (variables[k] ?? 0) + delta;
-          const vDef = (PROJECT.variables || []).find(v => v.key === k);
-          changes.push((delta > 0 ? '+' + delta : delta) + ' ' + (vDef ? vDef.name : k));
         });
-        if (changes.length > 0 && currentDifficulty !== 'hard') {
-          showToast(changes.join('  ·  '));
+        const visChanges = getVisibleVarChangeLabels(dialogue.variableEffects);
+        if (visChanges.length > 0 && currentDifficulty !== 'hard') {
+          showToast(visChanges.join('  ·  '));
         }
         updateInventoryFooter();
       }
@@ -2574,22 +2765,10 @@ export function generateStandaloneGameHtml(
         });
       }
 
-      if (scene.dialogueMode === 'nvl' && nvlEl) {
+      if (isNvl && nvlEl) {
         if (hudEl) hudEl.style.display = 'none';
         nvlEl.style.display = 'flex';
-        nvlEl.innerHTML = '';
-        const visibleLines = (scene.dialogues || []).slice(0, dialogueIndex + 1).filter(d => shouldShowDialogue(d));
-        visibleLines.forEach((d, idx) => {
-          const lineEl = document.createElement('div');
-          const isLast = idx === visibleLines.length - 1;
-          lineEl.className = 'nvl-line' + (isLast ? '' : ' nvl-line-past');
-          const spHtml = (d.speaker && d.speaker.toLowerCase() !== 'narrador')
-            ? '<span class="nvl-speaker">' + escapeHtml(d.speaker) + ':</span>'
-            : '';
-          lineEl.innerHTML = spHtml + '<span id="' + (isLast ? 'nvl-active-span' : '') + '">' + (isLast ? '' : escapeHtml(interpolateVars(d.text || ''))) + '</span>';
-          nvlEl.appendChild(lineEl);
-        });
-        typewriter(finalText, document.getElementById('nvl-active-span'));
+        renderNvlLines(scene, true, finalText);
         nvlEl.scrollTop = nvlEl.scrollHeight;
         return;
       }
@@ -2670,47 +2849,76 @@ export function generateStandaloneGameHtml(
       }, autoSpeed);
     }
 
-    function renderChoices(choices) {
-      const cont = document.getElementById('choices-container');
+    function renderNvlLines(scene, animateLast, lastText) {
+      const nvlEl = document.getElementById('nvl-overlay');
+      if (!nvlEl || !scene) return;
+      nvlEl.innerHTML = '';
+      const sliceEnd = Math.min((scene.dialogues || []).length, dialogueIndex + 1);
+      const visibleLines = (scene.dialogues || []).slice(0, sliceEnd).filter(d => shouldShowDialogue(d));
+      visibleLines.forEach((d, idx) => {
+        const lineEl = document.createElement('div');
+        const isLast = idx === visibleLines.length - 1;
+        lineEl.className = 'nvl-line' + (isLast && animateLast ? '' : ' nvl-line-past');
+        const spHtml = (d.speaker && d.speaker.toLowerCase() !== 'narrador')
+          ? '<span class="nvl-speaker">' + escapeHtml(d.speaker) + ':</span>'
+          : '';
+        const rendered = (isLast && animateLast) ? '' : escapeHtml(interpolateVars(d.text || ''));
+        lineEl.innerHTML = spHtml + '<span id="' + (isLast && animateLast ? 'nvl-active-span' : '') + '">' + rendered + '</span>';
+        nvlEl.appendChild(lineEl);
+      });
+      if (animateLast) {
+        typewriter(lastText || '', document.getElementById('nvl-active-span'));
+      }
+    }
+
+    function renderChoices(choices, targetContainer) {
+      const cont = targetContainer || document.getElementById('choices-container');
+      if (!cont) return;
       cont.innerHTML = '';
       cont.style.display = 'flex';
 
-      const evals = choices.map(ch => ({ ch, lockEval: evalChoiceLock(ch) }));
-      const allLocked = evals.length > 0 && evals.every(item => item.lockEval.isLocked);
+      const evals = (choices || []).map(ch => ({ ch, lockEval: evalChoiceLock(ch) }));
+      const unlockedCount = evals.filter(item => !item.lockEval.isLocked).length;
+      const allLocked = evals.length > 0 && unlockedCount === 0;
+      const visibleEvals = evals.filter(item => !item.lockEval.isLocked || item.ch.showWhenLocked === true);
+
       if (allLocked) {
         const warn = document.createElement('div');
-        warn.style.maxWidth = '680px';
         warn.style.width = '100%';
         warn.style.padding = '0.75rem 1rem';
         warn.style.borderRadius = '0.75rem';
-        warn.style.background = 'rgba(136, 19, 55, 0.78)';
-        warn.style.border = '1px solid rgba(244, 63, 94, 0.5)';
+        warn.style.background = 'rgba(136, 19, 55, 0.85)';
+        warn.style.border = '1px solid rgba(244, 63, 94, 0.55)';
         warn.style.color = '#fecdd3';
         warn.style.fontSize = '0.82rem';
         warn.style.display = 'flex';
+        warn.style.flexWrap = 'wrap';
         warn.style.justifyContent = 'space-between';
         warn.style.alignItems = 'center';
-        warn.style.gap = '0.75rem';
-        warn.innerHTML = '<span>⚠ Todas as escolhas estão bloqueadas neste estado (variáveis ou itens insuficientes).</span>';
+        warn.style.gap = '0.6rem';
+        warn.innerHTML = '<span>⚠ Nenhuma escolha disponível neste estado (variáveis ou itens insuficientes). Use/combine itens na mochila ou volte uma etapa.</span>';
         if (rollbackStack.length > 0) {
           const backBtn = document.createElement('button');
           backBtn.className = 'btn-icon';
           backBtn.innerText = '↩ Voltar Etapa';
-          backBtn.onclick = () => rollbackStep();
+          backBtn.onclick = (e) => {
+            e.stopPropagation();
+            rollbackStep();
+          };
           warn.appendChild(backBtn);
         }
         cont.appendChild(warn);
       }
 
-      evals.forEach(({ ch, lockEval }) => {
+      visibleEvals.forEach(({ ch, lockEval }) => {
         const btn = document.createElement('button');
         btn.className = 'choice-btn';
 
         const isLocked = lockEval.isLocked;
-        const lockReason = isLocked && lockEval.reason ? ' (' + lockEval.reason + ')' : '';
+        const lockReason = isLocked && lockEval.reason ? '🔒 ' + lockEval.reason : '';
 
         btn.disabled = isLocked;
-        btn.innerHTML = '<span>' + escapeHtml(interpolateVars(ch.text)) + (lockReason ? '<small style="color: #f87171; margin-left: 0.4rem;">' + escapeHtml(lockReason) + '</small>' : '') + '</span>';
+        btn.innerHTML = '<span>' + escapeHtml(interpolateVars(ch.text)) + (lockReason ? ' <small style="color: #fda4af; margin-left: 0.45rem;">(' + escapeHtml(lockReason) + ')</small>' : '') + '</span>';
 
         if (ch.previewEffectText && currentDifficulty !== 'hard') {
           const badge = document.createElement('span');
@@ -2719,14 +2927,20 @@ export function generateStandaloneGameHtml(
           btn.appendChild(badge);
         }
 
-        btn.onclick = () => {
+        btn.onclick = (e) => {
+          e.stopPropagation();
+          if (isLocked) return;
           pushRollback();
           playSfx('choice');
-          // Apply variable effects
+          // Apply variable effects (and toast visible ones in non-hard mode)
           if (ch.variableEffects) {
             Object.keys(ch.variableEffects).forEach(k => {
               variables[k] = (variables[k] ?? 0) + ch.variableEffects[k];
             });
+            const visChanges = getVisibleVarChangeLabels(ch.variableEffects);
+            if (visChanges.length > 0 && currentDifficulty !== 'hard' && (!ch.itemRewards || ch.itemRewards.length === 0)) {
+              showToast(visChanges.join('  ·  '));
+            }
           }
 
           // Process Item Rewards
@@ -2753,8 +2967,9 @@ export function generateStandaloneGameHtml(
             inventory = inventory.filter(id => !ch.itemRemovals.includes(id));
           }
 
-          updateInventoryFooter();
+          isChoicesOpen = false;
           cont.style.display = 'none';
+          updateInventoryFooter();
           loadScene(ch.targetSceneId);
         };
 
@@ -2783,6 +2998,7 @@ export function generateStandaloneGameHtml(
       const titleEl = document.getElementById('ending-title-text');
       const descEl = document.getElementById('ending-desc-text');
       const typeEl = document.getElementById('ending-badge-type');
+      const attrSummaryEl = document.getElementById('ending-attributes-summary');
 
       if (ending) {
         titleEl.innerText = ending.title;
@@ -2801,6 +3017,32 @@ export function generateStandaloneGameHtml(
         titleEl.innerText = 'Fim da História';
         descEl.innerText = 'Você completou este caminho narrativo.';
         typeEl.innerText = 'Final Alcançado';
+      }
+
+      if (attrSummaryEl) {
+        const visibleVars = (PROJECT.variables || []).filter(isVarVisibleToPlayer);
+        if (visibleVars.length > 0) {
+          attrSummaryEl.style.display = 'block';
+          attrSummaryEl.innerHTML = '<div style="font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #94a3b8; margin-bottom: 0.5rem;">Pontuação Final dos Atributos</div>';
+          const listWrap = document.createElement('div');
+          listWrap.style.display = 'flex';
+          listWrap.style.flexDirection = 'column';
+          listWrap.style.gap = '0.35rem';
+          listWrap.style.maxHeight = '140px';
+          listWrap.style.overflowY = 'auto';
+          visibleVars.forEach(v => {
+            const val = variables[v.key] ?? v.initialValue;
+            const row = document.createElement('div');
+            row.style.display = 'flex';
+            row.style.justifyContent = 'space-between';
+            row.style.fontSize = '0.82rem';
+            row.innerHTML = '<span style="color: #e2e8f0;">' + escapeHtml(v.name) + '</span><b style="color: #fbbf24; font-family: monospace;">' + val + '</b>';
+            listWrap.appendChild(row);
+          });
+          attrSummaryEl.appendChild(listWrap);
+        } else {
+          attrSummaryEl.style.display = 'none';
+        }
       }
 
       endScreen.style.display = 'flex';
@@ -2873,25 +3115,44 @@ export function generateStandaloneGameHtml(
       openModal('modal-backlog');
     }
 
-    function toggleAttributesModal() {
+    function renderAttributesModalList() {
       const cont = document.getElementById('attributes-list');
+      if (!cont) return;
       cont.innerHTML = '';
-      const vars = PROJECT.variables || [];
+      // Strictly honor visibleToPlayer: internal variables must never appear in exported player UI
+      const vars = (PROJECT.variables || []).filter(isVarVisibleToPlayer);
       if (vars.length === 0) {
-        cont.innerHTML = '<div style="color: #64748b; text-align: center;">Nenhum atributo configurado para este jogo.</div>';
+        cont.innerHTML = '<div style="color: #64748b; text-align: center; padding: 1.5rem 0;">Nenhum atributo visível ao jogador neste jogo.</div>';
       } else {
         vars.forEach(v => {
           const currentVal = variables[v.key] ?? v.initialValue;
+          const min = typeof v.min === 'number' ? v.min : 0;
+          const max = typeof v.max === 'number' ? v.max : 10;
+          const range = max - min;
+          const pct = Math.max(0, Math.min(100, ((currentVal - min) / (range || 1)) * 100));
+          const color = v.color || '#f59e0b';
+
           const row = document.createElement('div');
-          row.style.display = 'flex';
-          row.style.justifyContent = 'space-between';
           row.style.padding = '0.75rem';
           row.style.background = '#1e293b';
-          row.style.borderRadius = '0.5rem';
-          row.innerHTML = '<span>' + escapeHtml(v.name) + '</span><b style="color: #f59e0b; font-family: monospace;">' + currentVal + '</b>';
+          row.style.border = '1px solid rgba(255,255,255,0.08)';
+          row.style.borderRadius = '0.65rem';
+          row.innerHTML =
+            '<div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin-bottom:0.25rem;">' +
+              '<span style="font-weight:600; color:#f8fafc;">' + escapeHtml(v.name) + '</span>' +
+              '<b style="color: #fbbf24; font-family: monospace;">' + currentVal + '</b>' +
+            '</div>' +
+            (v.description ? '<div style="font-size:0.75rem; color:#94a3b8; margin-bottom:0.45rem;">' + escapeHtml(v.description) + '</div>' : '') +
+            '<div style="width:100%; height:6px; background:#0f172a; border-radius:9999px; overflow:hidden;">' +
+              '<div style="height:100%; width:' + pct + '%; background:' + escapeHtml(color) + '; transition:width 0.3s;"></div>' +
+            '</div>';
           cont.appendChild(row);
         });
       }
+    }
+
+    function toggleAttributesModal() {
+      renderAttributesModalList();
       openModal('modal-attributes');
     }
 
@@ -3022,6 +3283,8 @@ export function generateStandaloneGameHtml(
             triggeredHotspots = data.triggeredHotspots || [];
             dialogueHistory = data.history || [];
             rollbackStack = [];
+            isChoicesOpen = false;
+            combiningSourceItemId = null;
             updateRollbackButton();
             currentSceneId = data.sceneId;
             dialogueIndex = data.dialogueIndex || 0;
@@ -3029,6 +3292,12 @@ export function generateStandaloneGameHtml(
               currentDifficulty = data.difficulty;
               applyDifficulty();
             }
+            const choicesCont = document.getElementById('choices-container');
+            if (choicesCont) choicesCont.style.display = 'none';
+            const nvlChoicesCont = document.getElementById('nvl-choices-container');
+            if (nvlChoicesCont) nvlChoicesCont.style.display = 'none';
+            const obsBox = document.getElementById('pac-observation-box');
+            if (obsBox) { obsBox.style.display = 'none'; obsBox.innerHTML = ''; }
             document.getElementById('title-screen').style.display = 'none';
             document.getElementById('ending-screen').style.display = 'none';
             closeModal('modal-saves');
@@ -3091,12 +3360,29 @@ export function generateStandaloneGameHtml(
       }
     }
 
+    function refreshInteractiveViews() {
+      updateInventoryFooter();
+      const attrModal = document.getElementById('modal-attributes');
+      if (attrModal && attrModal.style.display !== 'none') {
+        renderAttributesModalList();
+      }
+      const scene = PROJECT.scenes.find(s => s.id === currentSceneId);
+      if (scene && isChoicesOpen && scene.choices && scene.choices.length > 0) {
+        if (scene.dialogueMode === 'nvl') {
+          const nvlChoices = document.getElementById('nvl-choices-container');
+          if (nvlChoices) renderChoices(scene.choices, nvlChoices);
+        } else {
+          renderChoices(scene.choices, document.getElementById('choices-container'));
+        }
+      }
+    }
+
     function updateInventoryFooter() {
-      // 1. Pinned variables
+      // 1. Pinned variables (must honor BOTH showInFooter !== false AND visibleToPlayer !== false)
       const pinnedCont = document.getElementById('pinned-attributes-list');
       if (pinnedCont) {
         pinnedCont.innerHTML = '';
-        const vars = (PROJECT.variables || []).filter(v => v.showInFooter !== false && v.visibleToPlayer !== false);
+        const vars = (PROJECT.variables || []).filter(isVarShownInFooter);
         vars.forEach(v => {
           const val = variables[v.key] ?? v.initialValue;
           const chip = document.createElement('div');
@@ -3122,7 +3408,7 @@ export function generateStandaloneGameHtml(
             if (!item) return;
             const slot = document.createElement('div');
             slot.className = 'inv-slot';
-            slot.title = item.name + ' · Arraste sobre outro item para fundir!';
+            slot.title = item.name + ' · Clique para inspecionar/usar ou arraste sobre outro item para fundir!';
             slot.draggable = true;
 
             const iconHtml = item.imageUrl
@@ -3152,18 +3438,30 @@ export function generateStandaloneGameHtml(
               tryFuseItems(draggedId, item.id);
             };
 
-            slot.onclick = () => inspectItem(item.id);
+            slot.onclick = (e) => {
+              e.stopPropagation();
+              inspectItem(item.id);
+            };
             itemsCont.appendChild(slot);
           });
           if (inventory.length > 4) {
             const more = document.createElement('div');
             more.className = 'inv-slot';
             more.innerText = '+' + (inventory.length - 4) + ' mais';
-            more.onclick = openBackpackModal;
+            more.onclick = (e) => {
+              e.stopPropagation();
+              openBackpackModal();
+            };
             itemsCont.appendChild(more);
           }
         }
       }
+    }
+
+    function hasRecipePair(idA, idB) {
+      return (PROJECT.itemRecipes || []).some(r =>
+        (r.itemAId === idA && r.itemBId === idB) || (r.itemAId === idB && r.itemBId === idA)
+      );
     }
 
     // Try item fusion (Item A + Item B = Item C)
@@ -3185,7 +3483,8 @@ export function generateStandaloneGameHtml(
         const resItem = (PROJECT.items || []).find(i => i.id === recipe.resultItemId);
         const msg = recipe.message || ('✦ Fusão Concluída: ' + (itemA ? itemA.name : idA) + ' + ' + (itemB ? itemB.name : idB) + ' ➔ ' + (resItem ? resItem.name : recipe.resultItemId) + '!');
         showToast(msg);
-        updateInventoryFooter();
+        combiningSourceItemId = null;
+        refreshInteractiveViews();
         if (document.getElementById('modal-backpack').style.display !== 'none') {
           openBackpackModal();
         }
@@ -3210,8 +3509,12 @@ export function generateStandaloneGameHtml(
       }
 
       const effectsBox = document.getElementById('inspect-item-effects');
-      if (item.variableEffectsOnUse && Object.keys(item.variableEffectsOnUse).length > 0) {
-        const txt = Object.entries(item.variableEffectsOnUse).map(([k, d]) => {
+      const visibleEffectsEntries = Object.entries(item.variableEffectsOnUse || {}).filter(([k]) => {
+        const vDef = (PROJECT.variables || []).find(v => v.key === k);
+        return !vDef || isVarVisibleToPlayer(vDef);
+      });
+      if (visibleEffectsEntries.length > 0) {
+        const txt = visibleEffectsEntries.map(([k, d]) => {
           const vDef = (PROJECT.variables || []).find(v => v.key === k);
           return (vDef ? vDef.name : k) + ' (' + (d > 0 ? '+' + d : d) + ')';
         }).join(', ');
@@ -3229,7 +3532,29 @@ export function generateStandaloneGameHtml(
         useBtn.style.display = 'none';
       }
 
+      const combineBtn = document.getElementById('btn-combine-item');
+      if (combineBtn) {
+        combineBtn.style.display = inventory.length > 1 ? 'inline-flex' : 'none';
+      }
+
       openModal('modal-item-inspect');
+    }
+
+    function startCombineFromInspect() {
+      if (!selectedInspectItemId) return;
+      combiningSourceItemId = selectedInspectItemId;
+      closeModal('modal-item-inspect');
+      openBackpackModal();
+    }
+
+    function cancelBackpackCombine() {
+      combiningSourceItemId = null;
+      openBackpackModal();
+    }
+
+    function closeBackpackModal() {
+      combiningSourceItemId = null;
+      closeModal('modal-backpack');
     }
 
     function useSelectedItem() {
@@ -3250,7 +3575,7 @@ export function generateStandaloneGameHtml(
       }
 
       closeModal('modal-item-inspect');
-      updateInventoryFooter();
+      refreshInteractiveViews();
       showToast(item.useMessage || 'Você utilizou ' + item.name + '!');
     }
 
@@ -3259,28 +3584,45 @@ export function generateStandaloneGameHtml(
       if (!grid) return;
       grid.innerHTML = '';
 
+      const banner = document.getElementById('backpack-combine-banner');
+      const bannerLabel = document.getElementById('backpack-combine-label');
+      const sourceItem = combiningSourceItemId ? (PROJECT.items || []).find(i => i.id === combiningSourceItemId) : null;
+      if (banner && bannerLabel) {
+        if (sourceItem && inventory.includes(sourceItem.id)) {
+          banner.style.display = 'flex';
+          bannerLabel.innerText = 'Selecione outro item para combinar com "' + sourceItem.name + '"';
+        } else {
+          combiningSourceItemId = null;
+          banner.style.display = 'none';
+        }
+      }
+
       if (inventory.length === 0) {
         grid.innerHTML = '<div style="color: #64748b; text-align: center; grid-column: 1/-1; padding: 2rem;">Sua mochila está vazia no momento.</div>';
       } else {
         inventory.forEach(id => {
           const item = (PROJECT.items || []).find(i => i.id === id);
           if (!item) return;
+          const isSource = combiningSourceItemId === item.id;
+          const isCandidate = Boolean(combiningSourceItemId && !isSource && hasRecipePair(combiningSourceItemId, item.id));
+
           const card = document.createElement('div');
-          card.style.background = '#1e293b';
-          card.style.border = '1px solid #334155';
+          card.style.background = isSource ? 'rgba(245, 158, 11, 0.2)' : isCandidate ? 'rgba(6, 78, 59, 0.7)' : '#1e293b';
+          card.style.border = isSource ? '2px solid #f59e0b' : isCandidate ? '2px solid #34d399' : '1px solid #334155';
           card.style.borderRadius = '0.75rem';
           card.style.padding = '0.75rem';
-          card.style.cursor = 'grab';
+          card.style.cursor = combiningSourceItemId ? 'pointer' : 'grab';
           card.style.display = 'flex';
           card.style.alignItems = 'center';
           card.style.gap = '0.75rem';
-          card.draggable = true;
+          card.draggable = !combiningSourceItemId;
 
           const graphicEl = item.imageUrl
             ? '<img src="' + escapeHtml(item.imageUrl) + '" style="width:36px; height:36px; object-fit:contain;" />'
             : '<div style="font-size: 1.5rem;">📦</div>';
 
-          card.innerHTML = graphicEl + '<div><div style="font-weight: 700; color: #fff; font-size: 0.85rem;">' + escapeHtml(item.name) + '</div><div style="font-size: 0.75rem; color: #94a3b8;">' + escapeHtml(item.category || 'Geral') + '</div></div>';
+          const badgeHtml = isCandidate ? '<span style="display:inline-block; margin-top:0.2rem; font-size:0.65rem; font-weight:800; color:#020617; background:#34d399; padding:0.1rem 0.4rem; border-radius:9999px;">COMBINÁVEL!</span>' : '';
+          card.innerHTML = graphicEl + '<div style="min-width:0; flex:1;"><div style="font-weight: 700; color: #fff; font-size: 0.85rem;">' + escapeHtml(item.name) + '</div><div style="font-size: 0.75rem; color: #94a3b8;">' + escapeHtml(item.category || 'Geral') + '</div>' + badgeHtml + '</div>';
 
           card.ondragstart = (e) => {
             e.dataTransfer.setData('text/plain', item.id);
@@ -3303,8 +3645,13 @@ export function generateStandaloneGameHtml(
           };
 
           card.onclick = () => {
-            closeModal('modal-backpack');
-            inspectItem(item.id);
+            if (combiningSourceItemId) {
+              if (combiningSourceItemId === item.id) return;
+              tryFuseItems(combiningSourceItemId, item.id);
+            } else {
+              closeModal('modal-backpack');
+              inspectItem(item.id);
+            }
           };
           grid.appendChild(card);
         });

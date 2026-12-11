@@ -1996,6 +1996,71 @@ export const ScriptEditor: React.FC<ScriptEditorProps> = ({
                           )}
                         </div>
                       )}
+
+                      {/* Locked Choice Visibility & Custom Lock Message */}
+                      {(Boolean(choice.requiredItemId) ||
+                        Boolean(choice.condition) ||
+                        (choice.conditions && choice.conditions.length > 0)) && (
+                        <div className="pt-2 border-t border-slate-800/80 space-y-2">
+                          <label className="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(choice.showWhenLocked)}
+                              onChange={(e) =>
+                                handleUpdateChoice(cIdx, {
+                                  showWhenLocked: e.target.checked,
+                                })
+                              }
+                              className="w-3.5 h-3.5 accent-amber-400 rounded cursor-pointer"
+                            />
+                            <span>
+                              Exibir desabilitada com aviso se bloqueada{' '}
+                              <span className="text-slate-500">(padrão: ocultar escolha indisponível)</span>
+                            </span>
+                          </label>
+
+                          {choice.showWhenLocked && (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pl-5">
+                              {choice.requiredItemId && (
+                                <div>
+                                  <label className="block text-[10px] text-slate-400 mb-0.5">
+                                    Mensagem de item ausente
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={choice.requiredItemFailedMessage || ''}
+                                    onChange={(e) =>
+                                      handleUpdateChoice(cIdx, {
+                                        requiredItemFailedMessage: e.target.value || undefined,
+                                      })
+                                    }
+                                    placeholder="Ex: Requer Chave de Bronze"
+                                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1 text-[11px] text-rose-200 focus:outline-none focus:border-amber-400"
+                                  />
+                                </div>
+                              )}
+                              {(choice.condition || (choice.conditions && choice.conditions.length > 0)) && (
+                                <div>
+                                  <label className="block text-[10px] text-slate-400 mb-0.5">
+                                    Mensagem de condição não atendida
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={choice.conditionFailedMessage || ''}
+                                    onChange={(e) =>
+                                      handleUpdateChoice(cIdx, {
+                                        conditionFailedMessage: e.target.value || undefined,
+                                      })
+                                    }
+                                    placeholder="Ex: Requer Dedução >= 3"
+                                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1 text-[11px] text-rose-200 focus:outline-none focus:border-amber-400"
+                                  />
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>

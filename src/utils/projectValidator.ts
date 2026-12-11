@@ -1166,6 +1166,24 @@ export function validateProjectStrict(
           }
         });
       }
+
+      if (
+        c.showWhenLocked !== true &&
+        (c.requiredItemFailedMessage?.trim() || c.conditionFailedMessage?.trim()) &&
+        (Boolean(c.requiredItemId) || allConds.length > 0)
+      ) {
+        pushIssue(
+          'info',
+          'LOCK_MESSAGE_ON_HIDDEN_CHOICE',
+          'logic',
+          `Escolha "${c.text}" define mensagem de bloqueio, mas showWhenLocked não está ativado (por padrão escolhas bloqueadas ficam ocultas).`,
+          {
+            elementId: c.id,
+            suggestion: 'Ative showWhenLocked: true nesta escolha caso queira exibi-la desabilitada com o aviso ao jogador.',
+            target,
+          }
+        );
+      }
     });
 
     // Hotspots (PAC)

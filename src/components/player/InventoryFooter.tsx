@@ -15,6 +15,7 @@ import {
 } from '../../types/vn';
 import { audioEngine } from '../../utils/audioEngine';
 import { resolveItemGraphicUrl } from '../../utils/itemArtwork';
+import { isVariableShownInFooter } from '../../utils/storyUtils';
 import {
   Package,
   Key,
@@ -88,9 +89,9 @@ export const InventoryFooter: React.FC<InventoryFooterProps> = ({
   const [draggedItemId, setDraggedItemId] = useState<string | null>(null);
   const [dragOverItemId, setDragOverItemId] = useState<string | null>(null);
 
-  // Filter variables that admin chose to show in footer
+  // Filter variables that admin chose to show in footer (must also be visibleToPlayer)
   const footerVariables: VNVariable[] = (project.variables || []).filter(
-    (v) => v.showInFooter !== false && v.visibleToPlayer !== false
+    (v) => isVariableShownInFooter(v)
   );
 
   // Map inventory IDs to project items
@@ -198,19 +199,19 @@ export const InventoryFooter: React.FC<InventoryFooterProps> = ({
   // Collapsed Minimalist Pill
   if (isCollapsed) {
     return (
-      <div className="absolute bottom-2 left-1/2 -translate-x-1/2 z-25 flex items-center gap-2">
+      <div className="absolute bottom-2 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2 max-w-[95vw]">
         <button
           onClick={() => {
             setIsCollapsed(false);
             audioEngine.playSfx('click');
           }}
-          className="px-3.5 py-1.5 bg-slate-950/90 hover:bg-slate-900 border border-amber-400/40 text-amber-300 hover:text-white rounded-full text-[11px] font-semibold backdrop-blur-md shadow-2xl flex items-center gap-2 transition-all group"
+          className="px-3.5 py-1.5 bg-slate-950/92 hover:bg-slate-900 border border-amber-400/40 text-amber-300 hover:text-white rounded-full text-[11px] font-semibold backdrop-blur-md shadow-2xl flex items-center gap-2 transition-all group whitespace-nowrap"
           title="Expandir rodapé de inventário e atributos"
         >
           <Package className="w-3.5 h-3.5 text-amber-400 group-hover:scale-110 transition-transform" />
           <span>Inventário ({heldItems.length})</span>
           {footerVariables.length > 0 && (
-            <span className="text-slate-400 font-mono">
+            <span className="text-slate-400 font-mono hidden xs:inline">
               · {footerVariables.length} Atributos
             </span>
           )}
@@ -222,11 +223,11 @@ export const InventoryFooter: React.FC<InventoryFooterProps> = ({
 
   return (
     <>
-      {/* Pinned Bottom Footer Bar */}
-      <footer className="w-full bg-slate-950/92 backdrop-blur-xl border-t border-slate-800/90 z-20 shadow-2xl transition-all duration-300 select-none">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-3">
+      {/* Pinned Bottom Footer Bar (globally accessible across ADV, NVL, PAC & Choices) */}
+      <footer className="relative w-full shrink-0 bg-slate-950/95 backdrop-blur-xl border-t border-slate-800/90 z-40 shadow-2xl transition-all duration-300 select-none">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 sm:gap-3">
           {/* Left Side: Pinned Attributes Selected by Admin */}
-          <div className="flex items-center gap-2 flex-wrap min-w-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap min-w-0">
             <div className="flex items-center gap-1.5 text-[11px] text-slate-400 uppercase font-bold tracking-wider shrink-0 mr-1">
               <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
               <span>Atributos:</span>
@@ -272,14 +273,14 @@ export const InventoryFooter: React.FC<InventoryFooterProps> = ({
           </div>
 
           {/* Right Side: Inventory Item Slots with Drag & Drop Fusion */}
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0 ml-auto">
+          <div className="flex items-center gap-2 sm:gap-3 flex-wrap min-w-0 ml-auto">
             <div className="flex items-center gap-1.5 text-[11px] text-slate-400 uppercase font-bold tracking-wider shrink-0">
               <Package className="w-3.5 h-3.5 text-amber-400" />
               <span>Itens ({heldItems.length}):</span>
             </div>
 
             {/* Quick Item Slots in Footer */}
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 flex-wrap">
               {heldItems.length === 0 ? (
                 <div className="text-[11px] text-slate-500 italic bg-slate-900/60 border border-slate-800/80 px-3 py-1 rounded-xl">
                   Mochila vazia
@@ -377,8 +378,8 @@ export const InventoryFooter: React.FC<InventoryFooterProps> = ({
       {/* ITEM DETAIL / INSPECT MODAL */}
       {/* ============================================================== */}
       {selectedItemForInspect && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-150">
-          <div className="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-md p-6 shadow-2xl relative space-y-4">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-4 bg-slate-950/80 backdrop-blur-md animate-in fade-in duration-150">
+          <div className="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-md max-h-[90dvh] overflow-y-auto p-5 sm:p-6 shadow-2xl relative space-y-4">
             <button
               onClick={() => setSelectedItemForInspect(null)}
               className="absolute top-4 right-4 p-1.5 text-slate-400 hover:text-white rounded-xl hover:bg-slate-800 transition-colors"
@@ -468,8 +469,8 @@ export const InventoryFooter: React.FC<InventoryFooterProps> = ({
       {/* FULL BACKPACK GRID MODAL WITH DRAG & DROP FUSION */}
       {/* ============================================================== */}
       {showFullBackpackModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md animate-in fade-in duration-150">
-          <div className="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-2xl max-h-[85vh] flex flex-col shadow-2xl overflow-hidden">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-4 bg-slate-950/85 backdrop-blur-md animate-in fade-in duration-150">
+          <div className="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-2xl max-h-[88dvh] flex flex-col shadow-2xl overflow-hidden">
             {/* Header */}
             <div className="p-5 border-b border-slate-800 flex items-center justify-between bg-slate-900/60">
               <div className="flex items-center gap-2.5">

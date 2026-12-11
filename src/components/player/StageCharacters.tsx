@@ -161,7 +161,7 @@ export const StageCharacters: React.FC<StageCharactersProps> = ({
       className={`absolute inset-0 ${
         interactiveStaging ? 'pointer-events-auto' : 'pointer-events-none'
       } z-10 flex items-end justify-center overflow-hidden ${
-        compactPreview ? 'pb-10' : 'pb-24 sm:pb-32 md:pb-36'
+        compactPreview ? 'pb-10' : 'pb-32 sm:pb-40 md:pb-44'
       } transition-all duration-500 ${getCameraClass()}`}
     >
       <div className="relative w-full h-full max-w-7xl mx-auto flex items-end">
@@ -264,7 +264,7 @@ export const StageCharacters: React.FC<StageCharactersProps> = ({
                 className={
                   compactPreview
                     ? 'h-36 sm:h-44 max-w-[140px] flex items-end'
-                    : 'h-[52vh] sm:h-[62vh] md:h-[72vh] lg:h-[76vh] max-w-[280px] sm:max-w-[380px] md:max-w-[460px] flex items-end'
+                    : 'h-[42dvh] sm:h-[54dvh] md:h-[64dvh] lg:h-[70dvh] max-w-[240px] sm:max-w-[340px] md:max-w-[440px] flex items-end'
                 }
               >
                 <img

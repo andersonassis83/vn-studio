@@ -50,6 +50,7 @@ export interface VNChoice {
   itemRemovals?: string[]; // Item IDs consumed/removed from inventory upon selection
   requiredItemId?: string; // Choice is locked unless player possesses this item
   requiredItemFailedMessage?: string; // Tooltip explaining required item missing
+  showWhenLocked?: boolean; // Optional exception: if true, render locked choice disabled with lock reason instead of hiding it (default: false)
 }
 
 export type VNWeatherEffect = 'none' | 'rain' | 'snow' | 'fog' | 'embers' | 'vignette';

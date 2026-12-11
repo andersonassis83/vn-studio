@@ -608,6 +608,7 @@ export function validateAndRepairVNProject(
                 itemRemovals: Array.isArray(cObj.itemRemovals) ? (cObj.itemRemovals as string[]) : undefined,
                 requiredItemId: typeof cObj.requiredItemId === 'string' && cObj.requiredItemId.trim() ? cObj.requiredItemId : undefined,
                 requiredItemFailedMessage: typeof cObj.requiredItemFailedMessage === 'string' ? cObj.requiredItemFailedMessage : undefined,
+                ...(typeof cObj.showWhenLocked === 'boolean' ? { showWhenLocked: cObj.showWhenLocked } : {}),
               });
             }
           });

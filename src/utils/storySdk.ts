@@ -239,6 +239,11 @@ export function generateProjectJsonSchema(): Record<string, unknown> {
           },
           requiredItemId: { type: 'string', description: 'Referência a `VNInventoryItem.id`.' },
           requiredItemFailedMessage: { type: 'string' },
+          showWhenLocked: {
+            type: 'boolean',
+            default: false,
+            description: 'Se true, exibe a escolha desabilitada com aviso quando bloqueada; por padrão (false/omitido), escolhas indisponíveis são ocultadas do jogador.',
+          },
         },
       },
       VNCharacterOnStage: {
@@ -534,6 +539,8 @@ export function generateCapabilitiesManifest(): Record<string, unknown> {
       variableInterpolation: true,
       conditionalDialogues: true,
       multiConditionChoices: true,
+      defaultHiddenLockedChoices: true,
+      perChoiceShowWhenLockedOptIn: true,
       inventoryAndCrafting: true,
       pointAndClickHotspots: true,
       collectibleCgsGallery: true,
@@ -560,8 +567,14 @@ export function generateCapabilitiesManifest(): Record<string, unknown> {
     runtimeSemantics: {
       variableMinMaxClamping: false,
       variableMinMaxRole: 'ui-gauge-only',
+      variableVisibilityIsolation: 'visibleToPlayer === false is excluded from player HUD, footer, end screen, and toasts (visible exclusively in Debug HUD)',
       inventoryModel: 'unique-ids-quantity-reserved',
-      inventoryFooterGating: 'showInventoryFooter !== false enables in-game use_item and craft actions',
+      inventoryFooterGating: 'showInventoryFooter !== false enables global in-game backpack inspection, use_item, and touch/drag-drop craft actions across all modes',
+      lockedChoicesBehavior: 'Choices failing conditions or requiredItemId are hidden by default unless choice.showWhenLocked === true; if all choices are locked, runtime displays explicit blocked-flow notice + Rollback option',
+      dialogueLayoutModes: {
+        adv: 'Dialogue box and choices anchored at bottom stage region, preserving character and scene visibility',
+        nvl: 'Full-screen scrollable literary reader with inline choices',
+      },
       customTriggerBehavior: 'Applies variableEffects, itemRewardId, optional customDialogueText, and transitions if targetSceneId is set',
       endingResolutionOrder: ['explicit scene.endingId', 'first ending with satisfied requiredConditions', 'first ending fallback'],
     },
@@ -707,19 +720,24 @@ Esta referência descreve exclusivamente as mecânicas implementadas no runtime 
 ## 1. Estrutura Geral do Projeto (\`VNProject\`)
 - \`initialSceneId\`: ID exato de uma cena presente em \`scenes[]\`.
 - \`schemaVersion\`: inteiro versionado (atual: \`${CURRENT_SCHEMA_VERSION}\`). Projetos v1 sem o campo são migrados automaticamente na importação.
-- \`variables[]\`: atributos numéricos identificados por \`key\` único (ex: \`afinidade\`, \`coragem\`, \`pistas\`). **Importante:** \`min\` e \`max\` definem exclusivamente a escala visual das barras no HUD; a aritmética do runtime (\`variableEffects\`, \`variableEffectsOnUse\`) **não** faz *clamping* nesses limites.
+- \`variables[]\`: atributos numéricos identificados por \`key\` único (ex: \`afinidade\`, \`coragem\`, \`pistas\`).
+  - \`visibleToPlayer\`: quando \`false\`, a variável torna-se **interna** e nunca aparece no painel de atributos do jogador, no rodapé, nas notificações nem no resumo final (sendo exibida exclusivamente no Debug HUD).
+  - \`showInFooter\`: quando \`true\` (padrão) e \`visibleToPlayer !== false\`, fixa o atributo em chip rápido no rodapé global.
+  - **Importante:** \`min\` e \`max\` definem exclusivamente a escala visual das barras no HUD; a aritmética do runtime (\`variableEffects\`, \`variableEffectsOnUse\`) **não** faz *clamping* nesses limites.
 - \`items[]\` e \`itemRecipes[]\`: catálogo de itens coletáveis e receitas de fusão (\`itemAId + itemBId -> resultItemId\`). O campo \`quantity\` no item é reservado de schema; o runtime rastreia apenas IDs únicos presentes no inventário (\`inventory: string[]\`).
 - \`scenes[]\`: nós da história (Visual Novel padrão ou Point & Click).
 - \`endings[]\`: desfechos desbloqueáveis da galeria.
 
 ## 2. Cenas & Modos de Execução (\`VNScene\`)
 - \`mode\`: \`"novel"\` (padrão) ou \`"point_and_click"\` (ativa \`hotspots[]\` após os diálogos iniciais).
-- \`dialogueMode\`: \`"adv"\` (caixa de diálogo na base) ou \`"nvl"\` (log literário em tela cheia).
+- \`dialogueMode\`:
+  - \`"adv"\`: caixa de diálogo e escolhas ancoradas na **região inferior** do palco, preservando a visibilidade dos personagens e cenários.
+  - \`"nvl"\`: leitor literário em tela cheia rolável com escolhas incorporadas ao fluxo de leitura.
 - \`transition\`: \`"none"\`, \`"fade"\`, \`"dissolve"\`, \`"slide-left"\`, \`"slide-right"\`, \`"zoom"\`.
 - \`isCollectibleCG\`: quando \`true\`, desbloqueia automaticamente o plano de fundo da cena na Galeria de CGs ao entrar.
 - **Fluxo ao fim dos diálogos**:
   1. Se \`isEnding === true\`, encerra o jogo resolvendo \`endingId\` (ou avaliando \`ending.requiredConditions\`, com fallback para o primeiro final).
-  2. Caso contrário, em \`mode: "novel"\`, se \`choices.length > 0\`, exibe as opções ao jogador; se \`choices.length === 0\` e \`nextSceneId\` estiver definido, avança diretamente para \`nextSceneId\`.
+  2. Caso contrário, em \`mode: "novel"\`, se \`choices.length > 0\`, exibe as opções disponíveis ao jogador; se \`choices.length === 0\` e \`nextSceneId\` estiver definido, avança diretamente para \`nextSceneId\`.
   3. Em \`mode: "point_and_click"\`, o palco permanece em exploração aguardando interação com os \`hotspots[]\`.
 
 ## 3. Diálogos, Direção de Palco & Efeitos (\`VNDialogue\`)
@@ -730,7 +748,11 @@ Esta referência descreve exclusivamente as mecânicas implementadas no runtime 
 
 ## 4. Escolhas & Condições Compostas (\`VNChoice\`)
 - Suporta trava por item (\`requiredItemId\`) e múltiplas condições em \`conditions[]\` combinadas com \`conditionLogic: "all" | "any"\`.
-- Ao selecionar uma escolha:
+- **Visibilidade de Escolhas Indisponíveis**:
+  - Por padrão, escolhas cujas condições ou item obrigatório não sejam satisfeitos ficam **ocultas** para o jogador.
+  - Defina \`showWhenLocked: true\` individualmente quando desejar exibir a escolha desabilitada com o aviso personalizado (\`requiredItemFailedMessage\` ou \`conditionFailedMessage\`).
+  - As condições são reavaliadas dinamicamente sempre que o estado (variáveis ou inventário) mudar; se nenhuma escolha estiver disponível na cena, o player exibe alerta explícito com opção de **Rollback**.
+- Ao selecionar uma escolha disponível:
   - Aplica \`variableEffects\`;
   - Concede \`itemRewards[]\` (evitando duplicatas);
   - Remove \`itemRemovals[]\` (ex.: consumo de chave);
@@ -743,10 +765,11 @@ Esta referência descreve exclusivamente as mecânicas implementadas no runtime 
 - \`consumedOnce: true\` evita reativação após o primeiro clique.
 - \`requiredItemId\` bloqueia a interação até o jogador obter o item no inventário.
 
-## 6. Inventário, Crafting & Rodapé (\`VNInventoryItem\` + \`VNItemRecipe\`)
-- Itens com \`usable: true\` podem ser acionados na barra inferior aplicando \`variableEffectsOnUse\` e \`consumeOnUse\`.
-- Receitas em \`itemRecipes[]\` permitem combinar \`itemAId\` e \`itemBId\` (em qualquer ordem no inventário) para gerar \`resultItemId\`.
-- **Dependência de \`settings.showInventoryFooter\`**: por padrão \`true\`. Quando definido como \`false\`, o rodapé de atributos e mochila é ocultado e o jogador **não** consegue usar itens nem executar fusões in-game (respeitado tanto pelo Player quanto pelo HTML exportado e Simulador Headless).
+## 6. Inventário, Crafting & Rodapé Global (\`VNInventoryItem\` + \`VNItemRecipe\`)
+- Quando \`settings.showInventoryFooter !== false\`, a mochila e os atributos fixados permanecem acessíveis globalmente em qualquer modo ou cena (ADV, NVL, PAC, escolhas ou inspeções).
+- Itens com \`usable: true\` podem ser inspecionados e acionados aplicando \`variableEffectsOnUse\` e \`consumeOnUse\`.
+- Receitas em \`itemRecipes[]\` permitem combinar \`itemAId\` e \`itemBId\` (em qualquer ordem) por arrastar-e-soltar ou pelo fluxo por clique/toque (**Combinar com...**) na mochila.
+- **Dependência de \`settings.showInventoryFooter\`**: quando definido como \`false\`, o rodapé de atributos e mochila é ocultado e o jogador **não** consegue usar itens nem executar fusões in-game (respeitado tanto pelo Player quanto pelo HTML exportado e Simulador Headless).
 
 ## 7. Finais Condicionais (\`VNEnding\`)
 - Tipos suportados: \`good\`, \`bad\`, \`true\`, \`neutral\`, \`secret\`.
@@ -1110,6 +1133,7 @@ function buildMechanicExamples(): Record<
             targetSceneId: 'cena_saida',
             requiredItemId: 'item_lanterna_ativa',
             requiredItemFailedMessage: 'Funda Lanterna + Bateria no inventário primeiro!',
+            showWhenLocked: true,
           },
           {
             id: 'c_inv_recuar',

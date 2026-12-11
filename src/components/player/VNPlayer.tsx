@@ -37,11 +37,12 @@ import {
 import {
   interpolateVariables,
   evaluateChoiceLock,
+  evaluateSceneChoices,
   shouldDisplayDialogue,
   buildInitialVariables,
   applyVariableEffects,
   findNextDisplayableDialogueIndex,
-  areAllChoicesLocked,
+  isVariableVisibleToPlayer,
   resolveEndingForScene,
   applyUseItem,
   applyCombineItems,
@@ -290,6 +291,32 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
     );
   }, [currentScene, dialogueIndex, variables, inventory]);
 
+  // Variables permitted in player-facing UI (excludes internal visibleToPlayer: false vars)
+  const visibleVariables = useMemo(
+    () => (project.variables || []).filter(isVariableVisibleToPlayer),
+    [project.variables]
+  );
+
+  // Live evaluated choices state (hides locked choices by default unless showWhenLocked === true)
+  const sceneChoicesState = useMemo(
+    () => evaluateSceneChoices(currentScene?.choices, variables, inventory, project.items),
+    [currentScene?.choices, variables, inventory, project.items]
+  );
+
+  // If Debug HUD or state mutation makes the currently displayed conditional dialogue invalid, snap forward to next valid dialogue
+  useEffect(() => {
+    if (viewMode !== 'PLAYING' || !currentScene || !currentDialogue) return;
+    if (!shouldDisplayDialogue(currentDialogue, variables, inventory)) {
+      const nextValid = findNextDisplayableDialogueIndex(
+        currentScene,
+        dialogueIndex,
+        variables,
+        inventory
+      );
+      setDialogueIndex(nextValid !== -1 ? nextValid : currentScene.dialogues.length);
+    }
+  }, [viewMode, currentScene, currentDialogue, dialogueIndex, variables, inventory]);
+
   // Initialize variables map
   const initVariables = () => buildInitialVariables(project);
 
@@ -414,8 +441,8 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
       const rewardItem = (project.items || []).find((i) => i.id === result.collectedItemId);
       setFloatingNotification(`✦ Item Encontrado: ${rewardItem?.name || result.collectedItemId}!`);
       setTimeout(() => setFloatingNotification(null), 4000);
-    } else if (result.changes.length > 0 && difficulty !== 'hard') {
-      setFloatingNotification(result.changes.join('  ·  '));
+    } else if (result.visibleChanges.length > 0 && difficulty !== 'hard') {
+      setFloatingNotification(result.visibleChanges.join('  ·  '));
       setTimeout(() => setFloatingNotification(null), 3500);
     }
 
@@ -509,8 +536,8 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
         );
         updatedVarsForText = eff.variables;
         setVariables(eff.variables);
-        if (eff.changes.length > 0 && difficulty !== 'hard') {
-          setFloatingNotification(eff.changes.join('  ·  '));
+        if (eff.visibleChanges.length > 0 && difficulty !== 'hard') {
+          setFloatingNotification(eff.visibleChanges.join('  ·  '));
           setTimeout(() => setFloatingNotification(null), 3200);
         }
       }
@@ -706,8 +733,8 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
       setFloatingNotification(`✦ Item Obtido: ${names}`);
       setTimeout(() => setFloatingNotification(null), 3500);
       audioEngine.playSfx('chime');
-    } else if (result.changes.length > 0 && difficulty !== 'hard') {
-      setFloatingNotification(result.changes.join('  ·  '));
+    } else if (result.visibleChanges.length > 0 && difficulty !== 'hard') {
+      setFloatingNotification(result.visibleChanges.join('  ·  '));
       setTimeout(() => setFloatingNotification(null), 3200);
     }
 
@@ -856,7 +883,7 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
     const hasSaves = slots.length > 0;
 
     return (
-      <div className="relative w-full h-screen overflow-hidden bg-slate-950 flex flex-col justify-between select-none">
+      <div className="relative w-full h-[100dvh] overflow-hidden bg-slate-950 flex flex-col justify-between select-none">
         {/* Background Image with Ken Burns motion */}
         <div className="absolute inset-0 z-0 overflow-hidden">
           <img
@@ -872,18 +899,18 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
         </div>
 
         {/* Top bar on title screen */}
-        <div className="relative z-10 flex items-center justify-between px-8 py-6">
-          <div className="flex items-center gap-3">
-            <span className="font-serif-novel text-xl tracking-wider text-amber-400 font-bold drop-shadow">
+        <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 px-4 sm:px-8 py-4 sm:py-6 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3">
+            <span className="font-serif-novel text-lg sm:text-xl tracking-wider text-amber-400 font-bold drop-shadow">
               VN STUDIO
             </span>
-            <span className="text-xs text-slate-400">· Modo de Execução</span>
+            <span className="hidden xs:inline text-xs text-slate-400">· Modo de Execução</span>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
             <button
               onClick={toggleMute}
-              className="p-2.5 rounded-lg bg-slate-900/80 text-slate-200 hover:text-white hover:bg-slate-800 transition-colors border border-slate-700/60 shadow-sm"
+              className="p-2 sm:p-2.5 rounded-lg bg-slate-900/80 text-slate-200 hover:text-white hover:bg-slate-800 transition-colors border border-slate-700/60 shadow-sm"
               title={isMuted ? 'Ativar Som' : 'Silenciar'}
             >
               {isMuted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4 text-emerald-400" />}
@@ -891,14 +918,14 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
             {onOpenEditor && (
               <button
                 onClick={handleSafeOpenEditor}
-                className="px-4 py-2 text-xs font-semibold text-slate-200 bg-slate-900/80 hover:bg-slate-800 border border-slate-700/60 rounded-lg transition-colors whitespace-nowrap"
+                className="px-3 sm:px-4 py-2 text-xs font-semibold text-slate-200 bg-slate-900/80 hover:bg-slate-800 border border-slate-700/60 rounded-lg transition-colors whitespace-nowrap"
               >
                 Editar Jogo
               </button>
             )}
             <button
               onClick={handleSafeExit}
-              className="px-4 py-2 text-xs font-semibold text-slate-300 hover:text-white bg-slate-900/60 hover:bg-slate-800/80 rounded-lg border border-slate-700/40 transition-colors whitespace-nowrap"
+              className="px-3 sm:px-4 py-2 text-xs font-semibold text-slate-300 hover:text-white bg-slate-900/60 hover:bg-slate-800/80 rounded-lg border border-slate-700/40 transition-colors whitespace-nowrap"
             >
               Voltar ao Início
             </button>
@@ -906,7 +933,7 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
         </div>
 
         {/* Center Title & Action Menu */}
-        <div className="relative z-10 flex-1 flex flex-col items-center justify-center px-6 text-center max-w-4xl mx-auto">
+        <div className="relative z-10 flex-1 min-h-0 overflow-y-auto flex flex-col items-center justify-center px-4 sm:px-6 py-4 text-center max-w-4xl w-full mx-auto">
           <div className="mb-2 inline-flex items-center gap-2 text-xs font-semibold tracking-widest uppercase text-amber-400/90 bg-amber-950/40 border border-amber-800/40 px-3 py-1 rounded-md backdrop-blur-sm">
             <Sparkles className="w-3.5 h-3.5 text-amber-400" />
             <span>Visual Novel Interativa</span>
@@ -1072,7 +1099,7 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
     const badge = typeBadges[activeEnding.type] || typeBadges.good;
 
     return (
-      <div className="relative w-full h-screen overflow-hidden bg-slate-950 flex flex-col justify-between select-none">
+      <div className="relative w-full h-[100dvh] overflow-hidden bg-slate-950 flex flex-col justify-between select-none">
         <div className="absolute inset-0 z-0">
           <img
             src={endingBg}
@@ -1086,8 +1113,8 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
           <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/70 to-slate-950/50" />
         </div>
 
-        <div className="relative z-10 flex items-center justify-between px-8 py-6">
-          <span className="font-serif-novel text-lg text-amber-400 font-bold tracking-widest">
+        <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 px-4 sm:px-8 py-4 sm:py-6 shrink-0">
+          <span className="font-serif-novel text-base sm:text-lg text-amber-400 font-bold tracking-widest">
             VN STUDIO · DESFECHO
           </span>
           <button
@@ -1098,33 +1125,33 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
           </button>
         </div>
 
-        <div className="relative z-10 max-w-2xl mx-auto px-6 text-center my-auto">
+        <div className="relative z-10 flex-1 min-h-0 overflow-y-auto max-w-2xl w-full mx-auto px-4 sm:px-6 py-4 text-center flex flex-col items-center justify-center">
           <div className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold border mb-4 ${badge.color}`}>
             <Award className="w-3.5 h-3.5" />
             <span>{badge.label}</span>
           </div>
 
-          <h2 className="text-3xl sm:text-4xl font-serif-novel font-bold text-white mb-4 drop-shadow-md">
+          <h2 className="text-2xl sm:text-4xl font-serif-novel font-bold text-white mb-4 drop-shadow-md">
             {activeEnding.title}
           </h2>
 
-          <p className="text-base text-slate-300 leading-relaxed mb-8 max-w-xl mx-auto">
+          <p className="text-sm sm:text-base text-slate-300 leading-relaxed mb-6 sm:mb-8 max-w-xl mx-auto">
             {activeEnding.description}
           </p>
 
-          {/* End-Game Attributes Summary */}
-          {project.variables.length > 0 && (
-            <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-5 mb-8 backdrop-blur-sm max-w-md mx-auto">
+          {/* End-Game Attributes Summary (Strictly visibleToPlayer only) */}
+          {visibleVariables.length > 0 && (
+            <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-5 mb-6 sm:mb-8 backdrop-blur-sm w-full max-w-md mx-auto">
               <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-3 text-left">
                 Pontuação Final dos Atributos
               </h4>
-              <div className="space-y-2.5">
-                {project.variables.map((v) => {
+              <div className="space-y-2.5 max-h-48 overflow-y-auto pr-1">
+                {visibleVariables.map((v) => {
                   const val = variables[v.key] ?? v.initialValue;
                   return (
-                    <div key={v.id} className="flex items-center justify-between text-xs">
-                      <span className="text-slate-300 font-medium">{v.name}</span>
-                      <span className="font-mono text-amber-400 font-bold">{val}</span>
+                    <div key={v.id} className="flex items-center justify-between text-xs gap-2">
+                      <span className="text-slate-300 font-medium truncate">{v.name}</span>
+                      <span className="font-mono text-amber-400 font-bold shrink-0">{val}</span>
                     </div>
                   );
                 })}
@@ -1132,7 +1159,7 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
             </div>
           )}
 
-          <div className="flex items-center justify-center gap-4">
+          <div className="flex flex-wrap items-center justify-center gap-3 sm:gap-4">
             <button
               onClick={handleStartNewGame}
               className="py-3 px-6 rounded-xl font-semibold text-sm text-slate-950 bg-amber-400 hover:bg-amber-300 transition-colors shadow-lg flex items-center gap-2"
@@ -1150,7 +1177,7 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
           </div>
         </div>
 
-        <div className="relative z-10 px-8 py-5 text-center text-xs text-slate-500">
+        <div className="relative z-10 px-6 py-4 text-center text-xs text-slate-500 shrink-0">
           Desfecho registrado com sucesso na Galeria de Conquistas.
         </div>
       </div>
@@ -1159,12 +1186,7 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
 
   // Active Play View (Gameplay)
   const sceneBg = getSceneBackground(effectiveBackgroundKey);
-  const allChoicesLocked = areAllChoicesLocked(
-    currentScene?.choices,
-    variables,
-    inventory,
-    project.items
-  );
+  const allChoicesLocked = sceneChoicesState.allLocked;
 
   // Dialogue Box style classes driven by TitleScreen.uiStyle preset
   const dialogueBoxStyleClasses =
@@ -1186,13 +1208,13 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
       : 'bg-amber-500 text-slate-950 rounded-full';
 
   return (
-    <div className="relative w-full h-screen overflow-hidden bg-slate-950 flex items-center justify-center select-none">
+    <div className="relative w-full h-[100dvh] overflow-hidden bg-slate-950 flex items-center justify-center select-none">
       {/* Responsive Stage Container (Fluid or 16:9 Cinema Mode) */}
       <div
         key={`stage-${sceneRenderKey}`}
         className={`relative w-full h-full overflow-hidden flex flex-col justify-between transition-all duration-500 ${sceneTransitionAnim} ${
           stageAspectMode === 'cinema'
-            ? 'max-w-6xl max-h-[92vh] aspect-[16/9] rounded-2xl border border-slate-800 shadow-[0_0_60px_rgba(0,0,0,0.9)] my-auto'
+            ? 'max-w-6xl max-h-[92dvh] aspect-[16/9] rounded-2xl border border-slate-800 shadow-[0_0_60px_rgba(0,0,0,0.9)] my-auto'
             : 'max-w-none max-h-none rounded-none border-0'
         } ${isPacMode ? 'cursor-pointer' : ''}`}
       >
@@ -1299,24 +1321,24 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
 
         {/* Floating PAC Observation / Inspection Speech Modal */}
         {activeObservation && (
-          <div className="absolute bottom-24 left-1/2 -translate-x-1/2 z-40 w-full max-w-xl px-4 animate-fadeIn">
-            <div className="bg-slate-900/95 border-2 border-amber-500/80 rounded-2xl p-5 shadow-[0_0_40px_rgba(0,0,0,0.9)] backdrop-blur-md relative">
-              <div className="absolute -top-3.5 left-5 bg-amber-500 text-slate-950 font-bold px-3 py-0.5 rounded-full text-xs uppercase tracking-wider shadow-md flex items-center gap-1.5">
+          <div className="absolute bottom-20 left-1/2 -translate-x-1/2 z-35 w-full max-w-xl px-3 sm:px-4 animate-fadeIn">
+            <div className="bg-slate-900/95 border-2 border-amber-500/80 rounded-2xl p-4 sm:p-5 shadow-[0_0_40px_rgba(0,0,0,0.9)] backdrop-blur-md relative max-h-[58dvh] overflow-y-auto">
+              <div className="inline-flex bg-amber-500 text-slate-950 font-bold px-3 py-0.5 rounded-full text-xs uppercase tracking-wider shadow-md items-center gap-1.5 mb-2">
                 <Sparkles className="w-3 h-3" />
                 <span>{activeObservation.speaker || activeObservation.title}</span>
               </div>
 
-              <div className="mt-1 space-y-3">
-                <p className="text-base text-slate-100 leading-relaxed font-normal">
+              <div className="space-y-3">
+                <p className="text-sm sm:text-base text-slate-100 leading-relaxed font-normal">
                   {activeObservation.text}
                 </p>
 
-                <div className="flex items-center justify-between pt-2 border-t border-slate-800 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800 text-xs">
                   <span className="text-[11px] text-slate-400">
                     Ponto Inspecionado: <strong className="text-amber-300">{activeObservation.title}</strong>
                   </span>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 ml-auto">
                     {activeObservation.targetSceneId ? (
                       <button
                         onClick={() => {
@@ -1347,9 +1369,9 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
 
         {/* Top HUD Bar */}
         {!isUiHidden && (
-          <div className="relative z-30 flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 bg-gradient-to-b from-slate-950/95 via-slate-950/70 to-transparent">
+          <div className="relative z-30 shrink-0 flex flex-wrap items-center justify-between gap-2 px-3 sm:px-6 py-2.5 sm:py-3.5 bg-gradient-to-b from-slate-950/95 via-slate-950/70 to-transparent">
             {/* Scene Title & Navigation */}
-            <div className="flex items-center gap-2 sm:gap-3">
+            <div className="flex items-center gap-2 sm:gap-3 min-w-0">
               <button
                 onClick={() => setViewMode('TITLE')}
                 className="p-2 text-slate-400 hover:text-white bg-slate-900/80 hover:bg-slate-800 rounded-xl border border-slate-700/60 transition-colors"
@@ -1399,7 +1421,7 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
             </div>
 
             {/* Quick HUD Controls */}
-            <div className="flex items-center gap-1 sm:gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-1 sm:gap-1.5 ml-auto">
               {isEditorPlaytest && onOpenEditor && (
                 <button
                   onClick={handleSafeOpenEditor}
@@ -1551,9 +1573,9 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
           onWheel={(e) => {
             if (e.deltaY < -25 && rollbackStack.length > 0) handleRollback();
           }}
-          className="relative z-30 flex-1 max-w-4xl w-full mx-auto px-4 sm:px-8 py-4 flex flex-col justify-center overflow-hidden cursor-pointer"
+          className="relative z-30 flex-1 min-h-0 max-w-4xl w-full mx-auto px-3 sm:px-8 py-2 sm:py-4 flex flex-col justify-center overflow-hidden cursor-pointer"
         >
-          <div className="bg-slate-950/85 border border-slate-700/70 rounded-2xl p-6 sm:p-8 backdrop-blur-md shadow-2xl max-h-[68vh] overflow-y-auto space-y-5">
+          <div className="bg-slate-950/88 border border-slate-700/70 rounded-2xl p-4 sm:p-8 backdrop-blur-md shadow-2xl max-h-full overflow-y-auto space-y-4 sm:space-y-5">
             {(currentScene?.dialogues || [])
               .slice(0, dialogueIndex + 1)
               .filter((d) => shouldDisplayDialogue(d, variables, inventory))
@@ -1574,7 +1596,7 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
                         {d.speaker}:
                       </span>
                     )}
-                    <p className="text-base sm:text-lg text-slate-100 leading-relaxed inline">
+                    <p className="text-sm sm:text-lg text-slate-100 leading-relaxed inline">
                       {textContent}
                       {isLast && isTyping && (
                         <span className="inline-block w-1.5 h-4 ml-1 bg-amber-400 animate-pulse" />
@@ -1591,11 +1613,11 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
                 className="pt-4 border-t border-slate-800 space-y-2.5 animate-fadeIn"
               >
                 {allChoicesLocked && (
-                  <div className="p-3 rounded-xl bg-rose-950/60 border border-rose-500/50 text-rose-200 text-xs flex items-center justify-between gap-3">
+                  <div className="p-3 rounded-xl bg-rose-950/60 border border-rose-500/50 text-rose-200 text-xs flex flex-wrap items-center justify-between gap-3">
                     <span className="flex items-center gap-2">
                       <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
                       <span>
-                        Todas as escolhas desta cena estão bloqueadas no estado atual. Verifique os requisitos ou volte uma etapa.
+                        Nenhuma escolha disponível neste estado (requisitos de variáveis ou itens não atingidos). Use/combine itens na mochila ou volte uma etapa.
                       </span>
                     </span>
                     {rollbackStack.length > 0 && (
@@ -1609,27 +1631,26 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
                     )}
                   </div>
                 )}
-                {currentScene.choices.map((choice) => {
-                  const lockEval = getChoiceLock(choice);
-                  const isEnabled = !lockEval.isLocked;
+                {sceneChoicesState.visibleChoices.map(({ choice, lock }) => {
+                  const isEnabled = !lock.isLocked;
                   return (
                     <button
                       key={choice.id}
                       onClick={() => handleSelectChoice(choice)}
                       disabled={!isEnabled}
-                      className={`w-full p-3.5 rounded-xl border text-left transition-all flex items-center justify-between gap-3 ${
+                      className={`w-full p-3 sm:p-3.5 rounded-xl border text-left transition-all flex flex-wrap items-center justify-between gap-2 sm:gap-3 ${
                         isEnabled
                           ? 'bg-slate-900/90 hover:bg-slate-800 border-slate-700 hover:border-amber-400 text-slate-100 cursor-pointer'
-                          : 'bg-slate-950/70 border-slate-800 text-slate-500 cursor-not-allowed opacity-60'
+                          : 'bg-slate-950/70 border-slate-800 text-slate-500 cursor-not-allowed opacity-70'
                       }`}
                     >
                       <span className="text-sm font-medium">
                         {interpolateVariables(choice.text, variables, project.variables)}
                       </span>
-                      {lockEval.reason && (
+                      {lock.reason && (
                         <span className="text-[11px] text-rose-300 bg-rose-950/70 px-2 py-0.5 rounded flex items-center gap-1">
-                          <Lock className="w-3 h-3" />
-                          {lockEval.reason}
+                          <Lock className="w-3 h-3 shrink-0" />
+                          <span>{lock.reason}</span>
                         </span>
                       )}
                     </button>
@@ -1638,202 +1659,207 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
               </div>
             )}
 
-            <div className="flex items-center justify-between pt-3 border-t border-slate-800/70 text-[11px] text-slate-400">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-800/70 text-[11px] text-slate-400">
               <span>Modo Literário (NVL) · Clique ou [Espaço] para avançar · [←] Voltar</span>
               <span className="font-mono">
-                {dialogueIndex + 1}/{currentScene?.dialogues.length || 1}
+                {Math.min(dialogueIndex + 1, currentScene?.dialogues.length || 1)}/{currentScene?.dialogues.length || 1}
               </span>
             </div>
           </div>
         </div>
       ) : (
         !isUiHidden && (
-        <div className="relative z-30 max-w-4xl w-full mx-auto px-4 pb-6 pt-2 flex flex-col gap-3">
-          {/* Direct Playtest Initial State Indicator */}
-          {isEditorPlaytest && !playtestNoticeDismissed && (
-            <div className="bg-cyan-950/90 border border-cyan-500/50 rounded-xl px-3.5 py-2 text-[11px] text-cyan-200 flex items-center justify-between gap-2 backdrop-blur-md shadow-lg">
-              <span className="flex items-center gap-2">
-                <Bug className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-                <span>
-                  <strong>Playtest direto:</strong> iniciado com variáveis no valor inicial e inventário vazio. Use o <em>Debug HUD</em> para simular estados avançados.
+        <div className="relative z-30 flex-1 min-h-0 flex flex-col justify-end pointer-events-none">
+          <div className="pointer-events-auto max-w-4xl w-full mx-auto px-3 sm:px-4 pb-2.5 sm:pb-4 pt-1 flex flex-col gap-2 sm:gap-2.5">
+            {/* Direct Playtest Initial State Indicator */}
+            {isEditorPlaytest && !playtestNoticeDismissed && (
+              <div className="bg-cyan-950/90 border border-cyan-500/50 rounded-xl px-3 py-2 text-[11px] text-cyan-200 flex items-center justify-between gap-2 backdrop-blur-md shadow-lg">
+                <span className="flex items-center gap-2 min-w-0">
+                  <Bug className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                  <span className="truncate sm:whitespace-normal">
+                    <strong>Playtest direto:</strong> iniciado com variáveis iniciais e mochila vazia. Use o <em>Debug HUD</em> para simular estados avançados.
+                  </span>
                 </span>
-              </span>
-              <button
-                type="button"
-                onClick={() => setPlaytestNoticeDismissed(true)}
-                className="text-cyan-400 hover:text-white p-0.5 rounded"
-                title="Ocultar aviso"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
-
-          {/* Choices Overlay (Appears when at the end of dialogues or in PAC mode when choices exist) */}
-          {((isEndOfDialogues || (isPacMode && pacDialogueDismissed)) && currentScene?.choices && currentScene.choices.length > 0) && (
-            <div className="flex flex-col gap-2.5 animate-fadeIn mb-2">
-              <div className="text-center text-xs font-semibold tracking-wider uppercase text-amber-400 drop-shadow">
-                {isPacMode ? 'Caminhos & Ações Disponíveis' : 'Faça sua escolha para prosseguir'}
-              </div>
-              {allChoicesLocked && (
-                <div className="p-3 rounded-xl bg-rose-950/75 border border-rose-500/50 text-rose-200 text-xs flex items-center justify-between gap-3 backdrop-blur-md">
-                  <span className="flex items-center gap-2">
-                    <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
-                    <span>
-                      Todas as escolhas estão bloqueadas neste estado (variáveis ou itens insuficientes). Use/combine itens ou retroceda uma etapa.
-                    </span>
-                  </span>
-                  {rollbackStack.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={handleRollback}
-                      className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-rose-200 font-semibold shrink-0"
-                    >
-                      Rollback
-                    </button>
-                  )}
-                </div>
-              )}
-              <div className="grid grid-cols-1 gap-2.5">
-                {currentScene.choices.map((choice) => {
-                  const lockEval = getChoiceLock(choice);
-                  const isEnabled = !lockEval.isLocked;
-                  return (
-                    <button
-                      key={choice.id}
-                      onClick={() => handleSelectChoice(choice)}
-                      disabled={!isEnabled}
-                      className={`group w-full p-4 rounded-xl border text-left transition-all duration-200 flex items-center justify-between gap-3 ${
-                        isEnabled
-                          ? 'bg-slate-900/90 hover:bg-slate-800/95 border-slate-700 hover:border-amber-500/80 shadow-lg hover:shadow-amber-500/10 cursor-pointer'
-                          : 'bg-slate-950/80 border-slate-800 text-slate-500 cursor-not-allowed opacity-60'
-                      }`}
-                    >
-                      <div className="flex items-center gap-3">
-                        <div
-                          className={`w-6 h-6 rounded-md flex items-center justify-center text-xs shrink-0 font-bold ${
-                            isEnabled
-                              ? 'bg-amber-500/20 text-amber-400 group-hover:bg-amber-400 group-hover:text-black'
-                              : 'bg-slate-800 text-slate-500'
-                          }`}
-                        >
-                          {isEnabled ? <ChevronRight className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
-                        </div>
-                        <span className={`text-sm sm:text-base font-medium ${isEnabled ? 'text-slate-100 group-hover:text-white' : 'text-slate-500'}`}>
-                          {interpolateVariables(choice.text, variables, project.variables)}
-                        </span>
-                      </div>
-
-                      {/* Preview effects or lock reason */}
-                      <div className="flex items-center gap-2">
-                        {!isEnabled && lockEval.reason && (
-                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded text-rose-300 bg-rose-950/80 border border-rose-800/40 flex items-center gap-1">
-                            <Lock className="w-3 h-3" />
-                            <span>{lockEval.reason}</span>
-                          </span>
-                        )}
-
-                        {choice.itemRewards && choice.itemRewards.length > 0 && isEnabled && (
-                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded text-emerald-300 bg-emerald-950/60 border border-emerald-800/40">
-                            🎁 Recompensa
-                          </span>
-                        )}
-
-                        {choice.previewEffectText && difficulty !== 'hard' && (
-                          <span
-                            className={`text-xs font-medium px-2 py-0.5 rounded ${
-                              isEnabled
-                                ? 'text-amber-300 bg-amber-950/50 border border-amber-800/40'
-                                : 'text-slate-500 bg-slate-900'
-                            }`}
-                          >
-                            {choice.previewEffectText}
-                          </span>
-                        )}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* If in PAC mode and dialogue is dismissed: show minimal floating helper bar */}
-          {isPacMode && pacDialogueDismissed ? (
-            <div className="flex items-center justify-between bg-slate-950/90 border border-slate-800/80 px-4 py-2.5 rounded-xl backdrop-blur-md shadow-lg text-xs">
-              <div className="flex items-center gap-2 text-amber-300 font-medium">
-                <MousePointer className="w-3.5 h-3.5 text-amber-400 animate-pulse" />
-                <span>Modo Point & Click: Passe o cursor sobre o cenário para encontrar pontos interativos.</span>
-              </div>
-              {currentDialogue && (
                 <button
-                  onClick={() => setPacDialogueDismissed(false)}
-                  className="text-[11px] font-semibold text-slate-300 hover:text-white bg-slate-900 hover:bg-slate-800 px-3 py-1 rounded-lg transition-colors border border-slate-700"
+                  type="button"
+                  onClick={() => setPlaytestNoticeDismissed(true)}
+                  className="text-cyan-400 hover:text-white p-0.5 rounded shrink-0"
+                  title="Ocultar aviso"
                 >
-                  Ver Fala Inicial
+                  <X className="w-3.5 h-3.5" />
                 </button>
-              )}
-            </div>
-          ) : (
-            /* Main Dialogue Box */
-            <div
-              onClick={handleAdvanceDialogue}
-              onWheel={(e) => {
-                if (e.deltaY < -25 && rollbackStack.length > 0) handleRollback();
-              }}
-              className={`group cursor-pointer relative p-5 sm:p-6 transition-colors ${dialogueBoxStyleClasses}`}
-            >
-              {/* Speaker Nameplate */}
-              {currentDialogue?.speaker && (
-                <div className={`absolute -top-3.5 left-6 font-bold px-4 py-0.5 text-xs tracking-wide uppercase shadow-md flex items-center gap-1.5 ${speakerBadgeClasses}`}>
-                  <span>{currentDialogue.speaker}</span>
-                  {currentDialogue.expression && currentDialogue.expression !== 'neutral' && (
-                    <span className="text-[10px] font-normal opacity-80">({currentDialogue.expression})</span>
-                  )}
+              </div>
+            )}
+
+            {/* Choices Docked in Bottom Region (preserves characters & scenery above) */}
+            {((isEndOfDialogues || (isPacMode && pacDialogueDismissed)) && currentScene?.choices && currentScene.choices.length > 0) && (
+              <div className="flex flex-col gap-2 animate-fadeIn">
+                <div className="text-center text-[11px] sm:text-xs font-semibold tracking-wider uppercase text-amber-400 drop-shadow">
+                  {isPacMode ? 'Caminhos & Ações Disponíveis' : 'Faça sua escolha para prosseguir'}
                 </div>
-              )}
-
-              {/* Dialogue Prose */}
-              <div className="mt-2 min-h-[4.5rem] flex flex-col justify-between">
-                <p className="text-base sm:text-lg text-slate-100 leading-relaxed font-normal">
-                  {displayedText}
-                  {isTyping && <span className="inline-block w-1.5 h-4 ml-1 bg-amber-400 animate-pulse" />}
-                </p>
-
-                {/* Advance Hint & PAC Exploration Button */}
-                <div className="flex items-center justify-between mt-3 pt-2 border-t border-slate-800/60 text-xs text-slate-400 select-none">
-                  <span className="text-[11px] text-slate-400">
-                    {isEndOfDialogues && currentScene?.choices?.length
-                      ? 'Escolha uma opção acima'
-                      : 'Clique ou [Espaço] para avançar · [←] Voltar'}
-                  </span>
-
-                  <div className="flex items-center gap-3">
-                    {isPacMode && (
+                {allChoicesLocked && (
+                  <div className="p-2.5 sm:p-3 rounded-xl bg-rose-950/80 border border-rose-500/50 text-rose-200 text-xs flex flex-wrap items-center justify-between gap-2 backdrop-blur-md">
+                    <span className="flex items-center gap-2 min-w-0">
+                      <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                      <span>
+                        Nenhuma escolha disponível neste estado (variáveis ou itens insuficientes). Use/combine itens na mochila ou retroceda uma etapa.
+                      </span>
+                    </span>
+                    {rollbackStack.length > 0 && (
                       <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setPacDialogueDismissed(true);
-                        }}
-                        className="py-1 px-3 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs rounded-lg transition-colors flex items-center gap-1 shadow-sm"
+                        type="button"
+                        onClick={handleRollback}
+                        className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-rose-200 font-semibold shrink-0"
                       >
-                        <span>Explorar Cenário (PAC)</span>
-                        <MousePointer className="w-3.5 h-3.5" />
+                        Rollback
                       </button>
                     )}
-                    <span className="font-mono text-slate-400">
-                      {dialogueIndex + 1}/{currentScene?.dialogues.length || 1}
+                  </div>
+                )}
+                {sceneChoicesState.visibleChoices.length > 0 && (
+                  <div className="grid grid-cols-1 gap-2 max-h-[34dvh] sm:max-h-[38dvh] overflow-y-auto pr-1">
+                    {sceneChoicesState.visibleChoices.map(({ choice, lock }) => {
+                      const isEnabled = !lock.isLocked;
+                      return (
+                        <button
+                          key={choice.id}
+                          onClick={() => handleSelectChoice(choice)}
+                          disabled={!isEnabled}
+                          className={`group w-full p-3 sm:p-3.5 rounded-xl border text-left transition-all duration-200 flex flex-wrap items-center justify-between gap-2 sm:gap-3 ${
+                            isEnabled
+                              ? 'bg-slate-900/92 hover:bg-slate-800/95 border-slate-700 hover:border-amber-500/80 shadow-lg hover:shadow-amber-500/10 cursor-pointer'
+                              : 'bg-slate-950/85 border-slate-800 text-slate-500 cursor-not-allowed opacity-70'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div
+                              className={`w-6 h-6 rounded-md flex items-center justify-center text-xs shrink-0 font-bold ${
+                                isEnabled
+                                  ? 'bg-amber-500/20 text-amber-400 group-hover:bg-amber-400 group-hover:text-black'
+                                  : 'bg-slate-800 text-slate-500'
+                              }`}
+                            >
+                              {isEnabled ? <ChevronRight className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+                            </div>
+                            <span className={`text-sm sm:text-base font-medium ${isEnabled ? 'text-slate-100 group-hover:text-white' : 'text-slate-400'}`}>
+                              {interpolateVariables(choice.text, variables, project.variables)}
+                            </span>
+                          </div>
+
+                          {/* Preview effects or lock reason */}
+                          <div className="flex flex-wrap items-center gap-1.5 ml-auto">
+                            {!isEnabled && lock.reason && (
+                              <span className="text-[11px] font-semibold px-2 py-0.5 rounded text-rose-300 bg-rose-950/85 border border-rose-800/40 flex items-center gap-1">
+                                <Lock className="w-3 h-3 shrink-0" />
+                                <span>{lock.reason}</span>
+                              </span>
+                            )}
+
+                            {choice.itemRewards && choice.itemRewards.length > 0 && isEnabled && (
+                              <span className="text-[11px] font-semibold px-2 py-0.5 rounded text-emerald-300 bg-emerald-950/60 border border-emerald-800/40">
+                                🎁 Recompensa
+                              </span>
+                            )}
+
+                            {choice.previewEffectText && difficulty !== 'hard' && (
+                              <span
+                                className={`text-[11px] font-medium px-2 py-0.5 rounded ${
+                                  isEnabled
+                                    ? 'text-amber-300 bg-amber-950/50 border border-amber-800/40'
+                                    : 'text-slate-500 bg-slate-900'
+                                }`}
+                              >
+                                {choice.previewEffectText}
+                              </span>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* If in PAC mode and dialogue is dismissed: show minimal floating helper bar */}
+            {isPacMode && pacDialogueDismissed ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-950/90 border border-slate-800/80 px-3.5 py-2 rounded-xl backdrop-blur-md shadow-lg text-xs">
+                <div className="flex items-center gap-2 text-amber-300 font-medium">
+                  <MousePointer className="w-3.5 h-3.5 text-amber-400 animate-pulse shrink-0" />
+                  <span>Modo Point & Click: Clique nos pontos interativos do cenário.</span>
+                </div>
+                {currentDialogue && (
+                  <button
+                    onClick={() => setPacDialogueDismissed(false)}
+                    className="text-[11px] font-semibold text-slate-300 hover:text-white bg-slate-900 hover:bg-slate-800 px-3 py-1 rounded-lg transition-colors border border-slate-700"
+                  >
+                    Ver Fala Inicial
+                  </button>
+                )}
+              </div>
+            ) : (
+              /* Main ADV Dialogue Box anchored to bottom */
+              <div
+                onClick={handleAdvanceDialogue}
+                onWheel={(e) => {
+                  if (e.deltaY < -25 && rollbackStack.length > 0) handleRollback();
+                }}
+                className={`group cursor-pointer relative p-4 sm:p-5 transition-colors ${dialogueBoxStyleClasses}`}
+              >
+                {/* Speaker Nameplate */}
+                {currentDialogue?.speaker && (
+                  <div className={`absolute -top-3.5 left-4 sm:left-6 font-bold px-3.5 sm:px-4 py-0.5 text-xs tracking-wide uppercase shadow-md flex items-center gap-1.5 ${speakerBadgeClasses}`}>
+                    <span>{currentDialogue.speaker}</span>
+                    {currentDialogue.expression && currentDialogue.expression !== 'neutral' && (
+                      <span className="text-[10px] font-normal opacity-80">({currentDialogue.expression})</span>
+                    )}
+                  </div>
+                )}
+
+                {/* Dialogue Prose */}
+                <div className="mt-1.5 min-h-[3.5rem] sm:min-h-[4.25rem] flex flex-col justify-between">
+                  <p className="text-sm sm:text-lg text-slate-100 leading-relaxed font-normal max-h-[20dvh] overflow-y-auto pr-1">
+                    {currentDialogue ? displayedText : 'Nenhum diálogo exibível neste estado.'}
+                    {isTyping && currentDialogue && <span className="inline-block w-1.5 h-4 ml-1 bg-amber-400 animate-pulse" />}
+                  </p>
+
+                  {/* Advance Hint & PAC Exploration Button */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 mt-2.5 pt-2 border-t border-slate-800/60 text-xs text-slate-400 select-none">
+                    <span className="text-[11px] text-slate-400">
+                      {isEndOfDialogues && currentScene?.choices?.length
+                        ? allChoicesLocked
+                          ? 'Nenhuma escolha disponível neste estado — use a mochila ou volte'
+                          : 'Escolha uma opção acima'
+                        : 'Clique ou [Espaço] para avançar · [←] Voltar'}
                     </span>
+
+                    <div className="flex items-center gap-2 sm:gap-3 ml-auto">
+                      {isPacMode && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setPacDialogueDismissed(true);
+                          }}
+                          className="py-1 px-2.5 sm:px-3 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs rounded-lg transition-colors flex items-center gap-1 shadow-sm"
+                        >
+                          <span>Explorar Cenário (PAC)</span>
+                          <MousePointer className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                      <span className="font-mono text-slate-400">
+                        {Math.min(dialogueIndex + 1, currentScene?.dialogues.length || 1)}/{currentScene?.dialogues.length || 1}
+                      </span>
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
         )
       )}
 
-      {/* Interactive Inventory & Attributes Footer HUD (honors project.settings.showInventoryFooter) */}
+      {/* Interactive Inventory & Attributes Footer HUD (globally accessible across all scenes & modes when enabled) */}
       {!isUiHidden && showInventoryFooter && (
         <InventoryFooter
           project={project}
@@ -1846,60 +1872,61 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
       )}
       </div>
 
-      {/* Attributes Sheet Drawer */}
+      {/* Attributes Sheet Drawer (scrollable + strictly visibleToPlayer only) */}
       {showAttributesSheet && (
-        <div className="fixed inset-y-0 right-0 z-50 w-80 bg-slate-900/95 border-l border-slate-800 p-6 shadow-2xl backdrop-blur-md flex flex-col justify-between">
-          <div>
-            <div className="flex items-center justify-between pb-4 mb-4 border-b border-slate-800">
-              <div className="flex items-center gap-2">
-                <BarChart3 className="w-4 h-4 text-amber-400" />
-                <h3 className="text-sm font-semibold text-white">Atributos do Protagonista</h3>
-              </div>
-              <button
-                onClick={() => setShowAttributesSheet(false)}
-                className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-slate-800"
-              >
-                <X className="w-4 h-4" />
-              </button>
+        <div className="fixed inset-y-0 right-0 z-50 w-full max-w-xs sm:w-80 h-[100dvh] bg-slate-900/95 border-l border-slate-800 p-5 sm:p-6 shadow-2xl backdrop-blur-md flex flex-col">
+          <div className="flex items-center justify-between pb-4 mb-4 border-b border-slate-800 shrink-0">
+            <div className="flex items-center gap-2">
+              <BarChart3 className="w-4 h-4 text-amber-400" />
+              <h3 className="text-sm font-semibold text-white">Atributos do Protagonista</h3>
             </div>
-
-            <div className="space-y-4">
-              {project.variables.length === 0 ? (
-                <div className="text-xs text-slate-400 text-center py-8">
-                  Nenhuma variável configurada neste jogo.
-                </div>
-              ) : (
-                project.variables.map((v) => {
-                  const val = variables[v.key] ?? v.initialValue;
-                  const min = v.min ?? 0;
-                  const max = v.max ?? 10;
-                  const range = max - min;
-                  const percentage = Math.max(0, Math.min(100, ((val - min) / (range || 1)) * 100));
-
-                  return (
-                    <div key={v.id} className="p-3 bg-slate-950/60 rounded-xl border border-slate-800">
-                      <div className="flex items-center justify-between mb-1">
-                        <span className="text-xs font-medium text-slate-200">{v.name}</span>
-                        <span className="font-mono text-xs font-bold text-amber-400">{val}</span>
-                      </div>
-                      {v.description && (
-                        <p className="text-[11px] text-slate-400 mb-2">{v.description}</p>
-                      )}
-                      {/* Bar indicator */}
-                      <div className="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden">
-                        <div
-                          className="h-full bg-amber-400 transition-all duration-300"
-                          style={{ width: `${percentage}%` }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
+            <button
+              onClick={() => setShowAttributesSheet(false)}
+              className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-slate-800"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
 
-          <div className="pt-4 border-t border-slate-800 text-[11px] text-slate-400 text-center">
+          <div className="flex-1 min-h-0 overflow-y-auto pr-1 space-y-3">
+            {visibleVariables.length === 0 ? (
+              <div className="text-xs text-slate-400 text-center py-8">
+                Nenhum atributo visível ao jogador configurado neste jogo.
+              </div>
+            ) : (
+              visibleVariables.map((v) => {
+                const val = variables[v.key] ?? v.initialValue;
+                const min = v.min ?? 0;
+                const max = v.max ?? 10;
+                const range = max - min;
+                const percentage = Math.max(0, Math.min(100, ((val - min) / (range || 1)) * 100));
+
+                return (
+                  <div key={v.id} className="p-3 bg-slate-950/60 rounded-xl border border-slate-800">
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <span className="text-xs font-medium text-slate-200 truncate">{v.name}</span>
+                      <span className="font-mono text-xs font-bold text-amber-400 shrink-0">{val}</span>
+                    </div>
+                    {v.description && (
+                      <p className="text-[11px] text-slate-400 mb-2">{v.description}</p>
+                    )}
+                    {/* Bar indicator */}
+                    <div className="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden">
+                      <div
+                        className="h-full transition-all duration-300"
+                        style={{
+                          width: `${percentage}%`,
+                          backgroundColor: v.color || '#f59e0b',
+                        }}
+                      />
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          <div className="pt-4 mt-4 border-t border-slate-800 text-[11px] text-slate-400 text-center shrink-0">
             Suas decisões influenciam diretamente estas métricas e determinam o desfecho da história.
           </div>
         </div>
@@ -1907,9 +1934,9 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
 
       {/* Backlog Modal */}
       {showBacklog && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-2xl w-full max-h-[80vh] flex flex-col shadow-2xl">
-            <div className="flex items-center justify-between p-5 border-b border-slate-800">
+        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-2xl w-full max-h-[88dvh] flex flex-col shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between p-4 sm:p-5 border-b border-slate-800 shrink-0">
               <div className="flex items-center gap-2">
                 <History className="w-4 h-4 text-amber-400" />
                 <h3 className="text-sm font-semibold text-white">Histórico de Diálogos (Backlog)</h3>
@@ -1922,7 +1949,7 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-6 space-y-4">
+            <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 space-y-4">
               {history.length === 0 ? (
                 <div className="text-center text-xs text-slate-500 py-12">
                   Nenhum diálogo registrado ainda.
@@ -1937,7 +1964,7 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
               )}
             </div>
 
-            <div className="p-4 border-t border-slate-800 flex justify-end">
+            <div className="p-4 border-t border-slate-800 flex justify-end shrink-0">
               <button
                 onClick={() => setShowBacklog(false)}
                 className="px-4 py-2 text-xs font-medium text-slate-300 bg-slate-800 hover:bg-slate-700 rounded-lg transition-colors"
@@ -1951,8 +1978,8 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
 
       {/* Developer Debug HUD Drawer */}
       {showDebugHud && (
-        <div className="fixed inset-y-0 left-0 z-50 w-80 sm:w-96 bg-slate-950/95 border-r border-cyan-800/60 p-5 shadow-2xl backdrop-blur-md flex flex-col overflow-y-auto">
-          <div className="flex items-center justify-between pb-3 mb-4 border-b border-slate-800">
+        <div className="fixed inset-y-0 left-0 z-50 w-full max-w-sm sm:w-96 h-[100dvh] bg-slate-950/95 border-r border-cyan-800/60 p-4 sm:p-5 shadow-2xl backdrop-blur-md flex flex-col">
+          <div className="flex items-center justify-between pb-3 mb-4 border-b border-slate-800 shrink-0">
             <div className="flex items-center gap-2">
               <Bug className="w-4 h-4 text-cyan-400" />
               <h3 className="text-sm font-semibold text-white">Debug HUD (Playtest ao Vivo)</h3>
@@ -1965,7 +1992,7 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
             </button>
           </div>
 
-          <div className="space-y-5 text-xs">
+          <div className="flex-1 min-h-0 overflow-y-auto pr-1 space-y-5 text-xs">
             {/* Scene Jumper */}
             <div>
               <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
@@ -1984,10 +2011,21 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
               </select>
             </div>
 
-            {/* Variables Tweak */}
+            {/* Variables Tweak (Includes internal variables + direct numeric input) */}
             <div>
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
-                Variáveis em Tempo Real
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Variáveis em Tempo Real
+                </span>
+                {project.variables.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setVariables(buildInitialVariables(project))}
+                    className="text-[10px] px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-cyan-300"
+                  >
+                    Resetar Vars
+                  </button>
+                )}
               </div>
               <div className="space-y-2">
                 {project.variables.length === 0 ? (
@@ -1995,30 +2033,52 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
                 ) : (
                   project.variables.map((v) => {
                     const val = variables[v.key] ?? v.initialValue;
+                    const isInternal = !isVariableVisibleToPlayer(v);
                     return (
                       <div
                         key={v.id}
-                        className="flex items-center justify-between p-2 rounded-lg bg-slate-900 border border-slate-800"
+                        className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900 border border-slate-800"
                       >
-                        <div>
-                          <div className="font-medium text-slate-200">{v.name}</div>
+                        <div className="min-w-0">
+                          <div className="font-medium text-slate-200 flex items-center gap-1.5 flex-wrap">
+                            <span className="truncate">{v.name}</span>
+                            {isInternal && (
+                              <span className="text-[9px] px-1.5 py-0.2 rounded bg-purple-950 text-purple-300 border border-purple-700/50 font-semibold">
+                                Interna · Só Debug
+                              </span>
+                            )}
+                          </div>
                           <div className="text-[10px] font-mono text-slate-500">{v.key}</div>
                         </div>
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1 shrink-0">
                           <button
+                            type="button"
                             onClick={() =>
                               setVariables((prev) => ({ ...prev, [v.key]: (prev[v.key] ?? v.initialValue) - 1 }))
                             }
                             className="p-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300"
+                            title="Diminuir 1"
                           >
                             <Minus className="w-3 h-3" />
                           </button>
-                          <span className="font-mono font-bold text-amber-400 w-7 text-center">{val}</span>
+                          <input
+                            type="number"
+                            value={val}
+                            onChange={(e) => {
+                              const parsed = Number(e.target.value);
+                              if (!Number.isNaN(parsed)) {
+                                setVariables((prev) => ({ ...prev, [v.key]: parsed }));
+                              }
+                            }}
+                            className="w-14 px-1 py-0.5 rounded bg-slate-950 border border-slate-700 text-center font-mono font-bold text-amber-400 outline-none focus:border-cyan-400"
+                          />
                           <button
+                            type="button"
                             onClick={() =>
                               setVariables((prev) => ({ ...prev, [v.key]: (prev[v.key] ?? v.initialValue) + 1 }))
                             }
                             className="p-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300"
+                            title="Aumentar 1"
                           >
                             <Plus className="w-3 h-3" />
                           </button>
@@ -2030,11 +2090,14 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
               </div>
             </div>
 
-            {/* Inventory Toggles */}
+            {/* Inventory Toggles (strictly mutates inventory[], independent of narrative events/hotspots) */}
             <div>
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
-                Itens do Inventário
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
+                Itens da Mochila
               </div>
+              <p className="text-[10px] text-slate-500 mb-2">
+                Altera apenas a posse real na mochila (sem simular eventos de cena ou hotspots).
+              </p>
               <div className="flex flex-wrap gap-1.5">
                 {(project.items || []).length === 0 ? (
                   <p className="text-slate-500 italic">Nenhum item no catálogo.</p>
@@ -2043,6 +2106,7 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
                     const owned = inventory.includes(item.id);
                     return (
                       <button
+                        type="button"
                         key={item.id}
                         onClick={() =>
                           setInventory((prev) =>
@@ -2064,23 +2128,92 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
               </div>
             </div>
 
-            {/* Choice Locks Diagnosis */}
+            {/* Live Conditional Dialogues Status */}
+            {currentScene && (currentScene.dialogues || []).some((d) => d.condition || d.requiredItemId) && (
+              <div>
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
+                  Diálogos Condicionais desta Cena
+                </div>
+                <div className="space-y-1.5">
+                  {currentScene.dialogues
+                    .map((d, dIdx) => ({ d, dIdx }))
+                    .filter(({ d }) => Boolean(d.condition || d.requiredItemId))
+                    .map(({ d, dIdx }) => {
+                      const active = shouldDisplayDialogue(d, variables, inventory);
+                      return (
+                        <div key={d.id} className="p-2 rounded-lg bg-slate-900 border border-slate-800 text-[11px]">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-slate-200 truncate">
+                              #{dIdx + 1} · {d.speaker}
+                            </span>
+                            <span className={active ? 'text-emerald-400 font-semibold' : 'text-slate-500'}>
+                              {active ? 'Exibível' : 'Ignorado pela regra'}
+                            </span>
+                          </div>
+                          <div className="text-[10px] text-slate-400 truncate mt-0.5">{d.text}</div>
+                        </div>
+                      );
+                    })}
+                </div>
+              </div>
+            )}
+
+            {/* Choice Locks & Visibility Diagnosis */}
             {currentScene && currentScene.choices && currentScene.choices.length > 0 && (
               <div>
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
                   Estado das Escolhas desta Cena
                 </div>
                 <div className="space-y-1.5">
-                  {currentScene.choices.map((c) => {
-                    const evalRes = getChoiceLock(c);
+                  {sceneChoicesState.evaluated.map(({ choice, lock, visible }) => (
+                    <div
+                      key={choice.id}
+                      className="p-2 rounded-lg bg-slate-900 border border-slate-800 text-[11px]"
+                    >
+                      <div className="font-medium text-slate-200 truncate">{choice.text}</div>
+                      <div className={lock.isLocked ? (visible ? 'text-amber-400' : 'text-rose-400') : 'text-emerald-400'}>
+                        {!lock.isLocked
+                          ? 'Desbloqueada (Visível)'
+                          : visible
+                          ? `Bloqueada (Exibida desabilitada): ${lock.reason}`
+                          : `Bloqueada (Oculta por padrão): ${lock.reason}`}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* PAC Hotspots Diagnosis & Independent State Reset */}
+            {currentScene && currentScene.hotspots && currentScene.hotspots.length > 0 && (
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                    Hotspots Point &amp; Click
+                  </span>
+                  {triggeredHotspots.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setTriggeredHotspots([])}
+                      className="text-[10px] px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-amber-300"
+                    >
+                      Reativar Hotspots
+                    </button>
+                  )}
+                </div>
+                <div className="space-y-1.5">
+                  {currentScene.hotspots.map((h) => {
+                    const consumed = Boolean(h.consumedOnce && triggeredHotspots.includes(h.id));
+                    const missingItem = Boolean(h.requiredItemId && !inventory.includes(h.requiredItemId));
                     return (
-                      <div
-                        key={c.id}
-                        className="p-2 rounded-lg bg-slate-900 border border-slate-800 text-[11px]"
-                      >
-                        <div className="font-medium text-slate-200 truncate">{c.text}</div>
-                        <div className={evalRes.isLocked ? 'text-rose-400' : 'text-emerald-400'}>
-                          {evalRes.isLocked ? `Bloqueada: ${evalRes.reason}` : 'Desbloqueada'}
+                      <div key={h.id} className="p-2 rounded-lg bg-slate-900 border border-slate-800 text-[11px]">
+                        <div className="font-medium text-slate-200 truncate">{h.title}</div>
+                        <div className={consumed ? 'text-slate-500' : missingItem ? 'text-rose-400' : 'text-emerald-400'}>
+                          {consumed
+                            ? 'Consumido (evento narrativo já disparado)'
+                            : missingItem
+                            ? `Trancado: requer item "${h.requiredItemId}"`
+                            : 'Disponível para interação'}
                         </div>
                       </div>
                     );
@@ -2105,8 +2238,8 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
     const slots = getSaveSlots(project.id);
 
     return (
-      <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-xl w-full p-6 shadow-2xl">
+      <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+        <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-xl w-full max-h-[90dvh] flex flex-col p-5 sm:p-6 shadow-2xl overflow-hidden">
           <div className="flex items-center justify-between pb-4 mb-4 border-b border-slate-800">
             <div className="flex items-center gap-2">
               <FolderOpen className="w-4 h-4 text-amber-400" />
@@ -2194,8 +2327,8 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
     if (viewMode !== 'SETTINGS_MODAL') return null;
 
     return (
-      <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full p-6 shadow-2xl">
+      <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+        <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full max-h-[90dvh] overflow-y-auto p-5 sm:p-6 shadow-2xl">
           <div className="flex items-center justify-between pb-4 mb-4 border-b border-slate-800">
             <div className="flex items-center gap-2">
               <Sliders className="w-4 h-4 text-amber-400" />
@@ -2326,7 +2459,7 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
               onClick={() => setViewMode('TITLE')}
               className="px-4 py-2 text-xs font-semibold text-slate-950 bg-amber-400 hover:bg-amber-300 rounded-lg transition-colors"
             >
-              Salvar & Fechar
+              Salvar &amp; Fechar
             </button>
           </div>
         </div>
@@ -2341,8 +2474,8 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
     const cgScenes = project.scenes.filter((s) => s.isCollectibleCG);
 
     return (
-      <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-2xl w-full p-6 shadow-2xl">
+      <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+        <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-2xl w-full max-h-[90dvh] flex flex-col p-5 sm:p-6 shadow-2xl overflow-hidden">
           <div className="flex items-center justify-between pb-4 mb-4 border-b border-slate-800">
             <div className="flex items-center gap-2">
               <Award className="w-4 h-4 text-amber-400" />
@@ -2385,7 +2518,7 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
           </div>
 
           {galleryTab === 'endings' ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[60vh] overflow-y-auto">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 flex-1 min-h-0 overflow-y-auto pr-1">
               {project.endings.map((ending) => {
                 const isUnlocked = unlockedEndings.includes(ending.id);
                 return (
@@ -2418,7 +2551,7 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
               })}
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[60vh] overflow-y-auto">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 flex-1 min-h-0 overflow-y-auto pr-1">
               {cgScenes.length === 0 ? (
                 <div className="col-span-full text-center text-xs text-slate-500 py-10">
                   Nenhuma cena marcada como CG Colecionável neste projeto.

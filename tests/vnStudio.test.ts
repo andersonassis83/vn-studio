@@ -47,8 +47,14 @@ import {
   validateModularSelectionDependencies,
 } from '../src/utils/modularIo';
 import {
+  applyVariableEffects,
+  evaluateSceneChoices,
   evaluateVariableCondition,
+  findNextDisplayableDialogueIndex,
+  isVariableShownInFooter,
+  isVariableVisibleToPlayer,
   resolveEndingForScene,
+  shouldDisplayDialogue,
 } from '../src/utils/storyUtils';
 import {
   auditProjectPortability,
@@ -700,4 +706,230 @@ test('12. Cross-runtime parity covers all 6 operators, ending resolution, safe H
   assert.equal(audit.portableOfflineHtml, false);
   assert.ok(audit.externalUrls.includes('https://example.com/remote-bg.jpg'));
 });
+
+test('13. Player Runtime rules hide locked choices by default, support showWhenLocked opt-in, enforce variable visibility, and re-evaluate live state', () => {
+  const proj: VNProject = {
+    ...generateProjectTemplate(),
+    variables: [
+      { id: 'v_vis', key: 'coragem', name: 'Coragem', initialValue: 1, visibleToPlayer: true, showInFooter: true },
+      { id: 'v_no_footer', key: 'reputacao', name: 'Reputação', initialValue: 3, visibleToPlayer: true, showInFooter: false },
+      { id: 'v_internal', key: 'segredo_debug', name: 'Segredo Interno', initialValue: 0, visibleToPlayer: false, showInFooter: true },
+    ],
+    items: [
+      { id: 'it_chave', name: 'Chave', description: 'Abre portas', icon: 'Key', category: 'key' },
+    ],
+    scenes: [
+      {
+        id: 'cena_inicial',
+        title: 'Escolha Dinâmica',
+        background: 'mansion',
+        dialogues: [
+          { id: 'd_cond', speaker: 'Narrador', text: 'Fala secreta', condition: { variableKey: 'segredo_debug', operator: '>=', value: 1 } },
+          { id: 'd_vis', speaker: 'Narrador', text: 'Fala normal' },
+        ],
+        choices: [
+          {
+            id: 'c_hidden_cond',
+            text: 'Exige Coragem >= 5 (oculta por padrão)',
+            targetSceneId: 'cena_final',
+            condition: { variableKey: 'coragem', operator: '>=', value: 5 },
+            conditionFailedMessage: 'Falta coragem',
+          },
+          {
+            id: 'c_opt_in_item',
+            text: 'Usar Chave (exibe desabilitada)',
+            targetSceneId: 'cena_final',
+            requiredItemId: 'it_chave',
+            requiredItemFailedMessage: 'Precisa da chave',
+            showWhenLocked: true,
+          },
+          {
+            id: 'c_open',
+            text: 'Seguir em frente',
+            targetSceneId: 'cena_final',
+          },
+        ],
+      },
+      {
+        id: 'cena_final',
+        title: 'Final',
+        background: 'mansion',
+        dialogues: [{ id: 'd_f', speaker: 'Narrador', text: 'Fim' }],
+        choices: [],
+        isEnding: true,
+        endingId: 'final_1',
+      },
+    ],
+  };
+
+  // Variable visibility isolation: internal variable never leaks to player or footer even when showInFooter=true
+  assert.equal(isVariableVisibleToPlayer(proj.variables[0]), true);
+  assert.equal(isVariableShownInFooter(proj.variables[0]), true);
+  assert.equal(isVariableVisibleToPlayer(proj.variables[1]), true);
+  assert.equal(isVariableShownInFooter(proj.variables[1]), false);
+  assert.equal(isVariableVisibleToPlayer(proj.variables[2]), false);
+  assert.equal(isVariableShownInFooter(proj.variables[2]), false);
+
+  // applyVariableEffects excludes internal variables from player-facing visibleChanges
+  const fx = applyVariableEffects(
+    { coragem: 1, reputacao: 3, segredo_debug: 0 },
+    { coragem: 2, segredo_debug: 1 },
+    proj.variables
+  );
+  assert.equal(fx.variables.segredo_debug, 1);
+  assert.equal(fx.visibleChanges.some((txt) => txt.includes('Segredo')), false);
+  assert.equal(fx.visibleChanges.some((txt) => txt.includes('Coragem')), true);
+
+  // Conditional dialogue responds immediately to state mutation without needing scene reload
+  assert.equal(findNextDisplayableDialogueIndex(proj.scenes[0], 0, { segredo_debug: 0 }, []), 1);
+  assert.equal(shouldDisplayDialogue(proj.scenes[0].dialogues[0], { segredo_debug: 1 }, []), true);
+  assert.equal(findNextDisplayableDialogueIndex(proj.scenes[0], 0, { segredo_debug: 1 }, []), 0);
+
+  // Default state: c_hidden_cond is hidden, c_opt_in_item is shown locked, c_open is unlocked
+  const eval1 = evaluateSceneChoices(proj.scenes[0].choices, { coragem: 1 }, [], proj.items);
+  assert.equal(eval1.allLocked, false);
+  assert.deepEqual(eval1.visibleChoices.map((e) => e.choice.id), ['c_opt_in_item', 'c_open']);
+  assert.equal(eval1.visibleChoices[0].lock.isLocked, true);
+  assert.equal(eval1.visibleChoices[0].lock.reason, 'Precisa da chave');
+
+  // Dynamic re-evaluation after acquiring item & raising variable
+  const eval2 = evaluateSceneChoices(proj.scenes[0].choices, { coragem: 5 }, ['it_chave'], proj.items);
+  assert.deepEqual(eval2.visibleChoices.map((e) => e.choice.id), ['c_hidden_cond', 'c_opt_in_item', 'c_open']);
+  assert.equal(eval2.visibleChoices.every((e) => !e.lock.isLocked), true);
+
+  // All-locked scene with zero visible choices still reports allLocked === true
+  const onlyHiddenLocked = [proj.scenes[0].choices[0]];
+  const evalEmpty = evaluateSceneChoices(onlyHiddenLocked, { coragem: 0 }, [], proj.items);
+  assert.equal(evalEmpty.visibleChoices.length, 0);
+  assert.equal(evalEmpty.allLocked, true);
+});
+
+test('14. Story SDK schema, capabilities, and Project Validator stay aligned with showWhenLocked and runtime refinements', () => {
+  const sdkFiles = buildStorySdkFiles();
+  const schema = JSON.parse(sdkFiles['project.schema.json']);
+  assert.ok(schema.$defs?.VNChoice?.properties?.showWhenLocked, 'Schema deve incluir VNChoice.showWhenLocked');
+
+  const caps = generateCapabilitiesManifest() as Record<string, unknown>;
+  const features = caps.supportedFeatures as Record<string, unknown>;
+  assert.equal(features.defaultHiddenLockedChoices, true);
+  assert.equal(features.perChoiceShowWhenLockedOptIn, true);
+  const sem = caps.runtimeSemantics as Record<string, unknown>;
+  assert.ok(sem.dialogueLayoutModes, 'capabilities.json runtimeSemantics deve documentar dialogueLayoutModes');
+  assert.ok(sem.lockedChoicesBehavior, 'capabilities.json runtimeSemantics deve documentar lockedChoicesBehavior');
+  assert.ok(sem.variableVisibilityIsolation, 'capabilities.json runtimeSemantics deve documentar variableVisibilityIsolation');
+
+  // Valid project with showWhenLocked=true passes Draft 2020-12 and strict validator
+  const projOk = generateProjectTemplate();
+  projOk.scenes[0].choices[0].showWhenLocked = true;
+  assert.equal(validateAgainstJsonSchema2020_12(projOk).length, 0);
+  const reportOk = validateProjectStrict(projOk, { assetLibrary: createDefaultAssetLibrary() });
+  assert.equal(reportOk.summary.errors, 0);
+
+  // Invalid non-boolean showWhenLocked fails Draft 2020-12 validation
+  const projBad = JSON.parse(JSON.stringify(projOk));
+  projBad.scenes[0].choices[0].showWhenLocked = 'sim';
+  assert.ok(validateAgainstJsonSchema2020_12(projBad).length > 0);
+
+  // Custom lock message on hidden-by-default choice surfaces helpful info diagnostic
+  const projMsgHidden = JSON.parse(JSON.stringify(generateProjectTemplate())) as VNProject;
+  projMsgHidden.scenes[0].choices[0].condition = { variableKey: 'coragem', operator: '>=', value: 2 };
+  projMsgHidden.scenes[0].choices[0].conditionFailedMessage = 'Aviso só aparece se showWhenLocked=true';
+  const infoReport = validateProjectStrict(projMsgHidden, { assetLibrary: createDefaultAssetLibrary() });
+  assert.equal(infoReport.summary.errors, 0);
+  assert.ok(infoReport.issues.some((i) => i.code === 'LOCK_MESSAGE_ON_HIDDEN_CHOICE' && i.severity === 'info'));
+});
+
+test('15. Exported standalone HTML runtime enforces bottom ADV dock, NVL inline choices, showWhenLocked, variable isolation, global backpack crafting, and responsive layout', async () => {
+  const proj = generateProjectTemplate();
+  proj.variables.push({
+    id: 'v_secret',
+    key: 'secret_flag',
+    name: 'Flag Debug Interna',
+    initialValue: 0,
+    visibleToPlayer: false,
+    showInFooter: true,
+  });
+  proj.items = [
+    { id: 'it_a', name: 'Pilha', description: 'Pilha', icon: 'Zap', category: 'tool' },
+    { id: 'it_b', name: 'Lanterna', description: 'Lanterna', icon: 'Flashlight', category: 'tool' },
+    { id: 'it_c', name: 'Lanterna Acesa', description: 'Acesa', icon: 'Sparkles', category: 'tool', usable: true },
+  ];
+  proj.itemRecipes = [
+    { id: 'rec_1', itemAId: 'it_a', itemBId: 'it_b', resultItemId: 'it_c', consumeIngredients: true },
+  ];
+  proj.scenes[0].choices[0].showWhenLocked = false;
+
+  const html = generateStandaloneGameHtml(proj, 'generic', {
+    assetLibrary: createDefaultAssetLibrary(),
+  });
+
+  // 1. Bottom-docked ADV vs scrollable NVL with inline choices
+  assert.ok(html.includes('id="adv-bottom-dock"'));
+  assert.ok(html.includes('id="pac-observation-box"'));
+  assert.ok(html.includes('nvl-choices-container'));
+  assert.equal(html.includes('#choices-container {\n      position: absolute;\n      inset: 0;'), false);
+
+  // 2. Hidden-by-default locked choices + showWhenLocked opt-in + all-locked rollback fallback
+  assert.ok(html.includes('ch.showWhenLocked === true'));
+  assert.ok(html.includes('Nenhuma escolha disponível neste estado'));
+
+  // 3. Strict visibleToPlayer / showInFooter isolation across footer, attributes modal, ending summary, and toasts
+  assert.ok(html.includes('function isVarVisibleToPlayer(v)'));
+  assert.ok(html.includes('function isVarShownInFooter(v)'));
+  assert.ok(html.includes('function getVisibleVarChangeLabels(effects)'));
+  assert.ok(html.includes('ending-attributes-summary'));
+
+  // 4. Global inventory & touch/click crafting + dynamic re-evaluation hooks
+  assert.ok(html.includes('function refreshInteractiveViews()'));
+  assert.ok(html.includes('function startCombineFromInspect()'));
+  assert.ok(html.includes('id="backpack-combine-banner"'));
+  assert.ok(html.includes('id="btn-combine-item"'));
+
+  // 5. Responsive 100dvh viewport & localized modal scrolling
+  assert.ok(html.includes('100dvh'));
+  assert.ok(html.includes('@media (max-width: 640px)'));
+  assert.ok(html.includes('modal-scroll-body'));
+
+  // 6. Verify exported HTML inline <script> has valid JS syntax and exact variable/choice parity when evaluated
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>\s*<\/body>/);
+  assert.ok(scriptMatch && scriptMatch[1], 'HTML exportado deve conter bloco <script> válido');
+  const scriptCode = scriptMatch[1];
+  // Syntax validation via Function constructor (catches any JS syntax errors in template literal)
+  assert.doesNotThrow(() => new Function(scriptCode));
+
+  // Execute pure helper slice inside node:vm to verify exported runtime parity directly
+  const vm = await import('node:vm');
+  const sandbox: Record<string, unknown> = {};
+  const initSliceEnd = scriptCode.indexOf('function updateRollbackButton()');
+  assert.ok(initSliceEnd > 0);
+  vm.runInNewContext(scriptCode.slice(0, initSliceEnd), sandbox);
+  const runEval = vm.runInNewContext(
+    `variables = { coragem: 1, secret_flag: 0 };
+     inventory = [];
+     ({
+       visOk: isVarVisibleToPlayer(PROJECT.variables[0]),
+       visSecret: isVarVisibleToPlayer(PROJECT.variables[1]),
+       footerOk: isVarShownInFooter(PROJECT.variables[0]),
+       footerSecret: isVarShownInFooter(PROJECT.variables[1]),
+       toastLabels: getVisibleVarChangeLabels({ coragem: 2, secret_flag: 5 }),
+       lockCheck: evalChoiceLock({ id: 'c', text: 'T', targetSceneId: 's', requiredItemId: 'it_a', requiredItemFailedMessage: 'Falta Pilha' })
+     })`,
+    sandbox
+  ) as {
+    visOk: boolean;
+    visSecret: boolean;
+    footerOk: boolean;
+    footerSecret: boolean;
+    toastLabels: string[];
+    lockCheck: { isLocked: boolean; reason: string };
+  };
+  assert.equal(runEval.visOk, true);
+  assert.equal(runEval.visSecret, false);
+  assert.equal(runEval.footerOk, true);
+  assert.equal(runEval.footerSecret, false);
+  assert.deepEqual(Array.from(runEval.toastLabels), ['+2 Coragem']);
+  assert.equal(runEval.lockCheck.isLocked, true);
+  assert.equal(runEval.lockCheck.reason, 'Falta Pilha');
+});
+
 

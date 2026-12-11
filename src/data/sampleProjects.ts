@@ -356,6 +356,7 @@ export const SAMPLE_PROJECT_VESPER: VNProject = {
           targetSceneId: 'confronto_final',
           requiredItemId: 'item_diario_decifrado',
           requiredItemFailedMessage: 'Requer fundir a Lupa + Fragmento de Diário no inventário',
+          showWhenLocked: true,
           variableEffects: { deducao: 4, percepcao: 2 },
           previewEffectText: 'Item [Diário Decifrado] · +4 Dedução',
         },
