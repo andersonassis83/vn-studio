@@ -28,6 +28,7 @@ export interface StorySdkFiles {
   'examples/conditional-branching.example.json': string;
   'examples/conditional-endings.example.json': string;
   'examples/nvl-literary-mode.example.json': string;
+  'examples/expanded-mechanics.example.json': string;
 }
 
 /**
@@ -112,6 +113,82 @@ export function generateProjectJsonSchema(): Record<string, unknown> {
         type: 'string',
         enum: ['key', 'clue', 'consumable', 'collectible', 'document', 'tool'],
       },
+      VNItemLifecycle: {
+        type: 'string',
+        enum: ['permanent', 'disposable'],
+      },
+      VNLightingPreset: {
+        type: 'string',
+        enum: ['none', 'warm', 'cold', 'dark', 'sunset', 'emerald', 'crimson', 'noir'],
+      },
+      VNDialogueRole: {
+        type: 'string',
+        enum: ['standard', 'intro', 'confrontation', 'conditional', 'ambient'],
+      },
+      VNFxLayerOp: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['layerId', 'action'],
+        properties: {
+          layerId: { type: 'string', minLength: 1 },
+          action: { type: 'string', enum: ['show', 'hide', 'toggle', 'set_opacity'] },
+          opacity: { type: 'number', minimum: 0, maximum: 1 },
+        },
+      },
+      VNFxDirective: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          weatherEffect: { $ref: '#/$defs/VNWeatherEffect' },
+          lighting: { $ref: '#/$defs/VNLightingPreset' },
+          lightingColor: { type: 'string' },
+          lightingOpacity: { type: 'number', minimum: 0, maximum: 1 },
+          layerOps: {
+            type: 'array',
+            items: { $ref: '#/$defs/VNFxLayerOp' },
+          },
+          persistence: { type: 'string', enum: ['scene', 'global', 'dialogue'] },
+          durationMs: { type: 'number', minimum: 0 },
+          resetFx: { type: 'boolean' },
+        },
+      },
+      VNConditionalTarget: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['id', 'targetSceneId'],
+        properties: {
+          id: { type: 'string', minLength: 1 },
+          label: { type: 'string' },
+          targetSceneId: { type: 'string', minLength: 1 },
+          condition: { $ref: '#/$defs/VNVariableCondition' },
+          conditions: {
+            type: 'array',
+            items: { $ref: '#/$defs/VNVariableCondition' },
+          },
+          conditionLogic: { type: 'string', enum: ['all', 'any'] },
+          requiredItemId: { type: 'string' },
+          requiredItemIds: {
+            type: 'array',
+            items: { type: 'string' },
+          },
+          requiredHotspotIds: {
+            type: 'array',
+            items: { type: 'string' },
+          },
+        },
+      },
+      VNPacSceneStates: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          introMessage: { type: 'string' },
+          pendingHint: { type: 'string' },
+          confrontationText: { type: 'string' },
+          completedMessage: { type: 'string' },
+          repeatIntroOnRevisit: { type: 'boolean' },
+          hideGenericPrompts: { type: 'boolean' },
+        },
+      },
       VNExpression: {
         type: 'string',
         enum: ['neutral', 'happy', 'serious', 'shocked', 'sad', 'blush'],
@@ -182,6 +259,10 @@ export function generateProjectJsonSchema(): Record<string, unknown> {
           icon: { type: 'string' },
           imageUrl: { type: 'string' },
           category: { $ref: '#/$defs/VNItemCategory' },
+          lifecycle: {
+            $ref: '#/$defs/VNItemLifecycle',
+            description: 'Define se o item é permanente ou descartável (quando omitido, deriva de consumeOnUse/category).',
+          },
           quantity: {
             type: 'number',
             description: 'Metadado reservado de schema; o runtime atual rastreia IDs únicos de inventário sem empilhamento de cargas.',
@@ -206,6 +287,8 @@ export function generateProjectJsonSchema(): Record<string, unknown> {
           resultItemId: { type: 'string', minLength: 1, description: 'Referência a `VNInventoryItem.id`.' },
           message: { type: 'string' },
           consumeIngredients: { type: 'boolean' },
+          consumeItemA: { type: 'boolean', description: 'Sobrescreve consumeIngredients para o ingrediente A.' },
+          consumeItemB: { type: 'boolean', description: 'Sobrescreve consumeIngredients para o ingrediente B.' },
           sfx: { type: 'string' },
         },
       },
@@ -238,12 +321,22 @@ export function generateProjectJsonSchema(): Record<string, unknown> {
             items: { type: 'string', description: 'Referência a `VNInventoryItem.id`.' },
           },
           requiredItemId: { type: 'string', description: 'Referência a `VNInventoryItem.id`.' },
+          requiredItemIds: {
+            type: 'array',
+            items: { type: 'string', description: 'Referência a `VNInventoryItem.id`.' },
+          },
+          requiredHotspotIds: {
+            type: 'array',
+            items: { type: 'string', description: 'Referência a `VNHotspot.id` já acionado.' },
+          },
+          consumeRequiredItem: { type: 'boolean' },
           requiredItemFailedMessage: { type: 'string' },
           showWhenLocked: {
             type: 'boolean',
             default: false,
             description: 'Se true, exibe a escolha desabilitada com aviso quando bloqueada; por padrão (false/omitido), escolhas indisponíveis são ocultadas do jogador.',
           },
+          fxEffects: { $ref: '#/$defs/VNFxDirective' },
         },
       },
       VNCharacterOnStage: {
@@ -320,12 +413,32 @@ export function generateProjectJsonSchema(): Record<string, unknown> {
           backgroundOverride: { type: 'string' },
           bgmOverride: { type: 'string' },
           condition: { $ref: '#/$defs/VNVariableCondition' },
+          conditions: {
+            type: 'array',
+            items: { $ref: '#/$defs/VNVariableCondition' },
+          },
+          conditionLogic: { type: 'string', enum: ['all', 'any'] },
           requiredItemId: { type: 'string', description: 'Referência a `VNInventoryItem.id`.' },
+          requiredItemIds: {
+            type: 'array',
+            items: { type: 'string' },
+          },
+          requiredHotspotIds: {
+            type: 'array',
+            items: { type: 'string' },
+          },
           variableEffects: {
             type: 'object',
             additionalProperties: { type: 'number' },
           },
           itemRewardId: { type: 'string', description: 'Referência a `VNInventoryItem.id`.' },
+          itemRemovals: {
+            type: 'array',
+            items: { type: 'string' },
+          },
+          role: { $ref: '#/$defs/VNDialogueRole' },
+          once: { type: 'boolean', description: 'Quando true, exibe esta fala apenas uma vez por partida.' },
+          fxEffects: { $ref: '#/$defs/VNFxDirective' },
         },
       },
       VNHotspot: {
@@ -345,15 +458,42 @@ export function generateProjectJsonSchema(): Record<string, unknown> {
           },
           customDialogueText: { type: 'string' },
           speaker: { type: 'string' },
-          targetSceneId: { type: 'string', description: 'Referência a `VNScene.id` (opcional em `custom_trigger`, obrigatório para sair da cena).' },
+          targetSceneId: { type: 'string', description: 'Referência a `VNScene.id` (fallback padrão quando nenhum conditionalTarget coincidir).' },
+          conditionalTargets: {
+            type: 'array',
+            items: { $ref: '#/$defs/VNConditionalTarget' },
+            description: 'Destinos condicionais avaliados em ordem de prioridade para revisitação dinâmica sem duplicar hotspots.',
+          },
           itemRewardId: { type: 'string', description: 'Referência a `VNInventoryItem.id`.' },
+          itemRemovals: {
+            type: 'array',
+            items: { type: 'string' },
+          },
+          consumeRequiredItem: { type: 'boolean' },
           consumedOnce: { type: 'boolean' },
           variableEffects: {
             type: 'object',
             additionalProperties: { type: 'number' },
           },
+          condition: { $ref: '#/$defs/VNVariableCondition' },
+          conditions: {
+            type: 'array',
+            items: { $ref: '#/$defs/VNVariableCondition' },
+          },
+          conditionLogic: { type: 'string', enum: ['all', 'any'] },
+          conditionFailedMessage: { type: 'string' },
           requiredItemId: { type: 'string', description: 'Referência a `VNInventoryItem.id`.' },
+          requiredItemIds: {
+            type: 'array',
+            items: { type: 'string' },
+          },
+          requiredHotspotIds: {
+            type: 'array',
+            items: { type: 'string' },
+          },
           requiredItemFailedMessage: { type: 'string' },
+          showWhenLocked: { type: 'boolean', default: false },
+          fxEffects: { $ref: '#/$defs/VNFxDirective' },
           sfx: { type: 'string' },
           hintIcon: { type: 'string' },
         },
@@ -374,6 +514,10 @@ export function generateProjectJsonSchema(): Record<string, unknown> {
           backgroundType: { type: 'string', enum: ['image', 'video', 'gif'] },
           bgmTheme: { type: 'string' },
           weatherEffect: { $ref: '#/$defs/VNWeatherEffect' },
+          lighting: { $ref: '#/$defs/VNLightingPreset' },
+          lightingColor: { type: 'string' },
+          lightingOpacity: { type: 'number', minimum: 0, maximum: 1 },
+          pacStates: { $ref: '#/$defs/VNPacSceneStates' },
           charactersOnStage: {
             type: 'array',
             items: { $ref: '#/$defs/VNCharacterOnStage' },
@@ -478,6 +622,10 @@ export function generateProjectJsonSchema(): Record<string, unknown> {
             type: 'boolean',
             description: 'Exibe a barra inferior de atributos e inventário no runtime (padrão: true). Quando false, bloqueia ações in-game de uso e fusão de itens.',
           },
+          autosaveEnabled: {
+            type: 'boolean',
+            description: 'Ativa o salvamento automático independente no slot 0 durante transições, interações, uso e fusão de itens (padrão: true).',
+          },
         },
       },
     },
@@ -498,6 +646,10 @@ export function generateCapabilitiesManifest(): Record<string, unknown> {
     supportedUiStyles: ['glass', 'classic', 'cyber', 'minimal'],
     supportedTransitions: ['none', 'fade', 'dissolve', 'slide-left', 'slide-right', 'zoom'],
     supportedWeatherEffects: ['none', 'rain', 'snow', 'fog', 'embers', 'vignette'],
+    supportedLightingPresets: ['none', 'warm', 'cold', 'dark', 'sunset', 'emerald', 'crimson', 'noir'],
+    supportedFxPersistenceModes: ['scene', 'global', 'dialogue'],
+    supportedDialogueRoles: ['standard', 'intro', 'confrontation', 'conditional', 'ambient'],
+    supportedItemLifecycles: ['permanent', 'disposable'],
     supportedStagePositions: ['far-left', 'left', 'center', 'right', 'far-right'],
     supportedExpressions: ['neutral', 'happy', 'serious', 'shocked', 'sad', 'blush'],
     supportedCameraEffects: ['none', 'shake', 'zoom', 'flash'],
@@ -538,11 +690,20 @@ export function generateCapabilitiesManifest(): Record<string, unknown> {
     supportedFeatures: {
       variableInterpolation: true,
       conditionalDialogues: true,
+      oneShotDialogues: true,
       multiConditionChoices: true,
+      compoundConditionalHotspots: true,
+      dynamicSceneRevisitation: true,
       defaultHiddenLockedChoices: true,
+      defaultHiddenLockedHotspots: true,
       perChoiceShowWhenLockedOptIn: true,
       inventoryAndCrafting: true,
+      itemLifecyclesPermanentDisposable: true,
+      selectiveCraftingConsumption: true,
+      spoilerFreeInventoryFilters: true,
       pointAndClickHotspots: true,
+      pacSceneStates: true,
+      dynamicFxDirectives: true,
       collectibleCgsGallery: true,
       endingsGallery: true,
       rollbackHistory: true,
@@ -577,6 +738,21 @@ export function generateCapabilitiesManifest(): Record<string, unknown> {
       },
       customTriggerBehavior: 'Applies variableEffects, itemRewardId, optional customDialogueText, and transitions if targetSceneId is set',
       endingResolutionOrder: ['explicit scene.endingId', 'first ending with satisfied requiredConditions', 'first ending fallback'],
+      saveSystem: {
+        manualSlots: 6,
+        independentAutosaveSlot: 0,
+        autosaveConfigurableSetting: 'settings.autosaveEnabled',
+        projectIsolatedStorageKey: 'vn_studio_saves_<projectId>',
+        legacyMigration: true,
+        spoilerFreeMetadata: ['slotNumber', 'sceneTitle', 'date', 'time', 'playTimeSeconds', 'thumbnail'],
+        confirmOverwriteAndDelete: true,
+      },
+      visualAppreciationMode: {
+        hidesHudDialogueChoicesHotspots: true,
+        keepsBackgroundAndCharactersVisible: true,
+        restoreShortcuts: ['KeyH', 'Escape', 'click-overlay'],
+        blocksAccidentalAdvanceAndAutoplay: true,
+      },
     },
     exportPortability: {
       safeInlineScriptSerialization: true,
@@ -708,6 +884,7 @@ export function generateProjectTemplate(): VNProject {
       bgmVolume: 0.45,
       sfxVolume: 0.55,
       showInventoryFooter: true,
+      autosaveEnabled: true,
     },
   };
 }
@@ -758,27 +935,37 @@ Esta referência descreve exclusivamente as mecânicas implementadas no runtime 
   - Remove \`itemRemovals[]\` (ex.: consumo de chave);
   - Transiciona para \`targetSceneId\`.
 
-## 5. Exploração Point & Click (\`VNHotspot\`)
+## 5. Exploração Point & Click, Revisitação & Estados (\`VNHotspot\` + \`pacStates\`)
 - Coordenadas normalizadas \`x\` e \`y\` de \`0\` a \`100\` (% do palco).
 - \`actionType\`: \`collect_item\`, \`change_scene\`, \`inspect_dialogue\`, \`modify_variables\`, \`custom_trigger\`.
-  - \`custom_trigger\`: aplica \`variableEffects\` e \`itemRewardId\`, exibe \`customDialogueText\` (se informado) e transiciona para \`targetSceneId\` caso esteja preenchido.
-- \`consumedOnce: true\` evita reativação após o primeiro clique.
-- \`requiredItemId\` bloqueia a interação até o jogador obter o item no inventário.
+- **Condições Compostas**: hotspots (assim como falas e escolhas) suportam \`condition\`, \`conditions[]\`, \`requiredItemId\`, \`requiredItemIds[]\` e \`requiredHotspotIds[]\` com \`conditionLogic: "all" | "any"\`. Por padrão ficam ocultos quando bloqueados; defina \`showWhenLocked: true\` para exibi-los desabilitados com aviso.
+- **Revisitação Dinâmica**: use \`conditionalTargets[]\` (avaliados por prioridade determinística) no mesmo hotspot de navegação para conduzir a diferentes estados/cenas conforme eventos, variáveis e inventário, sem duplicar pontos na tela.
+- **Consumo Seletivo**: \`consumeRequiredItem: true\` e \`itemRemovals[]\` removem itens descartáveis após cumprir sua função em escolhas, falas ou hotspots.
+- **Estados de Cenas PAC (\`pacStates\`)**: configure \`introMessage\`, \`pendingHint\`, \`confrontationText\`, \`completedMessage\`, \`repeatIntroOnRevisit\` e \`hideGenericPrompts\`. Diálogos podem definir \`role\` (\`standard|intro|confrontation|conditional|ambient\`) e \`once: true\` para evitar repetição involuntária.
 
-## 6. Inventário, Crafting & Rodapé Global (\`VNInventoryItem\` + \`VNItemRecipe\`)
+## 6. Inventário, Ciclo de Vida & Crafting Seletivo (\`VNInventoryItem\` + \`VNItemRecipe\`)
 - Quando \`settings.showInventoryFooter !== false\`, a mochila e os atributos fixados permanecem acessíveis globalmente em qualquer modo ou cena (ADV, NVL, PAC, escolhas ou inspeções).
-- Itens com \`usable: true\` podem ser inspecionados e acionados aplicando \`variableEffectsOnUse\` e \`consumeOnUse\`.
-- Receitas em \`itemRecipes[]\` permitem combinar \`itemAId\` e \`itemBId\` (em qualquer ordem) por arrastar-e-soltar ou pelo fluxo por clique/toque (**Combinar com...**) na mochila.
+- **Ciclo de Vida**: \`lifecycle: "permanent" | "disposable"\`. Itens descartáveis desaparecem após uso (\`consumeOnUse\` ou \`lifecycle === "disposable"\`).
+- **Crafting Seletivo**: em \`itemRecipes[]\`, \`consumeItemA\` e \`consumeItemB\` controlam individualmente o consumo de cada ingrediente (preservando ferramentas permanentes e removendo materiais descartáveis), mantendo compatibilidade com \`consumeIngredients\`. Combinações funcionam em qualquer ordem (\`A+B\` ou \`B+A\`).
+- **Organização sem Spoilers**: a mochila possui filtros por categoria e badges neutros (\`Permanente\`, \`Descartável\`, \`Usável\`, \`Combinável\`) sem revelar antecipadamente pares de receita.
 - **Dependência de \`settings.showInventoryFooter\`**: quando definido como \`false\`, o rodapé de atributos e mochila é ocultado e o jogador **não** consegue usar itens nem executar fusões in-game (respeitado tanto pelo Player quanto pelo HTML exportado e Simulador Headless).
+- **Sistema de Salvamentos & Autosave**: o Player Runtime (preview e HTML exportado) disponibiliza **6 slots manuais independentes (01–06)** mais **1 slot de autosave independente (00)** controlado por \`settings.autosaveEnabled\` (padrão: \`true\`). Os metadados exibem apenas slot, título da cena, data, horário, tempo de gameplay e miniatura (sem variáveis internas ou spoilers), com isolamento por \`projectId\`, migração automática de saves legados e confirmações antes de sobrescrever ou excluir.
+- **Modo de Apreciação Visual**: tecla \`H\` ou botão de ocultar esconde HUD, caixa de diálogo, escolhas e hotspots mantendo cenário e personagens visíveis; clicar na tela ou pressionar \`H\`/\`Esc\` restaura a interface sem avançar diálogos ou ativar autoplay.
 
-## 7. Finais Condicionais (\`VNEnding\`)
+## 7. FX Dinâmicos (\`fxEffects\`)
+- Diálogos, escolhas e hotspots aceitam \`fxEffects\` para alterar clima (\`weatherEffect\`), iluminação (\`lighting\`, \`lightingColor\`, \`lightingOpacity\`) e camadas customizadas (\`layerOps[]\`: \`show|hide|toggle|set_opacity\`) sem duplicar cenas.
+- \`persistence\`: \`"dialogue"\` (reverte na próxima fala), \`"scene"\` (limpa ao trocar de cena, padrão) ou \`"global"\` (persiste entre cenas).
+- \`durationMs\`: duração temporária opcional em milissegundos antes de reverter ao estado base da cena.
+- \`resetFx: true\`: restaura imediatamente os efeitos para o padrão da cena.
+
+## 8. Finais Condicionais (\`VNEnding\`)
 - Tipos suportados: \`good\`, \`bad\`, \`true\`, \`neutral\`, \`secret\`.
 - Ordem de resolução determinística (\`resolveEndingForScene\`):
   1. Se a cena informa \`endingId\` válido, abre diretamente esse final.
   2. Caso contrário, seleciona o primeiro final em \`endings[]\` que possua \`requiredConditions\` com todas as condições satisfeitas.
   3. Se nenhum atender, utiliza \`endings[0]\` como fallback seguro.
 
-## 8. Limites Explícitos da Engine
+## 9. Limites Explícitos da Engine
 - **Eventos aleatórios** e **temporizadores de escolha** não fazem parte do runtime determinístico atual (\`capabilities.json\` informa \`false\`). Toda ramificação deve usar condições explícitas em variáveis ou itens.
 - \`VNVariable.min\` / \`max\` são visuais (UI-only) e \`VNInventoryItem.quantity\` é reservado sem contagem múltipla no inventário.
 - URLs externas (\`http://\`, \`https://\`) exigem rede no player final; prefira mídias locais para builds 100% offline.
@@ -830,7 +1017,8 @@ function buildMechanicExamples(): Record<
   | 'inventory-crafting'
   | 'conditional-branching'
   | 'conditional-endings'
-  | 'nvl-literary-mode',
+  | 'nvl-literary-mode'
+  | 'expanded-mechanics',
   VNProject
 > {
   const base = generateProjectTemplate();
@@ -1362,6 +1550,180 @@ function buildMechanicExamples(): Record<
     ],
   };
 
+  // 7. Expanded Mechanics Example (Conditional Hotspots, Revisitation, Selective Crafting, PAC States, Dynamic FX)
+  const expandedMechanics: VNProject = {
+    ...base,
+    id: 'ex_expanded_mechanics',
+    title: 'Exemplo: Mecânicas Expandidas (Hotspots, Crafting, PAC, FX)',
+    description: 'Demonstra condições compostas ALL/ANY, revisitação dinâmica, ciclo de vida, crafting seletivo, estados PAC e FX dinâmicos.',
+    initialSceneId: 'cena_salao',
+    variables: [
+      {
+        id: 'var_alerta',
+        key: 'alerta',
+        name: 'Nível de Alerta',
+        initialValue: 0,
+        min: 0,
+        max: 5,
+        visibleToPlayer: true,
+        showInFooter: true,
+        category: 'stat',
+      },
+    ],
+    items: [
+      {
+        id: 'item_gazua',
+        name: 'Gazua de Aço',
+        description: 'Ferramenta permanente que não quebra ao combinar.',
+        icon: 'Wrench',
+        category: 'tool',
+        lifecycle: 'permanent',
+      },
+      {
+        id: 'item_oleo',
+        name: 'Frasco de Óleo',
+        description: 'Material descartável usado para lubrificar fechaduras.',
+        icon: 'Droplet',
+        category: 'consumable',
+        lifecycle: 'disposable',
+        usable: true,
+        consumeOnUse: true,
+        variableEffectsOnUse: { alerta: -1 },
+      },
+      {
+        id: 'item_chave_mestra',
+        name: 'Chave Lubrificada',
+        description: 'Destranca o portão secreto silenciosamente.',
+        icon: 'Key',
+        category: 'key',
+        lifecycle: 'disposable',
+      },
+    ],
+    itemRecipes: [
+      {
+        id: 'rec_gazua_oleo',
+        itemAId: 'item_gazua',
+        itemBId: 'item_oleo',
+        resultItemId: 'item_chave_mestra',
+        consumeItemA: false,
+        consumeItemB: true,
+        consumeIngredients: false,
+        message: 'A gazua (permanente) foi lubrificada com o óleo (consumido)!',
+      },
+    ],
+    scenes: [
+      {
+        id: 'cena_salao',
+        title: 'Salão Central (PAC)',
+        mode: 'point_and_click',
+        background: ASSET_MANSION,
+        bgmTheme: 'theme_mystery',
+        lighting: 'warm',
+        pacStates: {
+          introMessage: 'O salão aguarda em silêncio. Procure a bancada e o portão.',
+          pendingHint: 'Ainda há pontos para investigar neste salão.',
+          completedMessage: 'Todas as pistas do salão foram recolhidas.',
+          repeatIntroOnRevisit: false,
+          hideGenericPrompts: true,
+        },
+        hotspots: [
+          {
+            id: 'hs_bancada',
+            title: 'Pegar Kit da Bancada',
+            x: 32,
+            y: 62,
+            radius: 36,
+            actionType: 'collect_item',
+            itemRewardId: 'item_gazua',
+            consumedOnce: true,
+            variableEffects: { alerta: 1 },
+            fxEffects: {
+              lighting: 'cold',
+              weatherEffect: 'fog',
+              persistence: 'scene',
+            },
+          },
+          {
+            id: 'hs_portao',
+            title: 'Portão Lateral',
+            x: 74,
+            y: 48,
+            radius: 38,
+            actionType: 'change_scene',
+            targetSceneId: 'cena_galeria_normal',
+            conditionLogic: 'any',
+            conditions: [{ variableKey: 'alerta', operator: '>=', value: 1 }],
+            requiredHotspotIds: ['hs_bancada'],
+            showWhenLocked: true,
+            conditionFailedMessage: 'Investigue a bancada antes de abrir o portão.',
+            conditionalTargets: [
+              {
+                id: 'ct_chave',
+                label: 'Se possuir Chave Lubrificada',
+                targetSceneId: 'cena_galeria_secreta',
+                requiredItemId: 'item_chave_mestra',
+              },
+            ],
+          },
+        ],
+        dialogues: [
+          {
+            id: 'd_exp_intro',
+            speaker: 'Arthur',
+            text: 'Melhor agir com cautela neste salão.',
+            role: 'intro',
+            once: true,
+            fxEffects: {
+              lighting: 'dark',
+              persistence: 'dialogue',
+            },
+          },
+        ],
+        choices: [],
+      },
+      {
+        id: 'cena_galeria_normal',
+        title: 'Galeria Iluminada',
+        mode: 'novel',
+        background: ASSET_CAFE,
+        lighting: 'sunset',
+        dialogues: [
+          { id: 'd_gn_1', speaker: 'Arthur', text: 'Acessei a galeria pela rota principal.' },
+        ],
+        choices: [],
+        isEnding: true,
+        endingId: 'end_exp_normal',
+      },
+      {
+        id: 'cena_galeria_secreta',
+        title: 'Galeria Secreta',
+        mode: 'novel',
+        background: ASSET_MANSION,
+        lighting: 'emerald',
+        dialogues: [
+          { id: 'd_gs_1', speaker: 'Arthur', text: 'A chave lubrificada abriu a passagem secreta!' },
+        ],
+        choices: [],
+        isEnding: true,
+        endingId: 'end_exp_secreta',
+      },
+    ],
+    endings: [
+      {
+        id: 'end_exp_normal',
+        title: 'Acesso Principal',
+        type: 'neutral',
+        description: 'Você passou pelo portão sem a chave especial.',
+      },
+      {
+        id: 'end_exp_secreta',
+        title: 'Passagem Silenciosa',
+        type: 'secret',
+        description: 'Você combinou itens preservando a ferramenta permanente.',
+      },
+    ],
+  };
+
   return {
     'complete-project': SAMPLE_PROJECT_VESPER,
     'investigation-pac': investigationPac,
@@ -1370,6 +1732,7 @@ function buildMechanicExamples(): Record<
     'conditional-branching': conditionalBranching,
     'conditional-endings': conditionalEndings,
     'nvl-literary-mode': nvlLiteraryMode,
+    'expanded-mechanics': expandedMechanics,
   };
 }
 
@@ -1391,6 +1754,7 @@ export function buildStorySdkFiles(): StorySdkFiles {
     'examples/conditional-branching.example.json': JSON.stringify(examples['conditional-branching'], null, 2),
     'examples/conditional-endings.example.json': JSON.stringify(examples['conditional-endings'], null, 2),
     'examples/nvl-literary-mode.example.json': JSON.stringify(examples['nvl-literary-mode'], null, 2),
+    'examples/expanded-mechanics.example.json': JSON.stringify(examples['expanded-mechanics'], null, 2),
   };
 }
 

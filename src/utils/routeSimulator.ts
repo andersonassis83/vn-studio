@@ -112,6 +112,8 @@ interface SimState {
   variables: Record<string, number>;
   inventory: string[];
   triggeredHotspots: string[];
+  completedDialogueIds: string[];
+  visitedSceneIds: string[];
   depth: number;
   pathSceneIds: string[];
   trace: RouteTraceStep[];
@@ -122,7 +124,9 @@ function canonicalStateKey(
   sceneId: string,
   variables: Record<string, number>,
   inventory: string[],
-  triggeredHotspots: string[]
+  triggeredHotspots: string[],
+  completedDialogueIds: string[] = [],
+  visitedSceneIds: string[] = []
 ): string {
   const varEntries = Object.keys(variables)
     .sort()
@@ -130,7 +134,9 @@ function canonicalStateKey(
     .join(',');
   const invSorted = [...inventory].sort().join(',');
   const hsSorted = [...triggeredHotspots].sort().join(',');
-  return `${phase}|${sceneId}|V:${varEntries}|I:${invSorted}|H:${hsSorted}`;
+  const dlgSorted = [...completedDialogueIds].sort().join(',');
+  const visSorted = [...visitedSceneIds].sort().join(',');
+  return `${phase}|${sceneId}|V:${varEntries}|I:${invSorted}|H:${hsSorted}|D:${dlgSorted}|S:${visSorted}`;
 }
 
 function recordsEqual(a: Record<string, number>, b: Record<string, number>): boolean {
@@ -153,24 +159,50 @@ function executeSceneEntryDialogues(
   project: VNProject,
   scene: VNScene,
   vars: Record<string, number>,
-  inv: string[]
-): { variables: Record<string, number>; inventory: string[] } {
+  inv: string[],
+  triggeredHotspots: string[],
+  completedDialogueIds: string[],
+  visitedSceneIds: string[]
+): { variables: Record<string, number>; inventory: string[]; completedDialogueIds: string[] } {
   let nextVars = { ...vars };
-  const nextInv = [...inv];
+  let nextInv = [...inv];
+  const nextCompleted = [...completedDialogueIds];
 
-  let idx = findNextDisplayableDialogueIndex(scene, 0, nextVars, nextInv);
+  let idx = findNextDisplayableDialogueIndex(
+    scene,
+    0,
+    nextVars,
+    nextInv,
+    triggeredHotspots,
+    nextCompleted,
+    visitedSceneIds
+  );
   while (idx >= 0) {
     const d = scene.dialogues[idx];
+    if (d.id && (d.once || d.role === 'intro') && !nextCompleted.includes(d.id)) {
+      nextCompleted.push(d.id);
+    }
     if (d.variableEffects) {
       nextVars = applyVariableEffects(nextVars, d.variableEffects, project.variables).variables;
+    }
+    if (Array.isArray(d.itemRemovals) && d.itemRemovals.length > 0) {
+      nextInv = nextInv.filter((id) => !d.itemRemovals!.includes(id));
     }
     if (d.itemRewardId && !nextInv.includes(d.itemRewardId)) {
       nextInv.push(d.itemRewardId);
     }
-    idx = findNextDisplayableDialogueIndex(scene, idx + 1, nextVars, nextInv);
+    idx = findNextDisplayableDialogueIndex(
+      scene,
+      idx + 1,
+      nextVars,
+      nextInv,
+      triggeredHotspots,
+      nextCompleted,
+      visitedSceneIds
+    );
   }
 
-  return { variables: nextVars, inventory: nextInv };
+  return { variables: nextVars, inventory: nextInv, completedDialogueIds: nextCompleted };
 }
 
 /**
@@ -257,6 +289,8 @@ export function simulateProjectRoutes(
       variables: initVars,
       inventory: [],
       triggeredHotspots: [],
+      completedDialogueIds: [],
+      visitedSceneIds: [],
       depth: 0,
       pathSceneIds: [firstScene.id],
       trace: [
@@ -284,18 +318,33 @@ export function simulateProjectRoutes(
     // Entry dialogues run ONLY on phase === 'enter'; in-scene 'explore' steps never replay entry effects.
     const postEntry =
       current.phase === 'enter'
-        ? executeSceneEntryDialogues(project, scene, current.variables, current.inventory)
-        : { variables: { ...current.variables }, inventory: [...current.inventory] };
+        ? executeSceneEntryDialogues(
+            project,
+            scene,
+            current.variables,
+            current.inventory,
+            current.triggeredHotspots,
+            current.completedDialogueIds,
+            current.visitedSceneIds
+          )
+        : {
+            variables: { ...current.variables },
+            inventory: [...current.inventory],
+            completedDialogueIds: [...current.completedDialogueIds],
+          };
 
     const stateVars = postEntry.variables;
     const stateInv = postEntry.inventory;
+    const stateCompletedDialogues = postEntry.completedDialogueIds;
 
     const stateKey = canonicalStateKey(
       current.phase,
       scene.id,
       stateVars,
       stateInv,
-      current.triggeredHotspots
+      current.triggeredHotspots,
+      stateCompletedDialogues,
+      current.visitedSceneIds
     );
     if (visitedKeys.has(stateKey)) continue;
     visitedKeys.add(stateKey);
@@ -353,7 +402,9 @@ export function simulateProjectRoutes(
           scene.id,
           useRes.variables,
           useRes.inventory,
-          current.triggeredHotspots
+          current.triggeredHotspots,
+          stateCompletedDialogues,
+          current.visitedSceneIds
         );
         if (!visitedKeys.has(nextKey)) {
           outgoingTransitionsFromState++;
@@ -363,6 +414,8 @@ export function simulateProjectRoutes(
             variables: useRes.variables,
             inventory: useRes.inventory,
             triggeredHotspots: [...current.triggeredHotspots],
+            completedDialogueIds: [...stateCompletedDialogues],
+            visitedSceneIds: [...current.visitedSceneIds],
             depth: current.depth + 1,
             pathSceneIds: current.pathSceneIds,
             trace: [
@@ -400,7 +453,9 @@ export function simulateProjectRoutes(
           scene.id,
           stateVars,
           combRes.inventory,
-          current.triggeredHotspots
+          current.triggeredHotspots,
+          stateCompletedDialogues,
+          current.visitedSceneIds
         );
         if (!visitedKeys.has(nextKey)) {
           outgoingTransitionsFromState++;
@@ -413,6 +468,8 @@ export function simulateProjectRoutes(
             variables: { ...stateVars },
             inventory: combRes.inventory,
             triggeredHotspots: [...current.triggeredHotspots],
+            completedDialogueIds: [...stateCompletedDialogues],
+            visitedSceneIds: [...current.visitedSceneIds],
             depth: current.depth + 1,
             pathSceneIds: current.pathSceneIds,
             trace: [
@@ -464,14 +521,18 @@ export function simulateProjectRoutes(
           lastReason: '',
         });
 
-        // If hotspot specifies targetSceneId, it must exist to be traversable
-        if (hs.targetSceneId && !sceneMap.has(hs.targetSceneId)) {
+        // Resolve dynamic conditional target first, falling back to hs.targetSceneId
+        const resolvedDest = hsOutcome.resolvedTargetSceneId;
+        if (resolvedDest && !sceneMap.has(resolvedDest)) {
           continue;
         }
 
-        const leavesCurrentScene = Boolean(hs.targetSceneId && hs.targetSceneId !== scene.id);
-        const targetId = leavesCurrentScene ? hs.targetSceneId! : scene.id;
+        const leavesCurrentScene = Boolean(resolvedDest && resolvedDest !== scene.id);
+        const targetId = leavesCurrentScene ? resolvedDest! : scene.id;
         const nextPhase: 'enter' | 'explore' = leavesCurrentScene ? 'enter' : 'explore';
+        const nextVisited = leavesCurrentScene && !current.visitedSceneIds.includes(scene.id)
+          ? [...current.visitedSceneIds, scene.id]
+          : current.visitedSceneIds;
 
         // Non-leaving hotspots that neither consume once nor mutate vars/inventory change no state
         const changesLocalState =
@@ -500,7 +561,9 @@ export function simulateProjectRoutes(
           targetId,
           hsOutcome.variables,
           hsOutcome.inventory,
-          hsOutcome.triggeredHotspots
+          hsOutcome.triggeredHotspots,
+          stateCompletedDialogues,
+          nextVisited
         );
         if (!visitedKeys.has(nextKey)) {
           outgoingTransitionsFromState++;
@@ -510,6 +573,8 @@ export function simulateProjectRoutes(
             variables: hsOutcome.variables,
             inventory: hsOutcome.inventory,
             triggeredHotspots: hsOutcome.triggeredHotspots,
+            completedDialogueIds: [...stateCompletedDialogues],
+            visitedSceneIds: [...nextVisited],
             depth: current.depth + 1,
             pathSceneIds: leavesCurrentScene
               ? [...current.pathSceneIds, targetId]
@@ -535,7 +600,7 @@ export function simulateProjectRoutes(
     const choices = scene.choices || [];
     for (const ch of choices) {
       const chKey = `${scene.id}::${ch.id}`;
-      const lock = evaluateChoiceLock(ch, stateVars, stateInv, itemCatalog);
+      const lock = evaluateChoiceLock(ch, stateVars, stateInv, itemCatalog, current.triggeredHotspots);
       const prevRecord = encounteredChoices.get(chKey);
 
       if (lock.isLocked) {
@@ -560,6 +625,9 @@ export function simulateProjectRoutes(
       if (!sceneMap.has(ch.targetSceneId)) continue;
 
       const chOutcome = applyChoiceEffects(ch, stateVars, stateInv, project.variables);
+      const nextVisited = ch.targetSceneId !== scene.id && !current.visitedSceneIds.includes(scene.id)
+        ? [...current.visitedSceneIds, scene.id]
+        : current.visitedSceneIds;
 
       if (current.pathSceneIds.includes(ch.targetSceneId)) {
         const edgeKey = `${scene.id}->${ch.targetSceneId}::ch:${ch.id}`;
@@ -580,6 +648,8 @@ export function simulateProjectRoutes(
         variables: chOutcome.variables,
         inventory: chOutcome.inventory,
         triggeredHotspots: [...current.triggeredHotspots],
+        completedDialogueIds: [...stateCompletedDialogues],
+        visitedSceneIds: [...nextVisited],
         depth: current.depth + 1,
         pathSceneIds: [...current.pathSceneIds, ch.targetSceneId],
         trace: [
@@ -601,6 +671,9 @@ export function simulateProjectRoutes(
       scene.nextSceneId &&
       sceneMap.has(scene.nextSceneId)
     ) {
+      const nextVisited = scene.nextSceneId !== scene.id && !current.visitedSceneIds.includes(scene.id)
+        ? [...current.visitedSceneIds, scene.id]
+        : current.visitedSceneIds;
       if (current.pathSceneIds.includes(scene.nextSceneId)) {
         const edgeKey = `${scene.id}->${scene.nextSceneId}::next`;
         if (!loopEdgesSeen.has(edgeKey)) {
@@ -619,6 +692,8 @@ export function simulateProjectRoutes(
         variables: { ...stateVars },
         inventory: [...stateInv],
         triggeredHotspots: [...current.triggeredHotspots],
+        completedDialogueIds: [...stateCompletedDialogues],
+        visitedSceneIds: [...nextVisited],
         depth: current.depth + 1,
         pathSceneIds: [...current.pathSceneIds, scene.nextSceneId],
         trace: [

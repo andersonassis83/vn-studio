@@ -8,7 +8,12 @@ import React, { useMemo, useState } from 'react';
 import { VNProject, VNScene, VNPlaytestStartTarget } from '../../types/vn';
 import { PRESET_BACKGROUNDS, ASSET_MANSION, normalizeAssetPath } from '../../utils/fallbackRegistry';
 import { getAssetLibrary } from '../../utils/assetLibraryStorage';
-import { interpolateVariables } from '../../utils/storyUtils';
+import {
+  interpolateVariables,
+  resolveFxState,
+  resolveEffectiveSceneFx,
+  getLightingOverlayStyle,
+} from '../../utils/storyUtils';
 import { StageCharacters } from '../player/StageCharacters';
 import { StageLayerRenderer } from '../player/StageLayerRenderer';
 import { WeatherLayer } from '../player/WeatherLayer';
@@ -69,6 +74,28 @@ export const LiveStagePreview: React.FC<LiveStagePreviewProps> = ({
     if (presetMatch) return presetMatch.url;
     return normalizeAssetPath(activeBgToken) || ASSET_MANSION;
   }, [scene.background, scene.dialogues, safeIndex]);
+
+  const effectiveFx = useMemo(() => {
+    let fx = undefined;
+    for (let i = 0; i <= safeIndex; i++) {
+      const d = scene.dialogues[i];
+      if (d?.fxEffects) {
+        if (d.fxEffects.persistence === 'dialogue' && i < safeIndex) continue;
+        fx = resolveFxState(scene, fx, d.fxEffects);
+      }
+    }
+    return resolveEffectiveSceneFx(scene, fx);
+  }, [scene, safeIndex]);
+
+  const lightingOverlay = useMemo(
+    () =>
+      getLightingOverlayStyle(
+        effectiveFx.lighting,
+        effectiveFx.lightingColor,
+        effectiveFx.lightingOpacity
+      ),
+    [effectiveFx.lighting, effectiveFx.lightingColor, effectiveFx.lightingOpacity]
+  );
 
   // Initial variable map for live {var} preview
   const initialVars = useMemo(() => {
@@ -240,9 +267,19 @@ export const LiveStagePreview: React.FC<LiveStagePreviewProps> = ({
 
           <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/10 to-black/25 pointer-events-none" />
 
-          {/* Weather & Alpha Layers */}
-          <WeatherLayer effect={scene.weatherEffect} className="z-10" />
-          <StageLayerRenderer layers={scene.customLayers} />
+          {/* Weather, Dynamic Lighting & Alpha Layers */}
+          <WeatherLayer effect={effectiveFx.weatherEffect} className="z-10" />
+          <StageLayerRenderer layers={effectiveFx.layers} />
+          {lightingOverlay && (
+            <div
+              className="absolute inset-0 pointer-events-none z-[14] transition-all duration-300"
+              style={{
+                background: lightingOverlay.background,
+                opacity: lightingOverlay.opacity,
+                mixBlendMode: lightingOverlay.mixBlendMode as React.CSSProperties['mixBlendMode'],
+              }}
+            />
+          )}
 
           {/* Characters */}
           <StageCharacters

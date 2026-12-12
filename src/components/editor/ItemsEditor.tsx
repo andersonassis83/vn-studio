@@ -10,7 +10,9 @@ import {
   VNInventoryItem,
   VNItemRecipe,
   VNItemCategory,
+  VNItemLifecycle,
 } from '../../types/vn';
+import { getItemLifecycle, shouldConsumeRecipeIngredient } from '../../utils/storyUtils';
 import { audioEngine } from '../../utils/audioEngine';
 import { PRESET_ITEMS, PRESET_ITEM_RECIPES } from '../../utils/fallbackRegistry';
 import { ITEM_ARTWORKS, resolveItemGraphicUrl } from '../../utils/itemArtwork';
@@ -90,6 +92,8 @@ export const ItemsEditor: React.FC<ItemsEditorProps> = ({ project, onChange }) =
   const [formRecipeResult, setFormRecipeResult] = useState<string>('');
   const [formRecipeMessage, setFormRecipeMessage] = useState<string>('');
   const [formRecipeConsume, setFormRecipeConsume] = useState<boolean>(true);
+  const [formRecipeConsumeA, setFormRecipeConsumeA] = useState<boolean>(true);
+  const [formRecipeConsumeB, setFormRecipeConsumeB] = useState<boolean>(true);
   const [formRecipeSfx, setFormRecipeSfx] = useState<string>('sparkle');
 
   // Item Form State
@@ -97,6 +101,7 @@ export const ItemsEditor: React.FC<ItemsEditorProps> = ({ project, onChange }) =
   const [formName, setFormName] = useState('');
   const [formDesc, setFormDesc] = useState('');
   const [formCategory, setFormCategory] = useState<VNItemCategory>('key');
+  const [formLifecycle, setFormLifecycle] = useState<VNItemLifecycle>('permanent');
   const [formIcon, setFormIcon] = useState('Key');
   const [formImageUrl, setFormImageUrl] = useState('');
   const [formUsable, setFormUsable] = useState(false);
@@ -132,6 +137,7 @@ export const ItemsEditor: React.FC<ItemsEditorProps> = ({ project, onChange }) =
     setFormName('');
     setFormDesc('');
     setFormCategory('key');
+    setFormLifecycle('permanent');
     setFormIcon('Key');
     setFormImageUrl(ITEM_ARTWORKS[0].svg);
     setFormUsable(false);
@@ -150,6 +156,7 @@ export const ItemsEditor: React.FC<ItemsEditorProps> = ({ project, onChange }) =
     setFormName(item.name);
     setFormDesc(item.description);
     setFormCategory(item.category);
+    setFormLifecycle(getItemLifecycle(item));
     setFormIcon(item.icon);
     setFormImageUrl(item.imageUrl || resolveItemGraphicUrl(item) || '');
     setFormUsable(Boolean(item.usable));
@@ -187,10 +194,11 @@ export const ItemsEditor: React.FC<ItemsEditorProps> = ({ project, onChange }) =
       name: formName.trim(),
       description: formDesc.trim() || 'Item do inventário.',
       category: formCategory,
+      lifecycle: formLifecycle,
       icon: formIcon,
       imageUrl: formImageUrl.trim() || undefined,
       usable: formUsable,
-      consumeOnUse: formConsumeOnUse,
+      consumeOnUse: formConsumeOnUse || formLifecycle === 'disposable',
       useMessage: formUseMessage.trim() || undefined,
       variableEffectsOnUse: Object.keys(effects).length > 0 ? effects : undefined,
     };
@@ -238,6 +246,8 @@ export const ItemsEditor: React.FC<ItemsEditorProps> = ({ project, onChange }) =
     setFormRecipeResult(items[2]?.id || items[0]?.id || '');
     setFormRecipeMessage('');
     setFormRecipeConsume(true);
+    setFormRecipeConsumeA(true);
+    setFormRecipeConsumeB(true);
     setFormRecipeSfx('sparkle');
     setIsCreatingRecipe(true);
     audioEngine.playSfx('click');
@@ -249,7 +259,11 @@ export const ItemsEditor: React.FC<ItemsEditorProps> = ({ project, onChange }) =
     setFormRecipeB(recipe.itemBId);
     setFormRecipeResult(recipe.resultItemId);
     setFormRecipeMessage(recipe.message || '');
-    setFormRecipeConsume(recipe.consumeIngredients !== false);
+    const consumeA = shouldConsumeRecipeIngredient(recipe, 'A');
+    const consumeB = shouldConsumeRecipeIngredient(recipe, 'B');
+    setFormRecipeConsume(consumeA && consumeB);
+    setFormRecipeConsumeA(consumeA);
+    setFormRecipeConsumeB(consumeB);
     setFormRecipeSfx(recipe.sfx || 'sparkle');
     setIsCreatingRecipe(true);
     audioEngine.playSfx('click');
@@ -280,7 +294,9 @@ export const ItemsEditor: React.FC<ItemsEditorProps> = ({ project, onChange }) =
       itemBId: formRecipeB,
       resultItemId: formRecipeResult,
       message: formRecipeMessage.trim() || defaultMsg,
-      consumeIngredients: formRecipeConsume,
+      consumeIngredients: formRecipeConsumeA && formRecipeConsumeB,
+      consumeItemA: formRecipeConsumeA,
+      consumeItemB: formRecipeConsumeB,
       sfx: formRecipeSfx,
     };
 
@@ -945,6 +961,37 @@ export const ItemsEditor: React.FC<ItemsEditorProps> = ({ project, onChange }) =
                 </div>
               </div>
 
+              {/* Explicit Item Lifecycle */}
+              <div className="p-3.5 bg-slate-950 rounded-2xl border border-slate-800 space-y-2">
+                <label className="block text-slate-300 font-semibold">Ciclo de Vida do Item</label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setFormLifecycle('permanent')}
+                    className={`p-2.5 rounded-xl border text-left transition-all ${
+                      formLifecycle === 'permanent'
+                        ? 'border-sky-400 bg-sky-500/15 text-sky-200'
+                        : 'border-slate-800 bg-slate-900 text-slate-400 hover:border-slate-600'
+                    }`}
+                  >
+                    <div className="font-bold text-xs">Permanente</div>
+                    <div className="text-[10px] opacity-80">Ferramentas, chaves e pistas reutilizáveis</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFormLifecycle('disposable')}
+                    className={`p-2.5 rounded-xl border text-left transition-all ${
+                      formLifecycle === 'disposable'
+                        ? 'border-rose-400 bg-rose-500/15 text-rose-200'
+                        : 'border-slate-800 bg-slate-900 text-slate-400 hover:border-slate-600'
+                    }`}
+                  >
+                    <div className="font-bold text-xs">Descartável</div>
+                    <div className="text-[10px] opacity-80">Desaparece após cumprir sua função</div>
+                  </button>
+                </div>
+              </div>
+
               {/* Fallback Lucide Icon */}
               <div>
                 <label className="block text-slate-400 font-semibold mb-1">Ícone Simbólico (Fallback)</label>
@@ -1262,20 +1309,40 @@ export const ItemsEditor: React.FC<ItemsEditorProps> = ({ project, onChange }) =
 
               {/* Options */}
               <div className="p-4 bg-slate-950 rounded-2xl border border-slate-800 space-y-3">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <span className="font-semibold text-white block">Consumir itens originais (A e B)</span>
-                    <span className="text-[11px] text-slate-400">
-                      Se desmarcado, os itens usados continuam na mochila junto ao novo item criado.
+                <div className="text-[11px] font-semibold text-white">Consumo Individual dos Ingredientes</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <label className="flex items-center justify-between gap-2 p-2.5 bg-slate-900 border border-slate-800 rounded-xl cursor-pointer">
+                    <span className="text-[11px] text-slate-300 truncate">
+                      Consumir A ({items.find((i) => i.id === formRecipeA)?.name || 'Item A'})
                     </span>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={formRecipeConsume}
-                    onChange={(e) => setFormRecipeConsume(e.target.checked)}
-                    className="w-4 h-4 accent-amber-400 rounded cursor-pointer"
-                  />
+                    <input
+                      type="checkbox"
+                      checked={formRecipeConsumeA}
+                      onChange={(e) => {
+                        setFormRecipeConsumeA(e.target.checked);
+                        setFormRecipeConsume(e.target.checked && formRecipeConsumeB);
+                      }}
+                      className="w-4 h-4 accent-amber-400 rounded cursor-pointer shrink-0"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-2 p-2.5 bg-slate-900 border border-slate-800 rounded-xl cursor-pointer">
+                    <span className="text-[11px] text-slate-300 truncate">
+                      Consumir B ({items.find((i) => i.id === formRecipeB)?.name || 'Item B'})
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={formRecipeConsumeB}
+                      onChange={(e) => {
+                        setFormRecipeConsumeB(e.target.checked);
+                        setFormRecipeConsume(formRecipeConsumeA && e.target.checked);
+                      }}
+                      className="w-4 h-4 accent-amber-400 rounded cursor-pointer shrink-0"
+                    />
+                  </label>
                 </div>
+                <p className="text-[10px] text-slate-500">
+                  Desmarque ferramentas permanentes (ex: Lupa) e marque materiais descartáveis (ex: Óleo, Selo). Compatível com qualquer ordem (A+B ou B+A).
+                </p>
 
                 <div className="flex items-center justify-between pt-2 border-t border-slate-800">
                   <span className="text-slate-400 font-semibold">Efeito Sonoro (SFX) ao Fundir</span>

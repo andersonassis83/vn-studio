@@ -25,6 +25,12 @@ import {
   VNDialogueMode,
   VNDialogueBoxStyle,
   VNVariableCondition,
+  VNItemLifecycle,
+  VNLightingPreset,
+  VNFxDirective,
+  VNConditionalTarget,
+  VNDialogueRole,
+  VNPacSceneStates,
   CURRENT_SCHEMA_VERSION,
 } from '../types/vn';
 import { ITEM_ARTWORKS } from './itemArtwork';
@@ -385,7 +391,7 @@ export function validateAndRepairVNProject(
     },
   };
 
-  // 3. Settings validation (preserve showInventoryFooter)
+  // 3. Settings validation (preserve showInventoryFooter & autosaveEnabled)
   const rawSettings =
     obj.settings && typeof obj.settings === 'object' && !Array.isArray(obj.settings)
       ? (obj.settings as Record<string, unknown>)
@@ -398,6 +404,9 @@ export function validateAndRepairVNProject(
     sfxVolume: typeof rawSettings.sfxVolume === 'number' && Number.isFinite(rawSettings.sfxVolume) ? rawSettings.sfxVolume : 0.5,
     ...(typeof rawSettings.showInventoryFooter === 'boolean'
       ? { showInventoryFooter: rawSettings.showInventoryFooter }
+      : {}),
+    ...(typeof rawSettings.autosaveEnabled === 'boolean'
+      ? { autosaveEnabled: rawSettings.autosaveEnabled }
       : {}),
   };
 
@@ -448,6 +457,9 @@ export function validateAndRepairVNProject(
             icon: typeof itObj.icon === 'string' ? itObj.icon : 'Key',
             imageUrl: typeof itObj.imageUrl === 'string' && itObj.imageUrl.trim() ? itObj.imageUrl : undefined,
             category: (itObj.category as VNInventoryItem['category']) || 'tool',
+            ...(itObj.lifecycle === 'permanent' || itObj.lifecycle === 'disposable'
+              ? { lifecycle: itObj.lifecycle as VNItemLifecycle }
+              : {}),
             usable: Boolean(itObj.usable),
             useMessage: typeof itObj.useMessage === 'string' ? itObj.useMessage : undefined,
             consumeOnUse: Boolean(itObj.consumeOnUse),
@@ -479,6 +491,8 @@ export function validateAndRepairVNProject(
             resultItemId,
             message: typeof rObj.message === 'string' ? rObj.message : undefined,
             consumeIngredients: rObj.consumeIngredients !== false,
+            ...(typeof rObj.consumeItemA === 'boolean' ? { consumeItemA: rObj.consumeItemA } : {}),
+            ...(typeof rObj.consumeItemB === 'boolean' ? { consumeItemB: rObj.consumeItemB } : {}),
             sfx: typeof rObj.sfx === 'string' ? rObj.sfx : 'chime',
           });
         }
@@ -534,6 +548,8 @@ export function validateAndRepairVNProject(
                 id: typeof dObj.id === 'string' ? dObj.id : `dial_${sId}_${dIdx}`,
                 speaker,
                 text,
+                ...(typeof dObj.role === 'string' ? { role: dObj.role as VNDialogueRole } : {}),
+                ...(typeof dObj.once === 'boolean' ? { once: dObj.once } : {}),
                 characterId,
                 characterImage,
                 expression: (dObj.expression as VNDialogue['expression']) || 'neutral',
@@ -556,15 +572,25 @@ export function validateAndRepairVNProject(
                   dObj.condition && typeof dObj.condition === 'object'
                     ? (dObj.condition as VNVariableCondition)
                     : undefined,
+                ...(Array.isArray(dObj.conditions) ? { conditions: dObj.conditions as VNVariableCondition[] } : {}),
+                ...(dObj.conditionLogic === 'any' || dObj.conditionLogic === 'all'
+                  ? { conditionLogic: dObj.conditionLogic }
+                  : {}),
                 requiredItemId:
                   typeof dObj.requiredItemId === 'string' && dObj.requiredItemId.trim()
                     ? dObj.requiredItemId
                     : undefined,
+                ...(Array.isArray(dObj.requiredItemIds) ? { requiredItemIds: dObj.requiredItemIds as string[] } : {}),
+                ...(Array.isArray(dObj.requiredHotspotIds) ? { requiredHotspotIds: dObj.requiredHotspotIds as string[] } : {}),
                 variableEffects:
                   dObj.variableEffects && typeof dObj.variableEffects === 'object'
                     ? (dObj.variableEffects as Record<string, number>)
                     : undefined,
                 itemRewardId: typeof dObj.itemRewardId === 'string' ? dObj.itemRewardId : undefined,
+                ...(Array.isArray(dObj.itemRemovals) ? { itemRemovals: dObj.itemRemovals as string[] } : {}),
+                ...(dObj.fxEffects && typeof dObj.fxEffects === 'object' && !Array.isArray(dObj.fxEffects)
+                  ? { fxEffects: dObj.fxEffects as VNFxDirective }
+                  : {}),
               });
             }
           });
@@ -607,8 +633,14 @@ export function validateAndRepairVNProject(
                 itemRewards: Array.isArray(cObj.itemRewards) ? (cObj.itemRewards as string[]) : undefined,
                 itemRemovals: Array.isArray(cObj.itemRemovals) ? (cObj.itemRemovals as string[]) : undefined,
                 requiredItemId: typeof cObj.requiredItemId === 'string' && cObj.requiredItemId.trim() ? cObj.requiredItemId : undefined,
+                ...(Array.isArray(cObj.requiredItemIds) ? { requiredItemIds: cObj.requiredItemIds as string[] } : {}),
+                ...(Array.isArray(cObj.requiredHotspotIds) ? { requiredHotspotIds: cObj.requiredHotspotIds as string[] } : {}),
+                ...(typeof cObj.consumeRequiredItem === 'boolean' ? { consumeRequiredItem: cObj.consumeRequiredItem } : {}),
                 requiredItemFailedMessage: typeof cObj.requiredItemFailedMessage === 'string' ? cObj.requiredItemFailedMessage : undefined,
                 ...(typeof cObj.showWhenLocked === 'boolean' ? { showWhenLocked: cObj.showWhenLocked } : {}),
+                ...(cObj.fxEffects && typeof cObj.fxEffects === 'object' && !Array.isArray(cObj.fxEffects)
+                  ? { fxEffects: cObj.fxEffects as VNFxDirective }
+                  : {}),
               });
             }
           });
@@ -682,11 +714,26 @@ export function validateAndRepairVNProject(
                 customDialogueText: typeof hObj.customDialogueText === 'string' ? hObj.customDialogueText : undefined,
                 speaker: typeof hObj.speaker === 'string' ? hObj.speaker : undefined,
                 targetSceneId: typeof hObj.targetSceneId === 'string' ? hObj.targetSceneId : undefined,
+                ...(Array.isArray(hObj.conditionalTargets)
+                  ? { conditionalTargets: hObj.conditionalTargets as VNConditionalTarget[] }
+                  : {}),
                 itemRewardId: typeof hObj.itemRewardId === 'string' ? hObj.itemRewardId : undefined,
+                ...(typeof hObj.consumeRequiredItem === 'boolean' ? { consumeRequiredItem: hObj.consumeRequiredItem } : {}),
+                ...(Array.isArray(hObj.itemRemovals) ? { itemRemovals: hObj.itemRemovals as string[] } : {}),
                 consumedOnce: Boolean(hObj.consumedOnce),
                 variableEffects: (hObj.variableEffects as Record<string, number>) || undefined,
+                ...(hObj.condition && typeof hObj.condition === 'object' ? { condition: hObj.condition as VNVariableCondition } : {}),
+                ...(Array.isArray(hObj.conditions) ? { conditions: hObj.conditions as VNVariableCondition[] } : {}),
+                ...(hObj.conditionLogic === 'any' || hObj.conditionLogic === 'all' ? { conditionLogic: hObj.conditionLogic } : {}),
+                ...(typeof hObj.conditionFailedMessage === 'string' ? { conditionFailedMessage: hObj.conditionFailedMessage } : {}),
                 requiredItemId: typeof hObj.requiredItemId === 'string' && hObj.requiredItemId.trim() ? hObj.requiredItemId : undefined,
+                ...(Array.isArray(hObj.requiredItemIds) ? { requiredItemIds: hObj.requiredItemIds as string[] } : {}),
+                ...(Array.isArray(hObj.requiredHotspotIds) ? { requiredHotspotIds: hObj.requiredHotspotIds as string[] } : {}),
                 requiredItemFailedMessage: typeof hObj.requiredItemFailedMessage === 'string' ? hObj.requiredItemFailedMessage : undefined,
+                ...(typeof hObj.showWhenLocked === 'boolean' ? { showWhenLocked: hObj.showWhenLocked } : {}),
+                ...(hObj.fxEffects && typeof hObj.fxEffects === 'object' && !Array.isArray(hObj.fxEffects)
+                  ? { fxEffects: hObj.fxEffects as VNFxDirective }
+                  : {}),
                 sfx: typeof hObj.sfx === 'string' ? hObj.sfx : undefined,
                 hintIcon: typeof hObj.hintIcon === 'string' ? hObj.hintIcon : undefined,
               });
@@ -710,9 +757,15 @@ export function validateAndRepairVNProject(
           backgroundType: (sObj.backgroundType as VNScene['backgroundType']) || 'image',
           bgmTheme: typeof sObj.bgmTheme === 'string' ? sObj.bgmTheme : 'theme_mystery',
           weatherEffect: (sObj.weatherEffect as VNWeatherEffect) || 'none',
+          ...(typeof sObj.lighting === 'string' ? { lighting: sObj.lighting as VNLightingPreset } : {}),
+          ...(typeof sObj.lightingColor === 'string' ? { lightingColor: sObj.lightingColor } : {}),
+          ...(typeof sObj.lightingOpacity === 'number' ? { lightingOpacity: sObj.lightingOpacity } : {}),
           charactersOnStage,
           customLayers,
           hotspots,
+          ...(sObj.pacStates && typeof sObj.pacStates === 'object' && !Array.isArray(sObj.pacStates)
+            ? { pacStates: sObj.pacStates as VNPacSceneStates }
+            : {}),
           dialogues,
           choices,
           nextSceneId: typeof sObj.nextSceneId === 'string' ? sObj.nextSceneId : undefined,

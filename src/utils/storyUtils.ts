@@ -4,16 +4,23 @@
  */
 
 import {
+  VNActiveFxState,
   VNChoice,
+  VNConditionalTarget,
   VNDialogue,
   VNEnding,
+  VNFxDirective,
   VNHotspot,
   VNInventoryItem,
+  VNItemLifecycle,
   VNItemRecipe,
+  VNLightingPreset,
   VNProject,
   VNScene,
+  VNStageLayer,
   VNVariable,
   VNVariableCondition,
+  VNWeatherEffect,
 } from '../types/vn';
 import { PRESET_CHARACTERS } from './fallbackRegistry';
 
@@ -138,60 +145,315 @@ export function evaluateVariableCondition(
 }
 
 /**
- * Evaluates both legacy `condition` and multi-rule `conditions` + `requiredItemId` on a VNChoice.
+ * Determines an item's effective lifecycle ('permanent' | 'disposable').
+ * Honors explicit item.lifecycle; otherwise derives cleanly from consumeOnUse / category.
+ */
+export function getItemLifecycle(
+  item: Pick<VNInventoryItem, 'lifecycle' | 'consumeOnUse' | 'category'>
+): VNItemLifecycle {
+  if (item.lifecycle === 'permanent' || item.lifecycle === 'disposable') {
+    return item.lifecycle;
+  }
+  if (item.consumeOnUse || item.category === 'consumable') {
+    return 'disposable';
+  }
+  return 'permanent';
+}
+
+/**
+ * Neutral spoiler-free indicator: returns true if the item participates as an ingredient
+ * in any recipe, without leaking partner items or crafting results.
+ */
+export function itemHasAnyRecipe(
+  itemId: string,
+  recipes: VNItemRecipe[] | undefined
+): boolean {
+  if (!itemId || !Array.isArray(recipes) || recipes.length === 0) return false;
+  return recipes.some((r) => r.itemAId === itemId || r.itemBId === itemId);
+}
+
+/**
+ * Resolves whether ingredient slot 'A' or 'B' should be consumed in a recipe.
+ * Individual consumeItemA/consumeItemB flags override legacy consumeIngredients (default: true).
+ */
+export function shouldConsumeRecipeIngredient(
+  recipe: Pick<VNItemRecipe, 'consumeIngredients' | 'consumeItemA' | 'consumeItemB'>,
+  slot: 'A' | 'B'
+): boolean {
+  if (slot === 'A' && typeof recipe.consumeItemA === 'boolean') {
+    return recipe.consumeItemA;
+  }
+  if (slot === 'B' && typeof recipe.consumeItemB === 'boolean') {
+    return recipe.consumeItemB;
+  }
+  return recipe.consumeIngredients !== false;
+}
+
+export interface CompoundConditionSpec {
+  condition?: VNVariableCondition;
+  conditions?: VNVariableCondition[];
+  conditionLogic?: 'all' | 'any';
+  requiredItemId?: string;
+  requiredItemIds?: string[];
+  requiredHotspotIds?: string[];
+  conditionFailedMessage?: string;
+  requiredItemFailedMessage?: string;
+}
+
+/**
+ * Collects unique required item IDs from legacy requiredItemId and requiredItemIds array.
+ */
+export function collectRequiredItemIds(
+  spec: Pick<CompoundConditionSpec, 'requiredItemId' | 'requiredItemIds'>
+): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  if (spec.requiredItemId && spec.requiredItemId.trim()) {
+    seen.add(spec.requiredItemId);
+    out.push(spec.requiredItemId);
+  }
+  if (Array.isArray(spec.requiredItemIds)) {
+    spec.requiredItemIds.forEach((id) => {
+      if (id && id.trim() && !seen.has(id)) {
+        seen.add(id);
+        out.push(id);
+      }
+    });
+  }
+  return out;
+}
+
+/**
+ * Evaluates compound conditions combining variables, inventory items, and triggered hotspot/event IDs
+ * under deterministic ALL ('all', default) or ANY ('any') logic.
+ */
+export function evaluateCompoundConditions(
+  spec: CompoundConditionSpec,
+  variables: Record<string, number>,
+  inventory: string[],
+  triggeredHotspots: string[] = [],
+  projectItems?: VNInventoryItem[]
+): {
+  passed: boolean;
+  reason?: string;
+  failedKind?: 'item' | 'condition' | 'hotspot';
+} {
+  const requiredItems = collectRequiredItemIds(spec);
+  const requiredHotspots = Array.isArray(spec.requiredHotspotIds)
+    ? spec.requiredHotspotIds.filter((id) => Boolean(id && id.trim()))
+    : [];
+  const allVarConditions: VNVariableCondition[] = [];
+  if (spec.condition && spec.condition.variableKey) {
+    allVarConditions.push(spec.condition);
+  }
+  if (Array.isArray(spec.conditions)) {
+    spec.conditions.forEach((c) => {
+      if (c && c.variableKey) allVarConditions.push(c);
+    });
+  }
+
+  const totalChecks =
+    requiredItems.length + requiredHotspots.length + allVarConditions.length;
+  if (totalChecks === 0) {
+    return { passed: true };
+  }
+
+  const logic = spec.conditionLogic === 'any' ? 'any' : 'all';
+
+  const checkItem = (itemId: string) => inventory.includes(itemId);
+  const checkHotspot = (hsId: string) => triggeredHotspots.includes(hsId);
+  const checkVar = (c: VNVariableCondition) => evaluateVariableCondition(c, variables);
+
+  if (logic === 'any') {
+    const anyItem = requiredItems.some(checkItem);
+    const anyHotspot = requiredHotspots.some(checkHotspot);
+    const anyVar = allVarConditions.some(checkVar);
+    if (anyItem || anyHotspot || anyVar) {
+      return { passed: true };
+    }
+    if (spec.conditionFailedMessage) {
+      return { passed: false, reason: spec.conditionFailedMessage, failedKind: 'condition' };
+    }
+    if (requiredItems.length > 0 && allVarConditions.length === 0 && requiredHotspots.length === 0) {
+      const names = requiredItems
+        .map((id) => projectItems?.find((i) => i.id === id)?.name || id)
+        .join(' OU ');
+      return {
+        passed: false,
+        reason: spec.requiredItemFailedMessage || `Requer item: ${names}`,
+        failedKind: 'item',
+      };
+    }
+    const parts: string[] = [];
+    requiredItems.forEach((id) => {
+      parts.push(`Item: ${projectItems?.find((i) => i.id === id)?.name || id}`);
+    });
+    requiredHotspots.forEach((id) => parts.push(`Evento: ${id}`));
+    allVarConditions.forEach((c) => parts.push(`${c.variableKey} ${c.operator} ${c.value}`));
+    return {
+      passed: false,
+      reason: `Requer: ${parts.join(' OU ')}`,
+      failedKind: allVarConditions.length > 0 ? 'condition' : requiredItems.length > 0 ? 'item' : 'hotspot',
+    };
+  }
+
+  // 'all' logic: check items first for clear UX message, then hotspots, then variables
+  const missingItem = requiredItems.find((id) => !checkItem(id));
+  if (missingItem) {
+    const itemName =
+      projectItems?.find((i) => i.id === missingItem)?.name || missingItem;
+    return {
+      passed: false,
+      reason: spec.requiredItemFailedMessage || `Requer item: ${itemName}`,
+      failedKind: 'item',
+    };
+  }
+
+  const missingHotspot = requiredHotspots.find((id) => !checkHotspot(id));
+  if (missingHotspot) {
+    return {
+      passed: false,
+      reason: spec.conditionFailedMessage || `Requer interação anterior: ${missingHotspot}`,
+      failedKind: 'hotspot',
+    };
+  }
+
+  const failedVar = allVarConditions.find((c) => !checkVar(c));
+  if (failedVar) {
+    const summary = allVarConditions
+      .map((c) => `${c.variableKey} ${c.operator} ${c.value}`)
+      .join(' E ');
+    return {
+      passed: false,
+      reason: spec.conditionFailedMessage || `Requer: ${summary}`,
+      failedKind: 'condition',
+    };
+  }
+
+  return { passed: true };
+}
+
+/**
+ * Resolves conditional destinations deterministically by list priority.
+ * Returns the first matching conditional target's scene ID, or fallbackSceneId.
+ */
+export function resolveConditionalTarget(
+  targets: VNConditionalTarget[] | undefined,
+  fallbackSceneId: string | undefined,
+  variables: Record<string, number>,
+  inventory: string[],
+  triggeredHotspots: string[] = [],
+  projectItems?: VNInventoryItem[]
+): {
+  targetSceneId?: string;
+  matchedConditionalTarget?: VNConditionalTarget;
+} {
+  if (Array.isArray(targets)) {
+    for (const target of targets) {
+      if (!target || !target.targetSceneId) continue;
+      const check = evaluateCompoundConditions(
+        target,
+        variables,
+        inventory,
+        triggeredHotspots,
+        projectItems
+      );
+      if (check.passed) {
+        return {
+          targetSceneId: target.targetSceneId,
+          matchedConditionalTarget: target,
+        };
+      }
+    }
+  }
+  return {
+    targetSceneId: fallbackSceneId || undefined,
+  };
+}
+
+/**
+ * Evaluates a Point-and-Click hotspot's dynamic visibility, lock status, and resolved destination.
+ * Locked hotspots are hidden by default unless hotspot.showWhenLocked === true.
+ */
+export function evaluateHotspotState(
+  hotspot: VNHotspot,
+  variables: Record<string, number>,
+  inventory: string[],
+  triggeredHotspots: string[] = [],
+  projectItems?: VNInventoryItem[]
+): {
+  consumed: boolean;
+  visible: boolean;
+  isLocked: boolean;
+  reason?: string;
+  resolvedTargetSceneId?: string;
+  matchedConditionalTarget?: VNConditionalTarget;
+} {
+  const consumed = Boolean(
+    hotspot.consumedOnce && triggeredHotspots.includes(hotspot.id)
+  );
+  if (consumed) {
+    return {
+      consumed: true,
+      visible: false,
+      isLocked: false,
+      resolvedTargetSceneId: hotspot.targetSceneId,
+    };
+  }
+
+  const check = evaluateCompoundConditions(
+    hotspot,
+    variables,
+    inventory,
+    triggeredHotspots,
+    projectItems
+  );
+  const isLocked = !check.passed;
+  const visible = !isLocked || hotspot.showWhenLocked === true;
+  const resolved = resolveConditionalTarget(
+    hotspot.conditionalTargets,
+    hotspot.targetSceneId,
+    variables,
+    inventory,
+    triggeredHotspots,
+    projectItems
+  );
+
+  return {
+    consumed: false,
+    visible,
+    isLocked,
+    reason: isLocked ? check.reason : undefined,
+    resolvedTargetSceneId: resolved.targetSceneId,
+    matchedConditionalTarget: resolved.matchedConditionalTarget,
+  };
+}
+
+/**
+ * Evaluates legacy `condition`, multi-rule `conditions`, `requiredItemId`, `requiredItemIds`,
+ * and `requiredHotspotIds` on a VNChoice using shared compound logic.
  */
 export function evaluateChoiceLock(
   choice: VNChoice,
   variables: Record<string, number>,
   inventory: string[],
-  projectItems?: VNInventoryItem[]
+  projectItems?: VNInventoryItem[],
+  triggeredHotspots: string[] = []
 ): {
   isLocked: boolean;
   reason?: string;
 } {
-  // Check item requirement
-  if (choice.requiredItemId && !inventory.includes(choice.requiredItemId)) {
-    const itemName =
-      projectItems?.find((i) => i.id === choice.requiredItemId)?.name ||
-      choice.requiredItemId;
-    return {
-      isLocked: true,
-      reason: choice.requiredItemFailedMessage || `Requer item: ${itemName}`,
-    };
-  }
-
-  // Gather all variable conditions (legacy single + multi-conditions array)
-  const allConditions: VNVariableCondition[] = [];
-  if (choice.condition && choice.condition.variableKey) {
-    allConditions.push(choice.condition);
-  }
-  if (Array.isArray(choice.conditions)) {
-    choice.conditions.forEach((c) => {
-      if (c && c.variableKey) allConditions.push(c);
-    });
-  }
-
-  if (allConditions.length === 0) {
-    return { isLocked: false };
-  }
-
-  const logic = choice.conditionLogic || 'all';
-  const passed =
-    logic === 'any'
-      ? allConditions.some((c) => evaluateVariableCondition(c, variables))
-      : allConditions.every((c) => evaluateVariableCondition(c, variables));
-
-  if (!passed) {
-    const summary = allConditions
-      .map((c) => `${c.variableKey} ${c.operator} ${c.value}`)
-      .join(logic === 'any' ? ' OU ' : ' E ');
-    return {
-      isLocked: true,
-      reason: choice.conditionFailedMessage || `Requer: ${summary}`,
-    };
-  }
-
-  return { isLocked: false };
+  const res = evaluateCompoundConditions(
+    choice,
+    variables,
+    inventory,
+    triggeredHotspots,
+    projectItems
+  );
+  return {
+    isLocked: !res.passed,
+    reason: res.passed ? undefined : res.reason,
+  };
 }
 
 /**
@@ -202,7 +464,8 @@ export function evaluateSceneChoices(
   choices: VNChoice[] | undefined,
   variables: Record<string, number>,
   inventory: string[],
-  projectItems?: VNInventoryItem[]
+  projectItems?: VNInventoryItem[],
+  triggeredHotspots: string[] = []
 ): {
   evaluated: Array<{
     choice: VNChoice;
@@ -220,7 +483,13 @@ export function evaluateSceneChoices(
 } {
   const list = choices || [];
   const evaluated = list.map((choice) => {
-    const lock = evaluateChoiceLock(choice, variables, inventory, projectItems);
+    const lock = evaluateChoiceLock(
+      choice,
+      variables,
+      inventory,
+      projectItems,
+      triggeredHotspots
+    );
     const visible = !lock.isLocked || choice.showWhenLocked === true;
     return { choice, lock, visible };
   });
@@ -249,26 +518,48 @@ export function areAllChoicesLocked(
   choices: VNChoice[] | undefined,
   variables: Record<string, number>,
   inventory: string[],
-  projectItems?: VNInventoryItem[]
+  projectItems?: VNInventoryItem[],
+  triggeredHotspots: string[] = []
 ): boolean {
-  return evaluateSceneChoices(choices, variables, inventory, projectItems).allLocked;
+  return evaluateSceneChoices(
+    choices,
+    variables,
+    inventory,
+    projectItems,
+    triggeredHotspots
+  ).allLocked;
 }
 
 /**
  * Checks whether a conditional VNDialogue should be displayed or skipped.
+ * Honors once-only tracking, PAC intro revisit suppression, compound variable/item/hotspot conditions.
  */
 export function shouldDisplayDialogue(
   dialogue: VNDialogue,
   variables: Record<string, number>,
-  inventory: string[]
+  inventory: string[],
+  triggeredHotspots: string[] = [],
+  completedDialogueIds: string[] = [],
+  options?: { isRevisit?: boolean; repeatIntroOnRevisit?: boolean }
 ): boolean {
-  if (dialogue.requiredItemId && !inventory.includes(dialogue.requiredItemId)) {
+  if (dialogue.once && completedDialogueIds.includes(dialogue.id)) {
     return false;
   }
-  if (dialogue.condition && !evaluateVariableCondition(dialogue.condition, variables)) {
+  if (
+    dialogue.role === 'intro' &&
+    options?.isRevisit &&
+    options?.repeatIntroOnRevisit !== true &&
+    completedDialogueIds.includes(dialogue.id)
+  ) {
     return false;
   }
-  return true;
+  const check = evaluateCompoundConditions(
+    dialogue,
+    variables,
+    inventory,
+    triggeredHotspots
+  );
+  return check.passed;
 }
 
 /**
@@ -279,11 +570,25 @@ export function findNextDisplayableDialogueIndex(
   scene: VNScene | undefined,
   startIdx: number,
   variables: Record<string, number>,
-  inventory: string[]
+  inventory: string[],
+  triggeredHotspots: string[] = [],
+  completedDialogueIds: string[] = [],
+  visitedSceneIds: string[] = []
 ): number {
   if (!scene || !scene.dialogues || scene.dialogues.length === 0) return -1;
+  const isRevisit = visitedSceneIds.includes(scene.id);
+  const repeatIntroOnRevisit = scene.pacStates?.repeatIntroOnRevisit === true;
   for (let i = Math.max(0, startIdx); i < scene.dialogues.length; i++) {
-    if (shouldDisplayDialogue(scene.dialogues[i], variables, inventory)) {
+    if (
+      shouldDisplayDialogue(
+        scene.dialogues[i],
+        variables,
+        inventory,
+        triggeredHotspots,
+        completedDialogueIds,
+        { isRevisit, repeatIntroOnRevisit }
+      )
+    ) {
       return i;
     }
   }
@@ -337,7 +642,9 @@ export function applyUseItem(
     item.variableEffectsOnUse,
     projectVariables
   );
-  const nextInv = item.consumeOnUse
+  const shouldConsume =
+    item.consumeOnUse === true || item.lifecycle === 'disposable';
+  const nextInv = shouldConsume
     ? inventory.filter((id) => id !== item.id)
     : [...inventory];
 
@@ -351,7 +658,8 @@ export function applyUseItem(
 }
 
 /**
- * Applies item fusion (crafting) deterministically.
+ * Applies item fusion (crafting) deterministically in any ingredient order (A+B or B+A).
+ * Supports individual consumeItemA / consumeItemB flags with backward compatibility for consumeIngredients.
  */
 export function applyCombineItems(
   recipes: VNItemRecipe[] | undefined,
@@ -363,6 +671,7 @@ export function applyCombineItems(
   fused: boolean;
   recipe?: VNItemRecipe;
   inventory: string[];
+  consumedItems: string[];
   message: string;
 } {
   const itemA = (catalog || []).find((i) => i.id === itemAId);
@@ -378,15 +687,19 @@ export function applyCombineItems(
     return {
       fused: false,
       inventory: [...inventory],
+      consumedItems: [],
       message: `Não é possível combinar "${itemA?.name || itemAId}" com "${itemB?.name || itemBId}".`,
     };
   }
 
   const resultItem = (catalog || []).find((i) => i.id === recipe.resultItemId);
-  let next = [...inventory];
-  if (recipe.consumeIngredients !== false) {
-    next = next.filter((id) => id !== itemAId && id !== itemBId);
-  }
+  const consumeA = shouldConsumeRecipeIngredient(recipe, 'A');
+  const consumeB = shouldConsumeRecipeIngredient(recipe, 'B');
+  const consumedSet = new Set<string>();
+  if (consumeA) consumedSet.add(recipe.itemAId);
+  if (consumeB) consumedSet.add(recipe.itemBId);
+
+  let next = inventory.filter((id) => !consumedSet.has(id));
   if (!next.includes(recipe.resultItemId)) {
     next.push(recipe.resultItemId);
   }
@@ -395,6 +708,7 @@ export function applyCombineItems(
     fused: true,
     recipe,
     inventory: next,
+    consumedItems: Array.from(consumedSet),
     message:
       recipe.message ||
       `✦ Fusão Realizada: ${itemA?.name || itemAId} + ${itemB?.name || itemBId} ➔ ${resultItem?.name || recipe.resultItemId}!`,
@@ -402,7 +716,7 @@ export function applyCombineItems(
 }
 
 /**
- * Applies all choice side effects (variables, itemRewards, itemRemovals) synchronously.
+ * Applies all choice side effects (variables, itemRewards, itemRemovals, consumeRequiredItem) synchronously.
  */
 export function applyChoiceEffects(
   choice: VNChoice,
@@ -415,10 +729,27 @@ export function applyChoiceEffects(
   changes: string[];
   visibleChanges: string[];
   addedItems: string[];
+  removedItems: string[];
 } {
   const eff = applyVariableEffects(variables, choice.variableEffects, projectVariables);
   let nextInv = [...inventory];
   const addedItems: string[] = [];
+  const removedItems: string[] = [];
+
+  const toRemove = new Set<string>(choice.itemRemovals || []);
+  if (choice.consumeRequiredItem) {
+    collectRequiredItemIds(choice).forEach((id) => toRemove.add(id));
+  }
+
+  if (toRemove.size > 0) {
+    nextInv = nextInv.filter((id) => {
+      if (toRemove.has(id)) {
+        removedItems.push(id);
+        return false;
+      }
+      return true;
+    });
+  }
 
   if (choice.itemRewards && choice.itemRewards.length > 0) {
     choice.itemRewards.forEach((id) => {
@@ -429,21 +760,19 @@ export function applyChoiceEffects(
     });
   }
 
-  if (choice.itemRemovals && choice.itemRemovals.length > 0) {
-    nextInv = nextInv.filter((id) => !choice.itemRemovals!.includes(id));
-  }
-
   return {
     variables: eff.variables,
     inventory: nextInv,
     changes: eff.changes,
     visibleChanges: eff.visibleChanges,
     addedItems,
+    removedItems,
   };
 }
 
 /**
- * Evaluates and applies a Point-and-Click hotspot interaction synchronously.
+ * Evaluates and applies a Point-and-Click hotspot interaction synchronously,
+ * including compound conditions, selective item consumption, and deterministic conditional destinations.
  */
 export function applyHotspotEffects(
   hotspot: VNHotspot,
@@ -461,24 +790,47 @@ export function applyHotspotEffects(
   changes: string[];
   visibleChanges: string[];
   collectedItemId?: string;
+  removedItems: string[];
+  resolvedTargetSceneId?: string;
+  matchedConditionalTarget?: VNConditionalTarget;
 } {
-  if (hotspot.requiredItemId && !inventory.includes(hotspot.requiredItemId)) {
-    const reqItem = (projectItems || []).find((i) => i.id === hotspot.requiredItemId);
+  const check = evaluateCompoundConditions(
+    hotspot,
+    variables,
+    inventory,
+    triggeredHotspots,
+    projectItems
+  );
+  if (!check.passed) {
     return {
       blocked: true,
-      reason:
-        hotspot.requiredItemFailedMessage ||
-        `Trancado! Requer: ${reqItem?.name || 'Item Especial'}`,
+      reason: check.reason || 'Ação indisponível no momento.',
       variables: { ...variables },
       inventory: [...inventory],
       triggeredHotspots: [...triggeredHotspots],
       changes: [],
       visibleChanges: [],
+      removedItems: [],
     };
   }
 
+  let nextInv = [...inventory];
+  const removedItems: string[] = [];
+  const toRemove = new Set<string>(hotspot.itemRemovals || []);
+  if (hotspot.consumeRequiredItem) {
+    collectRequiredItemIds(hotspot).forEach((id) => toRemove.add(id));
+  }
+  if (toRemove.size > 0) {
+    nextInv = nextInv.filter((id) => {
+      if (toRemove.has(id)) {
+        removedItems.push(id);
+        return false;
+      }
+      return true;
+    });
+  }
+
   let collectedItemId: string | undefined;
-  const nextInv = [...inventory];
   if (hotspot.itemRewardId && !nextInv.includes(hotspot.itemRewardId)) {
     nextInv.push(hotspot.itemRewardId);
     collectedItemId = hotspot.itemRewardId;
@@ -490,6 +842,16 @@ export function applyHotspotEffects(
     nextTriggered.push(hotspot.id);
   }
 
+  // Evaluate conditional destinations using updated state (post-effects & post-inventory)
+  const target = resolveConditionalTarget(
+    hotspot.conditionalTargets,
+    hotspot.targetSceneId,
+    eff.variables,
+    nextInv,
+    nextTriggered,
+    projectItems
+  );
+
   return {
     blocked: false,
     variables: eff.variables,
@@ -498,6 +860,264 @@ export function applyHotspotEffects(
     changes: eff.changes,
     visibleChanges: eff.visibleChanges,
     collectedItemId,
+    removedItems,
+    resolvedTargetSceneId: target.targetSceneId,
+    matchedConditionalTarget: target.matchedConditionalTarget,
+  };
+}
+
+/**
+ * Returns deterministic CSS lighting overlay values for a lighting preset.
+ */
+export function getLightingOverlayStyle(
+  lighting?: VNLightingPreset,
+  customColor?: string,
+  customOpacity?: number
+): { background: string; opacity: number; mixBlendMode: string } | null {
+  if (!lighting || lighting === 'none') {
+    if (customColor) {
+      return {
+        background: customColor,
+        opacity: typeof customOpacity === 'number' ? Math.max(0, Math.min(1, customOpacity)) : 0.28,
+        mixBlendMode: 'multiply',
+      };
+    }
+    return null;
+  }
+
+  const presets: Record<
+    Exclude<VNLightingPreset, 'none'>,
+    { background: string; opacity: number; mixBlendMode: string }
+  > = {
+    warm: { background: 'rgba(245, 158, 11, 0.35)', opacity: 0.75, mixBlendMode: 'soft-light' },
+    cold: { background: 'rgba(56, 189, 248, 0.32)', opacity: 0.75, mixBlendMode: 'color' },
+    dark: { background: 'rgba(2, 6, 23, 0.78)', opacity: 0.72, mixBlendMode: 'multiply' },
+    sunset: { background: 'linear-gradient(180deg, rgba(249,115,22,0.38) 0%, rgba(159,18,57,0.42) 100%)', opacity: 0.85, mixBlendMode: 'soft-light' },
+    emerald: { background: 'rgba(16, 185, 129, 0.3)', opacity: 0.7, mixBlendMode: 'color' },
+    crimson: { background: 'rgba(220, 38, 38, 0.38)', opacity: 0.78, mixBlendMode: 'multiply' },
+    noir: { background: 'rgba(15, 23, 42, 0.88)', opacity: 0.9, mixBlendMode: 'saturation' },
+  };
+
+  const base = presets[lighting];
+  if (!base) return null;
+  return {
+    background: customColor || base.background,
+    opacity: typeof customOpacity === 'number' ? Math.max(0, Math.min(1, customOpacity)) : base.opacity,
+    mixBlendMode: base.mixBlendMode,
+  };
+}
+
+/**
+ * Applies a VNFxDirective cleanly to the current VNActiveFxState.
+ * Semantics:
+ * - resetFx: clears overrides back to scene baseline.
+ * - persistence: 'dialogue' (reverted on next line/scene), 'scene' (cleared on scene change), 'global' (survives scene changes).
+ * - durationMs: optional expiry timestamp (expiresAt) for temporary atmospheric bursts.
+ */
+export function resolveFxState(
+  currentScene: VNScene | undefined,
+  currentFx: VNActiveFxState | undefined,
+  directive: VNFxDirective | undefined,
+  nowMs: number = Date.now()
+): VNActiveFxState | undefined {
+  if (!directive) return currentFx;
+  if (directive.resetFx) return undefined;
+
+  const base: VNActiveFxState = {
+    ...(currentFx || {}),
+    layerOverrides: { ...(currentFx?.layerOverrides || {}) },
+  };
+
+  if (directive.weatherEffect !== undefined) {
+    base.weatherEffect = directive.weatherEffect;
+  }
+  if (directive.lighting !== undefined) {
+    base.lighting = directive.lighting;
+  }
+  if (directive.lightingColor !== undefined) {
+    base.lightingColor = directive.lightingColor;
+  }
+  if (directive.lightingOpacity !== undefined) {
+    base.lightingOpacity = directive.lightingOpacity;
+  }
+  if (Array.isArray(directive.layerOps)) {
+    const overrides = base.layerOverrides || {};
+    directive.layerOps.forEach((op) => {
+      if (!op || !op.layerId) return;
+      const sceneLayer = currentScene?.customLayers?.find((l) => l.id === op.layerId);
+      const prev = overrides[op.layerId] || {};
+      const currentEnabled = prev.enabled !== undefined ? prev.enabled : sceneLayer?.enabled !== false;
+      const currentOpacity = prev.opacity !== undefined ? prev.opacity : sceneLayer?.opacity ?? 1;
+      if (op.action === 'show') {
+        overrides[op.layerId] = { ...prev, enabled: true };
+      } else if (op.action === 'hide') {
+        overrides[op.layerId] = { ...prev, enabled: false };
+      } else if (op.action === 'toggle') {
+        overrides[op.layerId] = { ...prev, enabled: !currentEnabled };
+      } else if (op.action === 'set_opacity') {
+        overrides[op.layerId] = {
+          ...prev,
+          opacity: typeof op.opacity === 'number' ? Math.max(0, Math.min(1, op.opacity)) : currentOpacity,
+        };
+      }
+    });
+    base.layerOverrides = overrides;
+  }
+
+  base.persistence = directive.persistence || 'scene';
+  base.expiresAt =
+    typeof directive.durationMs === 'number' && directive.durationMs > 0
+      ? nowMs + directive.durationMs
+      : undefined;
+
+  return base;
+}
+
+/**
+ * Computes effective FX (weather, lighting, custom layers) for rendering a scene.
+ */
+export function resolveEffectiveSceneFx(
+  scene: VNScene | undefined,
+  activeFx: VNActiveFxState | undefined,
+  nowMs: number = Date.now()
+): {
+  weatherEffect: VNWeatherEffect;
+  lighting: VNLightingPreset;
+  lightingColor?: string;
+  lightingOpacity?: number;
+  layers: VNStageLayer[];
+} {
+  const validFx =
+    activeFx && (!activeFx.expiresAt || activeFx.expiresAt > nowMs)
+      ? activeFx
+      : undefined;
+  const weatherEffect: VNWeatherEffect =
+    validFx?.weatherEffect !== undefined
+      ? validFx.weatherEffect
+      : scene?.weatherEffect || 'none';
+  const lighting: VNLightingPreset =
+    validFx?.lighting !== undefined ? validFx.lighting : scene?.lighting || 'none';
+  const lightingColor =
+    validFx?.lightingColor !== undefined
+      ? validFx.lightingColor
+      : scene?.lightingColor;
+  const lightingOpacity =
+    validFx?.lightingOpacity !== undefined
+      ? validFx.lightingOpacity
+      : scene?.lightingOpacity;
+  const layers = (scene?.customLayers || []).map((layer) => {
+    const ov = validFx?.layerOverrides?.[layer.id];
+    if (!ov) return layer;
+    return {
+      ...layer,
+      enabled: ov.enabled !== undefined ? ov.enabled : layer.enabled,
+      opacity: ov.opacity !== undefined ? ov.opacity : layer.opacity,
+    };
+  });
+
+  return { weatherEffect, lighting, lightingColor, lightingOpacity, layers };
+}
+
+/**
+ * Resolves PAC scene narrative state (intro vs pending vs completed vs ambient end message)
+ * without forcing generic placeholder text when hideGenericPrompts or custom copy is configured.
+ */
+export function resolvePacSceneStatus(
+  scene: VNScene | undefined,
+  variables: Record<string, number>,
+  inventory: string[],
+  triggeredHotspots: string[] = [],
+  visitedSceneIds: string[] = [],
+  projectItems?: VNInventoryItem[]
+): {
+  isRevisit: boolean;
+  pendingHotspotCount: number;
+  allConsumableResolved: boolean;
+  activeMessage?: string;
+  messageKind: 'intro' | 'pending' | 'confrontation' | 'completed' | 'none';
+} {
+  if (!scene || scene.mode !== 'point_and_click') {
+    return {
+      isRevisit: false,
+      pendingHotspotCount: 0,
+      allConsumableResolved: false,
+      messageKind: 'none',
+    };
+  }
+  const isRevisit = visitedSceneIds.includes(scene.id);
+  const hotspots = scene.hotspots || [];
+  const consumableHotspots = hotspots.filter((h) => h.consumedOnce);
+  const pendingHotspots = hotspots.filter((h) => {
+    const st = evaluateHotspotState(h, variables, inventory, triggeredHotspots, projectItems);
+    return !st.consumed && !st.isLocked;
+  });
+  const pendingConsumable = consumableHotspots.filter(
+    (h) => !triggeredHotspots.includes(h.id)
+  );
+  const allConsumableResolved =
+    consumableHotspots.length > 0 && pendingConsumable.length === 0;
+  const pac = scene.pacStates;
+
+  if (allConsumableResolved && pac?.completedMessage) {
+    return {
+      isRevisit,
+      pendingHotspotCount: pendingHotspots.length,
+      allConsumableResolved: true,
+      activeMessage: pac.completedMessage,
+      messageKind: 'completed',
+    };
+  }
+
+  const hasActiveConfrontation = (scene.dialogues || []).some(
+    (d) =>
+      d.role === 'confrontation' &&
+      shouldDisplayDialogue(d, variables, inventory, triggeredHotspots)
+  );
+  if (hasActiveConfrontation && pac?.confrontationText) {
+    return {
+      isRevisit,
+      pendingHotspotCount: pendingHotspots.length,
+      allConsumableResolved,
+      activeMessage: pac.confrontationText,
+      messageKind: 'confrontation',
+    };
+  }
+
+  if (!isRevisit && pac?.introMessage) {
+    return {
+      isRevisit,
+      pendingHotspotCount: pendingHotspots.length,
+      allConsumableResolved,
+      activeMessage: pac.introMessage,
+      messageKind: 'intro',
+    };
+  }
+
+  if (pendingHotspots.length > 0 && pac?.pendingHint) {
+    return {
+      isRevisit,
+      pendingHotspotCount: pendingHotspots.length,
+      allConsumableResolved,
+      activeMessage: pac.pendingHint,
+      messageKind: 'pending',
+    };
+  }
+
+  if (pac?.hideGenericPrompts) {
+    return {
+      isRevisit,
+      pendingHotspotCount: pendingHotspots.length,
+      allConsumableResolved,
+      messageKind: 'none',
+    };
+  }
+
+  return {
+    isRevisit,
+    pendingHotspotCount: pendingHotspots.length,
+    allConsumableResolved,
+    activeMessage: 'Modo Point & Click: Clique nos pontos interativos do cenário.',
+    messageKind: 'pending',
   };
 }
 

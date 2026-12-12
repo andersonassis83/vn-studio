@@ -582,6 +582,16 @@ export function generateStandaloneGameHtml(
       pointer-events: none;
       z-index: 4;
     }
+    #lighting-overlay {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 6;
+      transition: background 0.45s ease, opacity 0.45s ease;
+      display: none;
+    }
 
     /* Characters Stage (framed above ADV dialogue dock) */
     #characters-stage {
@@ -680,6 +690,187 @@ export function generateStandaloneGameHtml(
     }
     .hud-collapsed #inventory-footer .hide-when-collapsed {
       display: none !important;
+    }
+
+    /* Visual Appreciation Mode (Hides HUD, dialogue, choices & hotspots while keeping stage & characters visible) */
+    .ui-hidden #hud-top-bar,
+    .ui-hidden #stage-middle-region,
+    .ui-hidden #inventory-footer,
+    .ui-hidden #pac-hotspots-container,
+    .ui-hidden #pac-observation-box,
+    .ui-hidden #floating-toast {
+      display: none !important;
+    }
+    #ui-restore-overlay {
+      display: none;
+      position: absolute;
+      inset: 0;
+      z-index: 42;
+      cursor: pointer;
+      align-items: flex-start;
+      justify-content: flex-end;
+      padding: 1rem;
+    }
+    .ui-hidden #ui-restore-overlay {
+      display: flex;
+    }
+    #btn-restore-ui {
+      min-height: 40px;
+      padding: 0.5rem 1rem;
+      border-radius: 9999px;
+      background: rgba(2, 6, 23, 0.78);
+      border: 1px solid rgba(148, 163, 184, 0.55);
+      color: #f8fafc;
+      font-size: 0.75rem;
+      font-weight: 700;
+      cursor: pointer;
+      backdrop-filter: blur(10px);
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.65);
+    }
+    #btn-restore-ui:hover {
+      background: rgba(15, 23, 42, 0.96);
+      border-color: #f59e0b;
+    }
+
+    /* Save / Load Cards (Responsive Desktop & Mobile) */
+    .save-section-label {
+      font-size: 0.68rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: #94a3b8;
+      margin-bottom: 0.35rem;
+    }
+    .save-section-label.auto {
+      color: #38bdf8;
+    }
+    .save-slot-card {
+      padding: 0.75rem;
+      border-radius: 0.75rem;
+      border: 1px solid rgba(51, 65, 85, 0.8);
+      background: rgba(2, 6, 23, 0.55);
+      display: flex;
+      flex-direction: column;
+      gap: 0.6rem;
+    }
+    .save-slot-card.is-auto {
+      border-color: rgba(56, 189, 248, 0.45);
+      background: rgba(8, 47, 73, 0.25);
+    }
+    .save-slot-main {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+    }
+    .save-thumb {
+      position: relative;
+      width: 108px;
+      aspect-ratio: 16 / 9;
+      border-radius: 0.5rem;
+      overflow: hidden;
+      background: #0f172a;
+      border: 1px solid rgba(51, 65, 85, 0.8);
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #475569;
+      font-size: 1.1rem;
+    }
+    .save-thumb img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .save-badge {
+      position: absolute;
+      top: 0.25rem;
+      left: 0.25rem;
+      font-family: monospace;
+      font-size: 0.62rem;
+      font-weight: 800;
+      padding: 0.1rem 0.38rem;
+      border-radius: 0.3rem;
+      background: rgba(2, 6, 23, 0.9);
+      color: #fbbf24;
+      border: 1px solid rgba(71, 85, 105, 0.8);
+    }
+    .save-badge.auto {
+      background: #38bdf8;
+      color: #020617;
+      border-color: #7dd3fc;
+    }
+    .save-meta {
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+    .save-scene-title {
+      font-size: 0.86rem;
+      font-weight: 700;
+      color: #f8fafc;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .save-sub-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.45rem 0.75rem;
+      font-size: 0.7rem;
+      color: #94a3b8;
+      margin-top: 0.2rem;
+    }
+    .save-playtime {
+      font-family: monospace;
+      color: #fcd34d;
+    }
+    .save-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.4rem;
+      align-items: center;
+      justify-content: flex-end;
+      flex-shrink: 0;
+    }
+    .save-confirm-bar {
+      padding: 0.55rem 0.7rem;
+      border-radius: 0.55rem;
+      font-size: 0.72rem;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+    }
+    .save-confirm-bar.overwrite {
+      background: rgba(120, 53, 15, 0.55);
+      border: 1px solid rgba(245, 158, 11, 0.55);
+      color: #fde68a;
+    }
+    .save-confirm-bar.delete {
+      background: rgba(136, 19, 55, 0.55);
+      border: 1px solid rgba(244, 63, 94, 0.55);
+      color: #fecdd3;
+    }
+    @media (max-width: 640px) {
+      .save-slot-main {
+        flex-direction: column;
+        align-items: stretch;
+      }
+      .save-thumb {
+        width: 100%;
+      }
+      .save-actions {
+        justify-content: flex-start;
+      }
+      #ui-restore-overlay {
+        align-items: flex-end;
+        justify-content: center;
+      }
     }
 
     /* Point & Click (PAC) Mode Styles */
@@ -1442,6 +1633,9 @@ export function generateStandaloneGameHtml(
       <!-- Weather Particles Canvas -->
       <canvas id="weather-canvas"></canvas>
 
+      <!-- Dynamic Lighting Overlay -->
+      <div id="lighting-overlay"></div>
+
       <!-- Characters on Stage -->
       <div id="characters-stage"></div>
 
@@ -1451,7 +1645,8 @@ export function generateStandaloneGameHtml(
       <!-- Top Controls HUD -->
       <div id="hud-top-bar">
         <div class="hud-btn-group">
-          <button class="btn-icon" onclick="openMenuModal()">Menu</button>
+          <button class="btn-icon" onclick="openSavesModal('save')" title="Salvar Progresso">Salvar</button>
+          <button class="btn-icon" onclick="openSavesModal('load')" title="Carregar Jogo Salvo">Carregar</button>
           <button class="btn-icon" id="btn-rollback" onclick="rollbackStep()" title="Voltar Fala (←)" disabled>↩ Voltar</button>
           <button class="btn-icon" onclick="openBacklogModal()">Histórico</button>
           <button class="btn-icon" onclick="toggleAttributesModal()">Atributos</button>
@@ -1463,8 +1658,17 @@ export function generateStandaloneGameHtml(
           <button class="btn-icon" id="btn-auto" onclick="toggleAutoPlay()">Auto: OFF</button>
           <button class="btn-icon" id="btn-aspect" onclick="toggleAspect()">Tela</button>
           <button class="btn-icon" id="btn-audio" onclick="toggleMute()">Som: ON</button>
+          <button class="btn-icon" id="btn-hide-ui" onclick="setUiHidden(true)" title="Ocultar Interface (H)">👁</button>
           <button class="btn-icon" onclick="toggleFullscreen()">Tela Cheia</button>
         </div>
+      </div>
+
+      <!-- Full-stage safe click catcher to restore UI without advancing dialogue -->
+      <div id="ui-restore-overlay" onclick="handleRestoreOverlayClick(event)">
+        <button type="button" id="btn-restore-ui" onclick="handleRestoreOverlayClick(event)" title="Mostrar Interface (H ou Esc)">
+          <span>👁</span>
+          <span>Mostrar Interface</span>
+        </button>
       </div>
 
       <!-- Middle Stage Container (NVL Reader + Bottom-Docked ADV Choices & Dialogue) -->
@@ -1596,12 +1800,22 @@ export function generateStandaloneGameHtml(
 
   <!-- Saves / Loads Modal -->
   <div id="modal-saves" class="modal-overlay" style="display: none;">
-    <div class="modal-card">
-      <div class="modal-title">
+    <div class="modal-card" style="max-width: 680px;">
+      <div class="modal-title" style="gap: 0.5rem; flex-wrap: wrap;">
         <span id="saves-modal-title">Salvar / Carregar Progresso</span>
-        <button class="modal-close" onclick="closeModal('modal-saves')">&times;</button>
+        <div style="display: flex; align-items: center; gap: 0.45rem;">
+          <div id="saves-mode-tabs" style="display: none; gap: 0.25rem; background: rgba(2,6,23,0.8); padding: 0.2rem; border-radius: 0.5rem; border: 1px solid rgba(51,65,85,0.7);">
+            <button type="button" class="btn-icon" id="tab-saves-save" style="padding: 0.25rem 0.6rem; font-size: 0.7rem;" onclick="switchSavesMode('save')">Salvar</button>
+            <button type="button" class="btn-icon" id="tab-saves-load" style="padding: 0.25rem 0.6rem; font-size: 0.7rem;" onclick="switchSavesMode('load')">Carregar</button>
+          </div>
+          <button class="modal-close" onclick="closeModal('modal-saves')">&times;</button>
+        </div>
       </div>
-      <div id="save-slots-list" class="modal-scroll-body" style="display: flex; flex-direction: column; gap: 0.75rem;"></div>
+      <div id="save-slots-list" class="modal-scroll-body" style="display: flex; flex-direction: column; gap: 0.65rem;"></div>
+      <div style="margin-top: 0.75rem; padding-top: 0.65rem; border-top: 1px solid rgba(255,255,255,0.1); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem; font-size: 0.7rem; color: #94a3b8; flex-shrink: 0;">
+        <span id="saves-modal-footer-note">Dados salvos localmente e isolados por projeto.</span>
+        <button class="btn-icon" onclick="closeModal('modal-saves')">Voltar</button>
+      </div>
     </div>
   </div>
 
@@ -1714,6 +1928,7 @@ export function generateStandaloneGameHtml(
         <span id="backpack-combine-label">Selecione outro item para combinar</span>
         <button class="btn-icon" onclick="cancelBackpackCombine()">Cancelar</button>
       </div>
+      <div id="backpack-category-filters" style="display: flex; flex-wrap: wrap; gap: 0.35rem; margin-bottom: 0.75rem; flex-shrink: 0;"></div>
       <div id="backpack-grid" class="modal-scroll-body" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 0.75rem; align-content: start;"></div>
     </div>
   </div>
@@ -1730,6 +1945,23 @@ export function generateStandaloneGameHtml(
     let dialogueIndex = 0;
     let variables = {};
     let inventory = [];
+    let triggeredHotspots = [];
+    let completedDialogueIds = [];
+    let visitedSceneIds = [];
+    let activeFx = null;
+    let fxExpireTimer = null;
+    let activeObservation = null;
+    let isUiHidden = false;
+    let playTimeSeconds = 0;
+    let savesModalOpenedFromGame = false;
+    let currentSavesModalMode = 'load';
+    let confirmSaveAction = null;
+    const MANUAL_SAVE_SLOT_COUNT = 6;
+    const AUTOSAVE_SLOT_NUMBER = 0;
+    const SAVES_STORAGE_KEY = 'vn_studio_saves_' + PROJECT.id;
+    const LEGACY_SAVE_PREFIX = 'vn_save_' + PROJECT.id + '_';
+    const AUTOSAVE_ENABLED = PROJECT.settings?.autosaveEnabled !== false;
+    let backpackCategoryFilter = 'all';
     let selectedInspectItemId = null;
     let combiningSourceItemId = null;
     let isChoicesOpen = false;
@@ -1798,44 +2030,344 @@ export function generateStandaloneGameHtml(
       }
     }
 
-    function shouldShowDialogue(d) {
+    function getItemLifecycle(item) {
+      if (!item) return 'permanent';
+      if (item.lifecycle === 'permanent' || item.lifecycle === 'disposable') return item.lifecycle;
+      if (item.consumeOnUse || item.category === 'consumable') return 'disposable';
+      return 'permanent';
+    }
+
+    function itemHasAnyRecipe(itemId) {
+      if (!itemId || !Array.isArray(PROJECT.itemRecipes)) return false;
+      return PROJECT.itemRecipes.some(r => r.itemAId === itemId || r.itemBId === itemId);
+    }
+
+    function shouldConsumeRecipeIngredient(recipe, slot) {
+      if (slot === 'A' && typeof recipe.consumeItemA === 'boolean') return recipe.consumeItemA;
+      if (slot === 'B' && typeof recipe.consumeItemB === 'boolean') return recipe.consumeItemB;
+      return recipe.consumeIngredients !== false;
+    }
+
+    function collectRequiredItemIds(spec) {
+      const seen = {};
+      const out = [];
+      if (spec && spec.requiredItemId && String(spec.requiredItemId).trim()) {
+        seen[spec.requiredItemId] = true;
+        out.push(spec.requiredItemId);
+      }
+      if (spec && Array.isArray(spec.requiredItemIds)) {
+        spec.requiredItemIds.forEach(id => {
+          if (id && String(id).trim() && !seen[id]) {
+            seen[id] = true;
+            out.push(id);
+          }
+        });
+      }
+      return out;
+    }
+
+    function evalCompoundConditions(spec) {
+      if (!spec) return { passed: true };
+      const reqItems = collectRequiredItemIds(spec);
+      const reqHotspots = Array.isArray(spec.requiredHotspotIds)
+        ? spec.requiredHotspotIds.filter(id => Boolean(id && String(id).trim()))
+        : [];
+      const allConds = [];
+      if (spec.condition && spec.condition.variableKey) allConds.push(spec.condition);
+      if (Array.isArray(spec.conditions)) {
+        spec.conditions.forEach(c => { if (c && c.variableKey) allConds.push(c); });
+      }
+      if (reqItems.length + reqHotspots.length + allConds.length === 0) {
+        return { passed: true };
+      }
+      const logic = spec.conditionLogic === 'any' ? 'any' : 'all';
+      const checkItem = id => inventory.includes(id);
+      const checkHs = id => triggeredHotspots.includes(id);
+      const checkVar = c => evalVarCond(c);
+
+      if (logic === 'any') {
+        if (reqItems.some(checkItem) || reqHotspots.some(checkHs) || allConds.some(checkVar)) {
+          return { passed: true };
+        }
+        if (spec.conditionFailedMessage) return { passed: false, reason: spec.conditionFailedMessage };
+        if (reqItems.length > 0 && allConds.length === 0 && reqHotspots.length === 0) {
+          const names = reqItems.map(id => {
+            const it = (PROJECT.items || []).find(i => i.id === id);
+            return it ? it.name : id;
+          }).join(' OU ');
+          return { passed: false, reason: spec.requiredItemFailedMessage || ('Requer item: ' + names) };
+        }
+        const parts = [];
+        reqItems.forEach(id => {
+          const it = (PROJECT.items || []).find(i => i.id === id);
+          parts.push('Item: ' + (it ? it.name : id));
+        });
+        reqHotspots.forEach(id => parts.push('Evento: ' + id));
+        allConds.forEach(c => parts.push(c.variableKey + ' ' + c.operator + ' ' + c.value));
+        return { passed: false, reason: 'Requer: ' + parts.join(' OU ') };
+      }
+
+      const missingItem = reqItems.find(id => !checkItem(id));
+      if (missingItem) {
+        const reqItem = (PROJECT.items || []).find(i => i.id === missingItem);
+        return {
+          passed: false,
+          reason: spec.requiredItemFailedMessage || ('Requer item: ' + (reqItem ? reqItem.name : missingItem))
+        };
+      }
+      const missingHs = reqHotspots.find(id => !checkHs(id));
+      if (missingHs) {
+        return {
+          passed: false,
+          reason: spec.conditionFailedMessage || ('Requer interação anterior: ' + missingHs)
+        };
+      }
+      const failedVar = allConds.find(c => !checkVar(c));
+      if (failedVar) {
+        const summary = allConds.map(c => c.variableKey + ' ' + c.operator + ' ' + c.value).join(' E ');
+        return {
+          passed: false,
+          reason: spec.conditionFailedMessage || ('Requer: ' + summary)
+        };
+      }
+      return { passed: true };
+    }
+
+    function resolveConditionalTarget(targets, fallbackSceneId) {
+      if (Array.isArray(targets)) {
+        for (let i = 0; i < targets.length; i++) {
+          const t = targets[i];
+          if (!t || !t.targetSceneId) continue;
+          if (evalCompoundConditions(t).passed) {
+            return { targetSceneId: t.targetSceneId, matched: t };
+          }
+        }
+      }
+      return { targetSceneId: fallbackSceneId || undefined };
+    }
+
+    function evalHotspotState(h) {
+      const consumed = Boolean(h.consumedOnce && triggeredHotspots.includes(h.id));
+      if (consumed) {
+        return { consumed: true, visible: false, isLocked: false, resolvedTargetSceneId: h.targetSceneId };
+      }
+      const check = evalCompoundConditions(h);
+      const isLocked = !check.passed;
+      const visible = !isLocked || h.showWhenLocked === true;
+      const resTarget = resolveConditionalTarget(h.conditionalTargets, h.targetSceneId);
+      return {
+        consumed: false,
+        visible,
+        isLocked,
+        reason: isLocked ? check.reason : undefined,
+        resolvedTargetSceneId: resTarget.targetSceneId
+      };
+    }
+
+    function getLightingOverlayStyle(lighting, customColor, customOpacity) {
+      if (!lighting || lighting === 'none') {
+        if (customColor) {
+          return {
+            background: customColor,
+            opacity: typeof customOpacity === 'number' ? Math.max(0, Math.min(1, customOpacity)) : 0.28,
+            mixBlendMode: 'multiply'
+          };
+        }
+        return null;
+      }
+      const presets = {
+        warm: { background: 'rgba(245, 158, 11, 0.35)', opacity: 0.75, mixBlendMode: 'soft-light' },
+        cold: { background: 'rgba(56, 189, 248, 0.32)', opacity: 0.75, mixBlendMode: 'color' },
+        dark: { background: 'rgba(2, 6, 23, 0.78)', opacity: 0.72, mixBlendMode: 'multiply' },
+        sunset: { background: 'linear-gradient(180deg, rgba(249,115,22,0.38) 0%, rgba(159,18,57,0.42) 100%)', opacity: 0.85, mixBlendMode: 'soft-light' },
+        emerald: { background: 'rgba(16, 185, 129, 0.3)', opacity: 0.7, mixBlendMode: 'color' },
+        crimson: { background: 'rgba(220, 38, 38, 0.38)', opacity: 0.78, mixBlendMode: 'multiply' },
+        noir: { background: 'rgba(15, 23, 42, 0.88)', opacity: 0.9, mixBlendMode: 'saturation' }
+      };
+      const base = presets[lighting];
+      if (!base) return null;
+      return {
+        background: customColor || base.background,
+        opacity: typeof customOpacity === 'number' ? Math.max(0, Math.min(1, customOpacity)) : base.opacity,
+        mixBlendMode: base.mixBlendMode
+      };
+    }
+
+    function applyLightingOverlay(lighting, customColor, customOpacity) {
+      const el = document.getElementById('lighting-overlay');
+      if (!el) return;
+      const st = getLightingOverlayStyle(lighting, customColor, customOpacity);
+      if (!st) {
+        el.style.display = 'none';
+        return;
+      }
+      el.style.display = 'block';
+      el.style.background = st.background;
+      el.style.opacity = String(st.opacity);
+      el.style.mixBlendMode = st.mixBlendMode;
+    }
+
+    function cloneFxState(fx) {
+      if (!fx) return null;
+      const layerOverrides = {};
+      if (fx.layerOverrides) {
+        Object.keys(fx.layerOverrides).forEach(k => {
+          layerOverrides[k] = Object.assign({}, fx.layerOverrides[k]);
+        });
+      }
+      return Object.assign({}, fx, { layerOverrides });
+    }
+
+    function resolveFxState(currentScene, currentFx, directive, nowMs) {
+      if (!directive) return currentFx;
+      if (directive.resetFx) return null;
+      const base = cloneFxState(currentFx) || { layerOverrides: {} };
+      if (!base.layerOverrides) base.layerOverrides = {};
+      if (directive.weatherEffect !== undefined) base.weatherEffect = directive.weatherEffect;
+      if (directive.lighting !== undefined) base.lighting = directive.lighting;
+      if (directive.lightingColor !== undefined) base.lightingColor = directive.lightingColor;
+      if (directive.lightingOpacity !== undefined) base.lightingOpacity = directive.lightingOpacity;
+      if (Array.isArray(directive.layerOps)) {
+        directive.layerOps.forEach(op => {
+          if (!op || !op.layerId) return;
+          const sceneLayer = currentScene && Array.isArray(currentScene.customLayers)
+            ? currentScene.customLayers.find(l => l.id === op.layerId)
+            : null;
+          const prev = base.layerOverrides[op.layerId] || {};
+          const curEnabled = prev.enabled !== undefined ? prev.enabled : (sceneLayer ? sceneLayer.enabled !== false : true);
+          const curOpacity = prev.opacity !== undefined ? prev.opacity : (sceneLayer && typeof sceneLayer.opacity === 'number' ? sceneLayer.opacity : 1);
+          if (op.action === 'show') {
+            base.layerOverrides[op.layerId] = Object.assign({}, prev, { enabled: true });
+          } else if (op.action === 'hide') {
+            base.layerOverrides[op.layerId] = Object.assign({}, prev, { enabled: false });
+          } else if (op.action === 'toggle') {
+            base.layerOverrides[op.layerId] = Object.assign({}, prev, { enabled: !curEnabled });
+          } else if (op.action === 'set_opacity') {
+            base.layerOverrides[op.layerId] = Object.assign({}, prev, {
+              opacity: typeof op.opacity === 'number' ? Math.max(0, Math.min(1, op.opacity)) : curOpacity
+            });
+          }
+        });
+      }
+      base.persistence = directive.persistence || 'scene';
+      const now = typeof nowMs === 'number' ? nowMs : Date.now();
+      base.expiresAt = typeof directive.durationMs === 'number' && directive.durationMs > 0
+        ? now + directive.durationMs
+        : undefined;
+      return base;
+    }
+
+    function resolveEffectiveSceneFx(scene, fx, nowMs) {
+      const now = typeof nowMs === 'number' ? nowMs : Date.now();
+      const validFx = fx && (!fx.expiresAt || fx.expiresAt > now) ? fx : null;
+      const weatherEffect = validFx && validFx.weatherEffect !== undefined
+        ? validFx.weatherEffect
+        : (scene && scene.weatherEffect) || 'none';
+      const lighting = validFx && validFx.lighting !== undefined
+        ? validFx.lighting
+        : (scene && scene.lighting) || 'none';
+      const lightingColor = validFx && validFx.lightingColor !== undefined
+        ? validFx.lightingColor
+        : (scene ? scene.lightingColor : undefined);
+      const lightingOpacity = validFx && validFx.lightingOpacity !== undefined
+        ? validFx.lightingOpacity
+        : (scene ? scene.lightingOpacity : undefined);
+      const layers = ((scene && scene.customLayers) || []).map(layer => {
+        const ov = validFx && validFx.layerOverrides && validFx.layerOverrides[layer.id];
+        if (!ov) return layer;
+        return Object.assign({}, layer, {
+          enabled: ov.enabled !== undefined ? ov.enabled : layer.enabled,
+          opacity: ov.opacity !== undefined ? ov.opacity : layer.opacity
+        });
+      });
+      return { weatherEffect, lighting, lightingColor, lightingOpacity, layers };
+    }
+
+    function scheduleFxExpiry() {
+      if (fxExpireTimer) { clearTimeout(fxExpireTimer); fxExpireTimer = null; }
+      if (!activeFx || !activeFx.expiresAt) return;
+      const remaining = activeFx.expiresAt - Date.now();
+      const sc = PROJECT.scenes.find(s => s.id === currentSceneId);
+      if (remaining <= 0) {
+        activeFx = null;
+        if (sc) applySceneEffectiveFx(sc);
+        return;
+      }
+      fxExpireTimer = setTimeout(() => {
+        activeFx = null;
+        const cur = PROJECT.scenes.find(s => s.id === currentSceneId);
+        if (cur) applySceneEffectiveFx(cur);
+      }, remaining + 20);
+    }
+
+    function applySceneEffectiveFx(scene) {
+      const eff = resolveEffectiveSceneFx(scene, activeFx, Date.now());
+      startWeather(eff.weatherEffect);
+      applyLightingOverlay(eff.lighting, eff.lightingColor, eff.lightingOpacity);
+      renderCustomLayers(eff.layers);
+      scheduleFxExpiry();
+    }
+
+    function resolvePacSceneStatus(scene) {
+      if (!scene || scene.mode !== 'point_and_click') {
+        return { isRevisit: false, pendingHotspotCount: 0, allConsumableResolved: false, messageKind: 'none' };
+      }
+      const isRevisit = visitedSceneIds.includes(scene.id);
+      const hotspots = scene.hotspots || [];
+      const consumable = hotspots.filter(h => h.consumedOnce);
+      const pending = hotspots.filter(h => {
+        const st = evalHotspotState(h);
+        return !st.consumed && !st.isLocked;
+      });
+      const pendingConsumable = consumable.filter(h => !triggeredHotspots.includes(h.id));
+      const allConsumableResolved = consumable.length > 0 && pendingConsumable.length === 0;
+      const pac = scene.pacStates || {};
+      if (allConsumableResolved && pac.completedMessage) {
+        return { isRevisit, pendingHotspotCount: pending.length, allConsumableResolved: true, activeMessage: pac.completedMessage, messageKind: 'completed' };
+      }
+      const hasConfrontation = (scene.dialogues || []).some(d => d.role === 'confrontation' && shouldShowDialogue(d, scene));
+      if (hasConfrontation && pac.confrontationText) {
+        return { isRevisit, pendingHotspotCount: pending.length, allConsumableResolved, activeMessage: pac.confrontationText, messageKind: 'confrontation' };
+      }
+      if (!isRevisit && pac.introMessage) {
+        return { isRevisit, pendingHotspotCount: pending.length, allConsumableResolved, activeMessage: pac.introMessage, messageKind: 'intro' };
+      }
+      if (pending.length > 0 && pac.pendingHint) {
+        return { isRevisit, pendingHotspotCount: pending.length, allConsumableResolved, activeMessage: pac.pendingHint, messageKind: 'pending' };
+      }
+      if (pac.hideGenericPrompts) {
+        return { isRevisit, pendingHotspotCount: pending.length, allConsumableResolved, messageKind: 'none' };
+      }
+      return {
+        isRevisit,
+        pendingHotspotCount: pending.length,
+        allConsumableResolved,
+        activeMessage: 'Explore o cenário interagindo com os pontos disponíveis na tela.',
+        messageKind: 'pending'
+      };
+    }
+
+    function shouldShowDialogue(d, sceneOpt) {
       if (!d) return false;
-      if (d.requiredItemId && !inventory.includes(d.requiredItemId)) return false;
-      if (d.condition && !evalVarCond(d.condition)) return false;
-      return true;
+      if (d.once && completedDialogueIds.includes(d.id)) return false;
+      const sc = sceneOpt || (PROJECT.scenes || []).find(s => s.id === currentSceneId);
+      const isRevisit = Boolean(sc && visitedSceneIds.includes(sc.id));
+      const repeatIntro = Boolean(sc && sc.pacStates && sc.pacStates.repeatIntroOnRevisit === true);
+      if (d.role === 'intro' && isRevisit && !repeatIntro && completedDialogueIds.includes(d.id)) return false;
+      return evalCompoundConditions(d).passed;
     }
 
     function findNextValidDialogue(scene, startIdx) {
       if (!scene || !Array.isArray(scene.dialogues)) return -1;
       for (let i = Math.max(0, startIdx); i < scene.dialogues.length; i++) {
-        if (shouldShowDialogue(scene.dialogues[i])) return i;
+        if (shouldShowDialogue(scene.dialogues[i], scene)) return i;
       }
       return -1;
     }
 
     function evalChoiceLock(ch) {
-      if (ch.requiredItemId && !inventory.includes(ch.requiredItemId)) {
-        const reqItem = (PROJECT.items || []).find(i => i.id === ch.requiredItemId);
-        return {
-          isLocked: true,
-          reason: ch.requiredItemFailedMessage || ('Requer: ' + (reqItem ? reqItem.name : ch.requiredItemId))
-        };
-      }
-      const allConds = [];
-      if (ch.condition && ch.condition.variableKey) allConds.push(ch.condition);
-      if (Array.isArray(ch.conditions)) {
-        ch.conditions.forEach(c => { if (c && c.variableKey) allConds.push(c); });
-      }
-      if (allConds.length === 0) return { isLocked: false, reason: '' };
-      const logic = ch.conditionLogic || 'all';
-      const passed = logic === 'any'
-        ? allConds.some(c => evalVarCond(c))
-        : allConds.every(c => evalVarCond(c));
-      if (!passed) {
-        const summary = allConds.map(c => c.variableKey + ' ' + c.operator + ' ' + c.value).join(logic === 'any' ? ' OU ' : ' E ');
-        return { isLocked: true, reason: ch.conditionFailedMessage || ('Requer: ' + summary) };
-      }
-      return { isLocked: false, reason: '' };
+      const res = evalCompoundConditions(ch);
+      return { isLocked: !res.passed, reason: res.passed ? '' : (res.reason || '') };
     }
 
     function updateRollbackButton() {
@@ -1850,6 +2382,9 @@ export function generateStandaloneGameHtml(
         variables: Object.assign({}, variables),
         inventory: inventory.slice(),
         triggeredHotspots: triggeredHotspots.slice(),
+        completedDialogueIds: completedDialogueIds.slice(),
+        visitedSceneIds: visitedSceneIds.slice(),
+        activeFx: cloneFxState(activeFx),
         history: dialogueHistory.slice()
       });
       if (rollbackStack.length > 40) rollbackStack.shift();
@@ -1862,6 +2397,7 @@ export function generateStandaloneGameHtml(
       updateRollbackButton();
       if (typeTimer) { clearInterval(typeTimer); typeTimer = null; }
       if (autoTimer) { clearTimeout(autoTimer); autoTimer = null; }
+      if (fxExpireTimer) { clearTimeout(fxExpireTimer); fxExpireTimer = null; }
       isTyping = false;
       skipDialogueSideEffects = true;
       currentSceneId = snap.sceneId;
@@ -1869,6 +2405,9 @@ export function generateStandaloneGameHtml(
       variables = snap.variables || {};
       inventory = snap.inventory || [];
       triggeredHotspots = snap.triggeredHotspots || [];
+      completedDialogueIds = snap.completedDialogueIds || [];
+      visitedSceneIds = snap.visitedSceneIds || [];
+      activeFx = cloneFxState(snap.activeFx);
       dialogueHistory = snap.history || [];
       isChoicesOpen = false;
       combiningSourceItemId = null;
@@ -2268,8 +2807,15 @@ export function generateStandaloneGameHtml(
       initAudio();
       YT.signalGameReady();
       initVars();
+      playTimeSeconds = 0;
       inventory = [];
       triggeredHotspots = [];
+      completedDialogueIds = [];
+      visitedSceneIds = [];
+      activeFx = null;
+      activeObservation = null;
+      setUiHidden(false);
+      if (fxExpireTimer) { clearTimeout(fxExpireTimer); fxExpireTimer = null; }
       dialogueHistory = [];
       rollbackStack = [];
       updateRollbackButton();
@@ -2278,7 +2824,7 @@ export function generateStandaloneGameHtml(
       document.getElementById('title-screen').style.display = 'none';
       document.getElementById('ending-screen').style.display = 'none';
       updateInventoryFooter();
-      loadScene(currentSceneId);
+      loadScene(currentSceneId, true);
     }
 
     function renderSceneVisuals(scene, triggerTransitionAnim) {
@@ -2306,14 +2852,11 @@ export function generateStandaloneGameHtml(
         playBgm(targetBgm);
       }
 
-      // Update Weather
-      startWeather(scene.weatherEffect);
+      // Effective Weather, Lighting, and Custom Layers
+      applySceneEffectiveFx(scene);
 
       // Render Stage Characters
       renderCharacters(scene.charactersOnStage || []);
-
-      // Render Custom Layers
-      renderCustomLayers(scene.customLayers || []);
 
       // Point & Click Mode support
       const isPac = scene.mode === 'point_and_click';
@@ -2337,11 +2880,20 @@ export function generateStandaloneGameHtml(
       } catch(e) {}
     }
 
-    function loadScene(sceneId) {
+    function loadScene(sceneId, suppressAutosave) {
+      const prevSceneId = currentSceneId;
       const scene = PROJECT.scenes.find(s => s.id === sceneId) || PROJECT.scenes[0];
       if (!scene) return;
+      if (prevSceneId && prevSceneId !== scene.id) {
+        if (!visitedSceneIds.includes(prevSceneId)) visitedSceneIds.push(prevSceneId);
+        if (activeFx && activeFx.persistence !== 'global') {
+          activeFx = null;
+          if (fxExpireTimer) { clearTimeout(fxExpireTimer); fxExpireTimer = null; }
+        }
+      }
       currentSceneId = scene.id;
       isChoicesOpen = false;
+      activeObservation = null;
       const obsBox = document.getElementById('pac-observation-box');
       if (obsBox) obsBox.style.display = 'none';
       const choicesCont = document.getElementById('choices-container');
@@ -2353,6 +2905,9 @@ export function generateStandaloneGameHtml(
       renderSceneVisuals(scene, true);
       updateInventoryFooter();
       renderDialogue();
+      if (!suppressAutosave) {
+        triggerAutosave();
+      }
     }
 
     function resolveActorSpriteUrl(actor, activeExpression) {
@@ -2453,8 +3008,6 @@ export function generateStandaloneGameHtml(
       });
     }
 
-    let triggeredHotspots = [];
-
     function renderPacHotspots(hotspots, isPac) {
       const container = document.getElementById('pac-hotspots-container');
       if (!container) return;
@@ -2462,29 +3015,43 @@ export function generateStandaloneGameHtml(
       if (!isPac || !hotspots) return;
 
       hotspots.forEach(h => {
-        if (h.consumedOnce && triggeredHotspots.includes(h.id)) return;
+        const st = evalHotspotState(h);
+        if (!st.visible) return;
 
         const radius = h.radius || 36;
         const el = document.createElement('div');
-        el.className = 'pac-hotspot';
+        el.className = 'pac-hotspot' + (st.isLocked ? ' pac-hotspot-locked' : '');
         el.id = 'hotspot-' + h.id;
         el.style.left = h.x + '%';
         el.style.top = h.y + '%';
         el.style.width = (radius * 2) + 'px';
         el.style.height = (radius * 2) + 'px';
-        el.title = currentDifficulty === 'hard' ? '' : h.title;
+        el.style.opacity = st.isLocked ? '0.55' : '1';
+        el.style.cursor = st.isLocked ? 'not-allowed' : 'pointer';
+        el.title = currentDifficulty === 'hard'
+          ? ''
+          : (st.isLocked && st.reason ? ('🔒 ' + st.reason) : h.title);
 
-        // Inner glowing circle (Smoothly appears on hover and disappears on leave)
         const glow = document.createElement('div');
         glow.className = 'pac-glow';
+        if (st.isLocked) {
+          glow.style.borderColor = 'rgba(244, 63, 94, 0.55)';
+          glow.style.background = 'rgba(136, 19, 55, 0.25)';
+        }
 
         const dot = document.createElement('div');
         dot.className = 'pac-pulse-dot';
+        if (st.isLocked) {
+          dot.style.background = '#fb7185';
+          dot.style.animation = 'none';
+        }
         glow.appendChild(dot);
 
         const tooltip = document.createElement('div');
         tooltip.className = 'pac-tooltip';
-        tooltip.innerText = '✦ ' + h.title;
+        tooltip.innerText = st.isLocked
+          ? ('🔒 ' + h.title + (st.reason ? ' — ' + st.reason : ''))
+          : ('✦ ' + h.title);
 
         el.appendChild(tooltip);
         el.appendChild(glow);
@@ -2499,18 +3066,28 @@ export function generateStandaloneGameHtml(
     }
 
     function handleHotspotClick(h) {
-      if (h.requiredItemId && !inventory.includes(h.requiredItemId)) {
+      const check = evalCompoundConditions(h);
+      if (!check.passed) {
         playSfx('warning');
-        const reqItem = (PROJECT.items || []).find(i => i.id === h.requiredItemId);
-        showToast(h.requiredItemFailedMessage || ('Trancado! Requer: ' + (reqItem ? reqItem.name : 'Item Especial')));
+        showToast(check.reason || 'Trancado! Condição não atendida.');
         return;
       }
 
       // SFX
       playSfx(h.sfx || (h.actionType === 'change_scene' ? 'gate_creak' : h.actionType === 'collect_item' ? 'chime' : 'click'));
 
-      // Item reward
       let stateChanged = false;
+      // Selective item consumption
+      const toRemove = {};
+      if (Array.isArray(h.itemRemovals)) h.itemRemovals.forEach(id => { if (id) toRemove[id] = true; });
+      if (h.consumeRequiredItem) collectRequiredItemIds(h).forEach(id => { toRemove[id] = true; });
+      if (Object.keys(toRemove).length > 0) {
+        const beforeLen = inventory.length;
+        inventory = inventory.filter(id => !toRemove[id]);
+        if (inventory.length !== beforeLen) stateChanged = true;
+      }
+
+      // Item reward
       if (h.itemRewardId && !inventory.includes(h.itemRewardId)) {
         inventory.push(h.itemRewardId);
         const itemObj = (PROJECT.items || []).find(i => i.id === h.itemRewardId);
@@ -2530,15 +3107,25 @@ export function generateStandaloneGameHtml(
         stateChanged = true;
       }
 
-      if (stateChanged) {
-        refreshInteractiveViews();
+      // Consumed once
+      if (h.consumedOnce && !triggeredHotspots.includes(h.id)) {
+        triggeredHotspots.push(h.id);
+        stateChanged = true;
       }
 
-      // Consumed once
-      if (h.consumedOnce) {
-        if (!triggeredHotspots.includes(h.id)) triggeredHotspots.push(h.id);
-        const el = document.getElementById('hotspot-' + h.id);
-        if (el) el.remove();
+      // Dynamic FX directive
+      const curScene = PROJECT.scenes.find(s => s.id === currentSceneId);
+      if (h.fxEffects) {
+        activeFx = resolveFxState(curScene, activeFx, h.fxEffects, Date.now());
+        if (curScene) applySceneEffectiveFx(curScene);
+      }
+
+      // Deterministic conditional target resolution using updated post-effect state
+      const resolvedTarget = resolveConditionalTarget(h.conditionalTargets, h.targetSceneId);
+      const nextTargetSceneId = resolvedTarget.targetSceneId;
+
+      if (stateChanged) {
+        refreshInteractiveViews();
       }
 
       // Dialogue text observation or scene transition
@@ -2546,10 +3133,14 @@ export function generateStandaloneGameHtml(
         const interpolatedText = interpolateVars(h.customDialogueText);
         const spk = h.speaker || 'Arthur';
         dialogueHistory.push({ speaker: spk, text: interpolatedText });
-        showObservationDialog(h.title, spk, interpolatedText, h.targetSceneId);
-      } else if (h.targetSceneId) {
+        activeObservation = { title: h.title, speaker: spk, text: interpolatedText, targetSceneId: nextTargetSceneId };
+        showObservationDialog(h.title, spk, interpolatedText, nextTargetSceneId);
+        triggerAutosave();
+      } else if (nextTargetSceneId) {
         pushRollback();
-        loadScene(h.targetSceneId);
+        loadScene(nextTargetSceneId);
+      } else if (stateChanged) {
+        triggerAutosave();
       }
     }
 
@@ -2589,6 +3180,7 @@ export function generateStandaloneGameHtml(
         goBtn.onclick = (e) => {
           e.stopPropagation();
           pushRollback();
+          activeObservation = null;
           obsBox.style.display = 'none';
           loadScene(targetSceneId);
         };
@@ -2599,6 +3191,7 @@ export function generateStandaloneGameHtml(
         okBtn.innerText = 'Entendido';
         okBtn.onclick = (e) => {
           e.stopPropagation();
+          activeObservation = null;
           obsBox.style.display = 'none';
         };
         actions.appendChild(okBtn);
@@ -2630,12 +3223,23 @@ export function generateStandaloneGameHtml(
           } else {
             isChoicesOpen = false;
             if (choicesCont) choicesCont.style.display = 'none';
+            const pacStatus = resolvePacSceneStatus(scene);
             if (hudEl) {
-              hudEl.style.display = 'flex';
-              document.getElementById('speaker-name').innerText = 'Exploração (Point & Click)';
-              document.getElementById('dialogue-content').innerText = 'Explore o cenário interagindo com os pontos disponíveis na tela.';
-              const avatarWrap = document.getElementById('speaker-avatar-wrap');
-              if (avatarWrap) avatarWrap.style.display = 'none';
+              if (pacStatus.activeMessage) {
+                hudEl.style.display = 'flex';
+                const labelMap = {
+                  intro: scene.title || 'Exploração',
+                  confrontation: scene.title || 'Confronto',
+                  completed: scene.title || 'Local',
+                  pending: scene.title || 'Exploração'
+                };
+                document.getElementById('speaker-name').innerText = labelMap[pacStatus.messageKind] || scene.title || 'Exploração';
+                document.getElementById('dialogue-content').innerText = interpolateVars(pacStatus.activeMessage);
+                const avatarWrap = document.getElementById('speaker-avatar-wrap');
+                if (avatarWrap) avatarWrap.style.display = 'none';
+              } else {
+                hudEl.style.display = 'none';
+              }
             }
           }
         } else if (scene.isEnding) {
@@ -2696,7 +3300,7 @@ export function generateStandaloneGameHtml(
       let effBgm = scene.bgmTheme || PROJECT.titleScreen?.bgmTheme;
       for (let i = 0; i <= dialogueIndex && i < (scene.dialogues || []).length; i++) {
         const d = scene.dialogues[i];
-        if (d && shouldShowDialogue(d)) {
+        if (d && shouldShowDialogue(d, scene)) {
           if (d.backgroundOverride) effBg = d.backgroundOverride;
           if (d.bgmOverride) effBgm = d.bgmOverride;
         }
@@ -2714,7 +3318,22 @@ export function generateStandaloneGameHtml(
       const suppressEffects = skipDialogueSideEffects;
       skipDialogueSideEffects = false;
 
+      // Clear dialogue-scoped FX before applying current line directive
+      if (activeFx && activeFx.persistence === 'dialogue') {
+        activeFx = null;
+        applySceneEffectiveFx(scene);
+      }
+
       // Apply dialogue-level side effects (only show visibleToPlayer variable changes in toast)
+      if (!suppressEffects && dialogue.id && !completedDialogueIds.includes(dialogue.id)) {
+        if (dialogue.once || dialogue.role === 'intro') {
+          completedDialogueIds.push(dialogue.id);
+        }
+      }
+      if (!suppressEffects && dialogue.fxEffects) {
+        activeFx = resolveFxState(scene, activeFx, dialogue.fxEffects, Date.now());
+        applySceneEffectiveFx(scene);
+      }
       if (!suppressEffects && dialogue.variableEffects) {
         Object.entries(dialogue.variableEffects).forEach(([k, delta]) => {
           variables[k] = (variables[k] ?? 0) + delta;
@@ -2723,6 +3342,10 @@ export function generateStandaloneGameHtml(
         if (visChanges.length > 0 && currentDifficulty !== 'hard') {
           showToast(visChanges.join('  ·  '));
         }
+        updateInventoryFooter();
+      }
+      if (!suppressEffects && Array.isArray(dialogue.itemRemovals) && dialogue.itemRemovals.length > 0) {
+        inventory = inventory.filter(id => !dialogue.itemRemovals.includes(id));
         updateInventoryFooter();
       }
 
@@ -2813,6 +3436,7 @@ export function generateStandaloneGameHtml(
     }
 
     function handleDialogueClick() {
+      if (isUiHidden) return;
       const scene = PROJECT.scenes.find(s => s.id === currentSceneId);
       const dialogue = scene && scene.dialogues && scene.dialogues[dialogueIndex];
 
@@ -2825,13 +3449,14 @@ export function generateStandaloneGameHtml(
           : document.getElementById('dialogue-content');
         if (target) target.innerText = currentNvlFullText || interpolateVars(dialogue.text || '');
         isTyping = false;
-        if (autoPlay) scheduleAutoAdvance();
+        if (autoPlay && !isUiHidden) scheduleAutoAdvance();
       } else {
         advanceDialogue();
       }
     }
 
     function advanceDialogue() {
+      if (isUiHidden) return;
       if (autoTimer) clearTimeout(autoTimer);
       const scene = PROJECT.scenes.find(s => s.id === currentSceneId);
       pushRollback();
@@ -2842,8 +3467,9 @@ export function generateStandaloneGameHtml(
 
     function scheduleAutoAdvance() {
       if (autoTimer) clearTimeout(autoTimer);
+      if (isUiHidden) return;
       autoTimer = setTimeout(() => {
-        if (autoPlay && !isTyping) {
+        if (autoPlay && !isTyping && !isUiHidden) {
           advanceDialogue();
         }
       }, autoSpeed);
@@ -2854,7 +3480,7 @@ export function generateStandaloneGameHtml(
       if (!nvlEl || !scene) return;
       nvlEl.innerHTML = '';
       const sliceEnd = Math.min((scene.dialogues || []).length, dialogueIndex + 1);
-      const visibleLines = (scene.dialogues || []).slice(0, sliceEnd).filter(d => shouldShowDialogue(d));
+      const visibleLines = (scene.dialogues || []).slice(0, sliceEnd).filter(d => shouldShowDialogue(d, scene));
       visibleLines.forEach((d, idx) => {
         const lineEl = document.createElement('div');
         const isLast = idx === visibleLines.length - 1;
@@ -2962,9 +3588,18 @@ export function generateStandaloneGameHtml(
             }
           }
 
-          // Process Item Removals
-          if (ch.itemRemovals && ch.itemRemovals.length > 0) {
-            inventory = inventory.filter(id => !ch.itemRemovals.includes(id));
+          // Process Item Removals + consumeRequiredItem
+          const toRemove = {};
+          if (Array.isArray(ch.itemRemovals)) ch.itemRemovals.forEach(id => { if (id) toRemove[id] = true; });
+          if (ch.consumeRequiredItem) collectRequiredItemIds(ch).forEach(id => { toRemove[id] = true; });
+          if (Object.keys(toRemove).length > 0) {
+            inventory = inventory.filter(id => !toRemove[id]);
+          }
+
+          // Dynamic FX directive on choice
+          const curSceneForFx = PROJECT.scenes.find(s => s.id === currentSceneId);
+          if (ch.fxEffects) {
+            activeFx = resolveFxState(curSceneForFx, activeFx, ch.fxEffects, Date.now());
           }
 
           isChoicesOpen = false;
@@ -3050,19 +3685,42 @@ export function generateStandaloneGameHtml(
     }
 
     function returnToTitleScreen() {
+      setUiHidden(false);
       document.getElementById('ending-screen').style.display = 'none';
       document.getElementById('title-screen').style.display = 'flex';
+      refreshContinueButton();
       stopBgm();
       if (PROJECT.titleScreen?.bgmTheme) {
         playBgm(PROJECT.titleScreen.bgmTheme);
       }
     }
 
+    // Visual appreciation HUD toggle (keeps background & characters visible, never advances state)
+    function setUiHidden(hidden) {
+      isUiHidden = Boolean(hidden);
+      const stage = document.getElementById('vn-stage');
+      if (stage) {
+        if (isUiHidden) stage.classList.add('ui-hidden');
+        else stage.classList.remove('ui-hidden');
+      }
+      if (isUiHidden && autoTimer) {
+        clearTimeout(autoTimer);
+        autoTimer = null;
+      } else if (!isUiHidden && autoPlay && !isTyping) {
+        scheduleAutoAdvance();
+      }
+    }
+
+    function handleRestoreOverlayClick(e) {
+      if (e && e.stopPropagation) e.stopPropagation();
+      setUiHidden(false);
+    }
+
     // Toggle controls
     function toggleAutoPlay() {
       autoPlay = !autoPlay;
       document.getElementById('btn-auto').innerText = autoPlay ? 'Auto: ON' : 'Auto: OFF';
-      if (autoPlay && !isTyping) scheduleAutoAdvance();
+      if (autoPlay && !isTyping && !isUiHidden) scheduleAutoAdvance();
     }
 
     function toggleMute() {
@@ -3224,108 +3882,445 @@ export function generateStandaloneGameHtml(
       if (customAudio) customAudio.volume = bgmVolume;
     }
 
-    function openSavesModal(mode) {
-      document.getElementById('saves-modal-title').innerText = mode === 'save' ? 'Salvar Progresso' : 'Carregar Jogo';
+    // Save / Load Helpers & Legacy Format Migration (1 autosave + 6 manual slots, isolated per project)
+    function formatPlayTime(totalSeconds) {
+      const safe = (typeof totalSeconds === 'number' && isFinite(totalSeconds) && totalSeconds > 0) ? Math.floor(totalSeconds) : 0;
+      const hrs = Math.floor(safe / 3600);
+      const mins = Math.floor((safe % 3600) / 60);
+      const secs = safe % 60;
+      const pad = n => String(n).padStart(2, '0');
+      return hrs > 0 ? (hrs + 'h ' + pad(mins) + 'm ' + pad(secs) + 's') : (pad(mins) + ':' + pad(secs));
+    }
+
+    function sanitizeSaveThumbnail(bgKeyOrUrl) {
+      if (!bgKeyOrUrl || typeof bgKeyOrUrl !== 'string') return undefined;
+      const trimmed = bgKeyOrUrl.trim();
+      if (!trimmed) return undefined;
+      if (trimmed.indexOf('data:') === 0 && trimmed.length > 2048) return undefined;
+      if (trimmed.length > 2048) return undefined;
+      return trimmed;
+    }
+
+    function normalizeSaveState(raw, fallbackSlotNumber) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+      const sceneId = (typeof raw.sceneId === 'string' && raw.sceneId.trim()) ? raw.sceneId : '';
+      if (!sceneId) return null;
+      const slotNumber = (typeof raw.slotNumber === 'number' && isFinite(raw.slotNumber))
+        ? Math.max(0, Math.floor(raw.slotNumber))
+        : (typeof fallbackSlotNumber === 'number' ? fallbackSlotNumber : 1);
+      const saveType = (raw.saveType === 'auto' || slotNumber === AUTOSAVE_SLOT_NUMBER) ? 'auto' : 'manual';
+      const vars = {};
+      if (raw.variables && typeof raw.variables === 'object' && !Array.isArray(raw.variables)) {
+        Object.keys(raw.variables).forEach(k => {
+          if (typeof raw.variables[k] === 'number' && isFinite(raw.variables[k])) vars[k] = raw.variables[k];
+        });
+      }
+      const strArr = v => Array.isArray(v) ? v.filter(x => typeof x === 'string') : [];
+      const hist = Array.isArray(raw.history)
+        ? raw.history.filter(h => h && typeof h === 'object').map(h => ({
+            speaker: typeof h.speaker === 'string' ? h.speaker : '',
+            text: typeof h.text === 'string' ? h.text : ''
+          }))
+        : [];
+      let obs = null;
+      if (raw.activeObservation && typeof raw.activeObservation === 'object' && typeof raw.activeObservation.text === 'string') {
+        obs = {
+          title: typeof raw.activeObservation.title === 'string' ? raw.activeObservation.title : '',
+          speaker: typeof raw.activeObservation.speaker === 'string' ? raw.activeObservation.speaker : undefined,
+          text: raw.activeObservation.text,
+          targetSceneId: typeof raw.activeObservation.targetSceneId === 'string' ? raw.activeObservation.targetSceneId : undefined
+        };
+      }
+      return {
+        id: (typeof raw.id === 'string' && raw.id) ? raw.id : ('save_migrated_' + slotNumber + '_' + Date.now()),
+        slotNumber: slotNumber,
+        saveType: saveType,
+        schemaVersion: 2,
+        projectId: (typeof raw.projectId === 'string' && raw.projectId) ? raw.projectId : PROJECT.id,
+        projectTitle: typeof raw.projectTitle === 'string' ? raw.projectTitle : (PROJECT.title || ''),
+        timestamp: (typeof raw.timestamp === 'number' && isFinite(raw.timestamp)) ? raw.timestamp : Date.now(),
+        sceneId: sceneId,
+        sceneTitle: (typeof raw.sceneTitle === 'string' && raw.sceneTitle) ? raw.sceneTitle : sceneId,
+        dialogueIndex: (typeof raw.dialogueIndex === 'number' && isFinite(raw.dialogueIndex) && raw.dialogueIndex >= 0) ? Math.floor(raw.dialogueIndex) : 0,
+        variables: vars,
+        inventory: strArr(raw.inventory),
+        triggeredHotspots: strArr(raw.triggeredHotspots),
+        completedDialogueIds: strArr(raw.completedDialogueIds),
+        visitedSceneIds: strArr(raw.visitedSceneIds),
+        activeFx: cloneFxState(raw.activeFx),
+        activeObservation: obs,
+        pacDialogueDismissed: raw.pacDialogueDismissed === true,
+        difficulty: raw.difficulty === 'hard' ? 'hard' : (raw.difficulty === 'easy' ? 'easy' : undefined),
+        history: hist,
+        playTimeSeconds: (typeof raw.playTimeSeconds === 'number' && isFinite(raw.playTimeSeconds) && raw.playTimeSeconds >= 0) ? Math.floor(raw.playTimeSeconds) : 0,
+        thumbnail: sanitizeSaveThumbnail(raw.thumbnail)
+      };
+    }
+
+    function getAllSaves() {
+      const bySlot = {};
+      let migrated = false;
+      try {
+        const raw = localStorage.getItem(SAVES_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            parsed.forEach(item => {
+              const norm = normalizeSaveState(item);
+              if (norm && norm.projectId === PROJECT.id) {
+                bySlot[norm.slotNumber] = norm;
+              }
+            });
+          }
+        }
+      } catch(e) {}
+
+      // Recover legacy per-slot saves (vn_save_<projectId>_slot_1..6 & _autosave)
+      for (let i = 1; i <= MANUAL_SAVE_SLOT_COUNT; i++) {
+        if (bySlot[i]) continue;
+        try {
+          const legacyRaw = localStorage.getItem(LEGACY_SAVE_PREFIX + 'slot_' + i);
+          if (legacyRaw) {
+            const norm = normalizeSaveState(JSON.parse(legacyRaw), i);
+            if (norm) { bySlot[i] = norm; migrated = true; }
+          }
+        } catch(e) {}
+      }
+      if (!bySlot[AUTOSAVE_SLOT_NUMBER]) {
+        try {
+          const legacyAuto = localStorage.getItem(LEGACY_SAVE_PREFIX + 'autosave');
+          if (legacyAuto) {
+            const norm = normalizeSaveState(JSON.parse(legacyAuto), AUTOSAVE_SLOT_NUMBER);
+            if (norm) { bySlot[AUTOSAVE_SLOT_NUMBER] = norm; migrated = true; }
+          }
+        } catch(e) {}
+      }
+
+      const list = Object.keys(bySlot).map(k => bySlot[k]).sort((a, b) => a.slotNumber - b.slotNumber);
+      if (migrated && list.length > 0) {
+        try { localStorage.setItem(SAVES_STORAGE_KEY, JSON.stringify(list)); } catch(e) {}
+      }
+      return list;
+    }
+
+    function saveSlotData(saveState) {
+      try {
+        const norm = normalizeSaveState(saveState, saveState.slotNumber);
+        if (!norm) return { ok: false, error: 'Dados de salvamento inválidos.' };
+        const slots = getAllSaves();
+        const idx = slots.findIndex(s => s.slotNumber === norm.slotNumber);
+        if (idx >= 0) slots[idx] = norm;
+        else slots.push(norm);
+        slots.sort((a, b) => a.slotNumber - b.slotNumber);
+        localStorage.setItem(SAVES_STORAGE_KEY, JSON.stringify(slots));
+        refreshContinueButton();
+        return { ok: true };
+      } catch(e) {
+        return { ok: false, error: 'Erro ao salvar no navegador (limite de espaço atingido).' };
+      }
+    }
+
+    function deleteSlotData(slotNumber) {
+      try {
+        const slots = getAllSaves().filter(s => s.slotNumber !== slotNumber);
+        localStorage.setItem(SAVES_STORAGE_KEY, JSON.stringify(slots));
+        if (slotNumber === AUTOSAVE_SLOT_NUMBER) {
+          localStorage.removeItem(LEGACY_SAVE_PREFIX + 'autosave');
+        } else {
+          localStorage.removeItem(LEGACY_SAVE_PREFIX + 'slot_' + slotNumber);
+        }
+        refreshContinueButton();
+        return { ok: true };
+      } catch(e) {
+        return { ok: false, error: 'Falha ao excluir salvamento.' };
+      }
+    }
+
+    function buildSaveSnapshot(slotNumber) {
+      const curSc = (PROJECT.scenes || []).find(s => s.id === currentSceneId);
+      return {
+        id: 'save_' + slotNumber + '_' + Date.now(),
+        slotNumber: slotNumber,
+        saveType: slotNumber === AUTOSAVE_SLOT_NUMBER ? 'auto' : 'manual',
+        schemaVersion: 2,
+        projectId: PROJECT.id,
+        projectTitle: PROJECT.title || '',
+        timestamp: Date.now(),
+        sceneId: currentSceneId,
+        sceneTitle: (curSc && curSc.title) || currentSceneId || 'Cena',
+        dialogueIndex: dialogueIndex,
+        variables: Object.assign({}, variables),
+        inventory: inventory.slice(),
+        triggeredHotspots: triggeredHotspots.slice(),
+        completedDialogueIds: completedDialogueIds.slice(),
+        visitedSceneIds: visitedSceneIds.slice(),
+        activeFx: cloneFxState(activeFx),
+        activeObservation: activeObservation ? Object.assign({}, activeObservation) : null,
+        pacDialogueDismissed: false,
+        difficulty: currentDifficulty,
+        history: dialogueHistory.map(h => ({ speaker: h.speaker, text: h.text })),
+        playTimeSeconds: Math.max(0, Math.floor(playTimeSeconds)),
+        thumbnail: sanitizeSaveThumbnail(curSc && curSc.background)
+      };
+    }
+
+    function triggerAutosave() {
+      if (!AUTOSAVE_ENABLED) return;
+      const res = saveSlotData(buildSaveSnapshot(AUTOSAVE_SLOT_NUMBER));
+      if (!res.ok && res.error) showToast(res.error);
+    }
+
+    function resolveSaveThumbUrl(save) {
+      if (!save) return '';
+      if (save.thumbnail) return resolveAssetUrl(save.thumbnail);
+      const sc = (PROJECT.scenes || []).find(s => s.id === save.sceneId);
+      if (sc && sc.background && sc.backgroundType !== 'video') return resolveAssetUrl(sc.background);
+      return '';
+    }
+
+    function refreshContinueButton() {
+      const btn = document.getElementById('btn-continue');
+      if (!btn) return;
+      const hasAny = getAllSaves().length > 0;
+      btn.style.display = hasAny ? 'flex' : 'none';
+    }
+
+    function loadSaveIntoRuntime(data) {
+      if (!data) return;
+      skipDialogueSideEffects = true;
+      setUiHidden(false);
+      playTimeSeconds = Math.max(0, Math.floor(data.playTimeSeconds || 0));
+      variables = Object.assign({}, data.variables || {});
+      inventory = (data.inventory || []).slice();
+      triggeredHotspots = (data.triggeredHotspots || []).slice();
+      completedDialogueIds = (data.completedDialogueIds || []).slice();
+      visitedSceneIds = (data.visitedSceneIds || []).slice();
+      activeFx = cloneFxState(data.activeFx);
+      activeObservation = data.activeObservation ? Object.assign({}, data.activeObservation) : null;
+      dialogueHistory = (data.history || []).map(h => ({ speaker: h.speaker, text: h.text }));
+      rollbackStack = [];
+      isChoicesOpen = false;
+      combiningSourceItemId = null;
+      confirmSaveAction = null;
+      updateRollbackButton();
+      currentSceneId = data.sceneId;
+      dialogueIndex = data.dialogueIndex || 0;
+      if (data.difficulty) {
+        currentDifficulty = data.difficulty;
+        applyDifficulty();
+      }
+      const choicesCont = document.getElementById('choices-container');
+      if (choicesCont) choicesCont.style.display = 'none';
+      const obsBox = document.getElementById('pac-observation-box');
+      if (obsBox) { obsBox.style.display = 'none'; obsBox.innerHTML = ''; }
+      document.getElementById('title-screen').style.display = 'none';
+      document.getElementById('ending-screen').style.display = 'none';
+      closeModal('modal-saves');
+      updateInventoryFooter();
+      const targetSc = (PROJECT.scenes || []).find(s => s.id === currentSceneId) || PROJECT.scenes[0];
+      renderSceneVisuals(targetSc, false);
+      renderDialogue();
+      if (activeObservation) {
+        showObservationDialog(activeObservation.title, activeObservation.speaker, activeObservation.text, activeObservation.targetSceneId);
+      }
+      showToast('Carregado: ' + (data.sceneTitle || 'Cena'));
+      playSfx('choice');
+    }
+
+    function switchSavesMode(mode) {
+      confirmSaveAction = null;
+      renderSavesModal(mode);
+    }
+
+    function renderSavesModal(mode) {
+      currentSavesModalMode = mode;
+      document.getElementById('saves-modal-title').innerText = mode === 'save' ? 'Salvar Progresso' : 'Carregar Jogo Salvo';
+      const tabs = document.getElementById('saves-mode-tabs');
+      if (tabs) {
+        tabs.style.display = savesModalOpenedFromGame ? 'inline-flex' : 'none';
+        const tSave = document.getElementById('tab-saves-save');
+        const tLoad = document.getElementById('tab-saves-load');
+        if (tSave) tSave.style.background = mode === 'save' ? '#f59e0b' : 'transparent';
+        if (tSave) tSave.style.color = mode === 'save' ? '#020617' : '#cbd5e1';
+        if (tLoad) tLoad.style.background = mode === 'load' ? '#f59e0b' : 'transparent';
+        if (tLoad) tLoad.style.color = mode === 'load' ? '#020617' : '#cbd5e1';
+      }
+      const note = document.getElementById('saves-modal-footer-note');
+      if (note) {
+        note.innerText = AUTOSAVE_ENABLED
+          ? 'Autosave ativado · Dados isolados localmente por projeto.'
+          : 'Autosave desativado pelo autor · Use os slots manuais.';
+      }
+
       const list = document.getElementById('save-slots-list');
       list.innerHTML = '';
+      const allSaves = getAllSaves();
+      const autoSave = allSaves.find(s => s.slotNumber === AUTOSAVE_SLOT_NUMBER || s.saveType === 'auto');
 
-      for (let i = 1; i <= 3; i++) {
-        const key = 'vn_save_' + PROJECT.id + '_slot_' + i;
-        let data = null;
-        try { data = JSON.parse(localStorage.getItem(key)); } catch(e) {}
+      function appendSlotCard(slotNum, data, isAuto) {
+        const card = document.createElement('div');
+        card.className = 'save-slot-card' + (isAuto ? ' is-auto' : '');
 
-        const row = document.createElement('div');
-        row.style.display = 'flex';
-        row.style.alignItems = 'center';
-        row.style.justifyContent = 'space-between';
-        row.style.gap = '0.5rem';
-        row.style.padding = '0.85rem';
-        row.style.background = '#1e293b';
-        row.style.borderRadius = '0.5rem';
+        const main = document.createElement('div');
+        main.className = 'save-slot-main';
 
-        const info = document.createElement('div');
-        info.innerHTML = '<b>Slot ' + i + ':</b> ' + (data ? escapeHtml(data.sceneTitle || 'Cena') + ' <span style="font-size:0.75rem; color:#94a3b8;">(' + new Date(data.timestamp).toLocaleDateString() + ')</span>' : '<span style="color:#64748b;">(Vazio)</span>');
+        const thumbWrap = document.createElement('div');
+        thumbWrap.className = 'save-thumb';
+        const thumbUrl = resolveSaveThumbUrl(data);
+        if (thumbUrl) {
+          const img = document.createElement('img');
+          img.src = thumbUrl;
+          img.alt = (data && data.sceneTitle) || 'Cena';
+          img.onerror = () => { if (DEFAULT_BG_FALLBACK) img.src = DEFAULT_BG_FALLBACK; };
+          thumbWrap.appendChild(img);
+        } else {
+          thumbWrap.innerText = '🖼';
+        }
+        const badge = document.createElement('span');
+        badge.className = 'save-badge' + (isAuto ? ' auto' : '');
+        badge.innerText = isAuto ? 'AUTO' : String(slotNum).padStart(2, '0');
+        thumbWrap.appendChild(badge);
+        main.appendChild(thumbWrap);
+
+        const meta = document.createElement('div');
+        meta.className = 'save-meta';
+        if (data) {
+          const dt = new Date(data.timestamp);
+          const dateStr = dt.toLocaleDateString('pt-BR');
+          const timeStr = dt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+          meta.innerHTML =
+            '<div class="save-scene-title">' + escapeHtml(data.sceneTitle || 'Cena') + (isAuto ? ' <span style="font-size:0.65rem;color:#7dd3fc;margin-left:0.35rem;">Automático</span>' : '') + '</div>' +
+            '<div class="save-sub-meta"><span>' + escapeHtml(dateStr + ' às ' + timeStr) + '</span><span class="save-playtime">⏱ ' + escapeHtml(formatPlayTime(data.playTimeSeconds)) + '</span></div>';
+        } else {
+          meta.innerHTML = '<div style="font-size:0.78rem;color:#64748b;font-style:italic;">' + (isAuto ? 'Nenhum salvamento automático registrado ainda.' : ('Slot ' + String(slotNum).padStart(2, '0') + ' vazio')) + '</div>';
+        }
+        main.appendChild(meta);
 
         const actions = document.createElement('div');
-        actions.style.display = 'flex';
-        actions.style.gap = '0.4rem';
+        actions.className = 'save-actions';
 
-        const btn = document.createElement('button');
-        btn.className = 'btn-icon';
-        btn.innerText = mode === 'save' ? 'Salvar' : 'Carregar';
-        if (mode !== 'save' && !data) btn.disabled = true;
-        btn.onclick = () => {
-          if (mode === 'save') {
-            const curSc = (PROJECT.scenes || []).find(s => s.id === currentSceneId);
-            const saveObj = {
-              sceneId: currentSceneId,
-              sceneTitle: (curSc && curSc.title) || 'Cena',
-              dialogueIndex: dialogueIndex,
-              variables: variables,
-              inventory: inventory,
-              triggeredHotspots: triggeredHotspots.slice(),
-              history: dialogueHistory.slice(),
-              difficulty: currentDifficulty,
-              timestamp: Date.now()
-            };
-            try {
-              localStorage.setItem(key, JSON.stringify(saveObj));
-              showToast('Progresso salvo no Slot ' + i);
-            } catch(e) {
-              showToast('Erro ao salvar no navegador (limite de espaço).');
+        if (!isAuto && mode === 'save' && savesModalOpenedFromGame) {
+          const saveBtn = document.createElement('button');
+          saveBtn.className = 'btn-icon';
+          saveBtn.style.background = '#f59e0b';
+          saveBtn.style.color = '#020617';
+          saveBtn.style.fontWeight = '700';
+          saveBtn.innerText = data ? 'Sobrescrever' : 'Salvar';
+          saveBtn.onclick = () => {
+            if (data) {
+              confirmSaveAction = { type: 'overwrite', slotNumber: slotNum };
+              renderSavesModal(mode);
+            } else {
+              const res = saveSlotData(buildSaveSnapshot(slotNum));
+              showToast(res.ok ? ('Progresso salvo no Slot ' + String(slotNum).padStart(2, '0')) : (res.error || 'Erro ao salvar.'));
+              playSfx('choice');
+              confirmSaveAction = null;
+              renderSavesModal(mode);
             }
-            closeModal('modal-saves');
-            playSfx('choice');
-          } else if (data) {
-            skipDialogueSideEffects = true;
-            variables = data.variables || {};
-            inventory = data.inventory || [];
-            triggeredHotspots = data.triggeredHotspots || [];
-            dialogueHistory = data.history || [];
-            rollbackStack = [];
-            isChoicesOpen = false;
-            combiningSourceItemId = null;
-            updateRollbackButton();
-            currentSceneId = data.sceneId;
-            dialogueIndex = data.dialogueIndex || 0;
-            if (data.difficulty) {
-              currentDifficulty = data.difficulty;
-              applyDifficulty();
-            }
-            const choicesCont = document.getElementById('choices-container');
-            if (choicesCont) choicesCont.style.display = 'none';
-            const nvlChoicesCont = document.getElementById('nvl-choices-container');
-            if (nvlChoicesCont) nvlChoicesCont.style.display = 'none';
-            const obsBox = document.getElementById('pac-observation-box');
-            if (obsBox) { obsBox.style.display = 'none'; obsBox.innerHTML = ''; }
-            document.getElementById('title-screen').style.display = 'none';
-            document.getElementById('ending-screen').style.display = 'none';
-            closeModal('modal-saves');
-            updateInventoryFooter();
-            const targetSc = (PROJECT.scenes || []).find(s => s.id === currentSceneId) || PROJECT.scenes[0];
-            renderSceneVisuals(targetSc, false);
-            renderDialogue();
-            playSfx('choice');
-          }
-        };
-        actions.appendChild(btn);
+          };
+          actions.appendChild(saveBtn);
+        }
 
         if (data) {
+          const loadBtn = document.createElement('button');
+          loadBtn.className = 'btn-icon';
+          if (mode === 'load' || isAuto) {
+            loadBtn.style.background = '#f59e0b';
+            loadBtn.style.color = '#020617';
+            loadBtn.style.fontWeight = '700';
+          }
+          loadBtn.innerText = 'Carregar';
+          loadBtn.onclick = () => loadSaveIntoRuntime(data);
+          actions.appendChild(loadBtn);
+
           const delBtn = document.createElement('button');
           delBtn.className = 'btn-icon';
-          delBtn.innerText = '✕';
-          delBtn.title = 'Apagar Slot';
+          delBtn.style.color = '#fda4af';
+          delBtn.innerText = 'Excluir';
+          delBtn.title = 'Excluir salvamento';
           delBtn.onclick = () => {
-            try { localStorage.removeItem(key); } catch(e) {}
-            openSavesModal(mode);
+            confirmSaveAction = { type: 'delete', slotNumber: slotNum };
+            renderSavesModal(mode);
           };
           actions.appendChild(delBtn);
         }
 
-        row.appendChild(info);
-        row.appendChild(actions);
-        list.appendChild(row);
+        main.appendChild(actions);
+        card.appendChild(main);
+
+        if (confirmSaveAction && confirmSaveAction.slotNumber === slotNum) {
+          const bar = document.createElement('div');
+          const isDel = confirmSaveAction.type === 'delete';
+          bar.className = 'save-confirm-bar ' + (isDel ? 'delete' : 'overwrite');
+          const txt = document.createElement('span');
+          txt.innerText = isDel
+            ? ('Excluir permanentemente ' + (isAuto ? 'o Autosave' : ('o Slot ' + String(slotNum).padStart(2, '0'))) + '?')
+            : ('Substituir o progresso salvo no Slot ' + String(slotNum).padStart(2, '0') + ' (' + ((data && data.sceneTitle) || 'Cena') + ')?');
+          bar.appendChild(txt);
+
+          const btns = document.createElement('div');
+          btns.style.display = 'flex';
+          btns.style.gap = '0.4rem';
+
+          const cancelBtn = document.createElement('button');
+          cancelBtn.className = 'btn-icon';
+          cancelBtn.innerText = 'Cancelar';
+          cancelBtn.onclick = () => { confirmSaveAction = null; renderSavesModal(mode); };
+          btns.appendChild(cancelBtn);
+
+          const okBtn = document.createElement('button');
+          okBtn.className = 'btn-icon';
+          okBtn.style.background = isDel ? '#e11d48' : '#d97706';
+          okBtn.style.color = '#fff';
+          okBtn.style.fontWeight = '700';
+          okBtn.innerText = isDel ? 'Confirmar Exclusão' : 'Confirmar Sobrescrita';
+          okBtn.onclick = () => {
+            if (isDel) {
+              const res = deleteSlotData(slotNum);
+              showToast(res.ok ? ((isAuto ? 'Autosave' : ('Slot ' + String(slotNum).padStart(2, '0'))) + ' excluído.') : (res.error || 'Erro ao excluir.'));
+            } else {
+              const res = saveSlotData(buildSaveSnapshot(slotNum));
+              showToast(res.ok ? ('Progresso salvo no Slot ' + String(slotNum).padStart(2, '0')) : (res.error || 'Erro ao salvar.'));
+              playSfx('choice');
+            }
+            confirmSaveAction = null;
+            renderSavesModal(mode);
+          };
+          btns.appendChild(okBtn);
+
+          bar.appendChild(btns);
+          card.appendChild(bar);
+        }
+
+        list.appendChild(card);
       }
+
+      if (autoSave || AUTOSAVE_ENABLED) {
+        const autoLabel = document.createElement('div');
+        autoLabel.className = 'save-section-label auto';
+        autoLabel.innerText = 'Salvamento Automático (Independente)';
+        list.appendChild(autoLabel);
+        appendSlotCard(AUTOSAVE_SLOT_NUMBER, autoSave, true);
+      }
+
+      const manualLabel = document.createElement('div');
+      manualLabel.className = 'save-section-label';
+      manualLabel.style.marginTop = '0.35rem';
+      manualLabel.innerText = 'Slots Manuais (' + MANUAL_SAVE_SLOT_COUNT + ' independentes)';
+      list.appendChild(manualLabel);
+
+      for (let i = 1; i <= MANUAL_SAVE_SLOT_COUNT; i++) {
+        const slotData = allSaves.find(s => s.slotNumber === i && s.saveType !== 'auto');
+        appendSlotCard(i, slotData, false);
+      }
+    }
+
+    function openSavesModal(mode) {
+      const titleEl = document.getElementById('title-screen');
+      savesModalOpenedFromGame = Boolean(titleEl && titleEl.style.display === 'none');
+      confirmSaveAction = null;
+      if (autoTimer) { clearTimeout(autoTimer); autoTimer = null; }
+      renderSavesModal(mode || 'load');
       openModal('modal-saves');
     }
 
@@ -3367,6 +4362,9 @@ export function generateStandaloneGameHtml(
         renderAttributesModalList();
       }
       const scene = PROJECT.scenes.find(s => s.id === currentSceneId);
+      if (scene && scene.mode === 'point_and_click') {
+        renderPacHotspots(scene.hotspots || [], true);
+      }
       if (scene && isChoicesOpen && scene.choices && scene.choices.length > 0) {
         if (scene.dialogueMode === 'nvl') {
           const nvlChoices = document.getElementById('nvl-choices-container');
@@ -3458,13 +4456,7 @@ export function generateStandaloneGameHtml(
       }
     }
 
-    function hasRecipePair(idA, idB) {
-      return (PROJECT.itemRecipes || []).some(r =>
-        (r.itemAId === idA && r.itemBId === idB) || (r.itemAId === idB && r.itemBId === idA)
-      );
-    }
-
-    // Try item fusion (Item A + Item B = Item C)
+    // Try item fusion (Item A + Item B = Item C) with individual per-ingredient consumption
     function tryFuseItems(idA, idB) {
       if (!idA || !idB || idA === idB) return;
       const recipes = PROJECT.itemRecipes || [];
@@ -3474,9 +4466,12 @@ export function generateStandaloneGameHtml(
 
       if (recipe) {
         playSfx('choice');
-        if (recipe.consumeIngredients !== false) {
-          inventory = inventory.filter(id => id !== idA && id !== idB);
-        }
+        const consumeA = shouldConsumeRecipeIngredient(recipe, 'A');
+        const consumeB = shouldConsumeRecipeIngredient(recipe, 'B');
+        const consumed = {};
+        if (consumeA) consumed[recipe.itemAId] = true;
+        if (consumeB) consumed[recipe.itemBId] = true;
+        inventory = inventory.filter(id => !consumed[id]);
         if (!inventory.includes(recipe.resultItemId)) {
           inventory.push(recipe.resultItemId);
         }
@@ -3485,6 +4480,7 @@ export function generateStandaloneGameHtml(
         showToast(msg);
         combiningSourceItemId = null;
         refreshInteractiveViews();
+        triggerAutosave();
         if (document.getElementById('modal-backpack').style.display !== 'none') {
           openBackpackModal();
         }
@@ -3498,7 +4494,10 @@ export function generateStandaloneGameHtml(
       if (!item) return;
       selectedInspectItemId = item.id;
       document.getElementById('inspect-item-name').innerText = item.name;
-      document.getElementById('inspect-item-category').innerText = (item.category || 'Item').toUpperCase();
+      const lifecycleLabel = getItemLifecycle(item) === 'disposable' ? ' · Descartável' : ' · Permanente';
+      const usableLabel = item.usable ? ' · Usável' : '';
+      const combinableLabel = itemHasAnyRecipe(item.id) ? ' · Combinável' : '';
+      document.getElementById('inspect-item-category').innerText = (item.category || 'Item').toUpperCase() + lifecycleLabel + usableLabel + combinableLabel;
       document.getElementById('inspect-item-desc').innerText = item.description || 'Sem descrição detalhada.';
 
       const iconEl = document.getElementById('inspect-item-icon');
@@ -3527,7 +4526,7 @@ export function generateStandaloneGameHtml(
       const useBtn = document.getElementById('btn-use-item');
       if (item.usable) {
         useBtn.style.display = 'inline-block';
-        useBtn.innerText = item.consumeOnUse ? 'Usar (Consumível)' : 'Usar Item';
+        useBtn.innerText = (item.consumeOnUse || item.lifecycle === 'disposable') ? 'Usar (Consumível)' : 'Usar Item';
       } else {
         useBtn.style.display = 'none';
       }
@@ -3570,19 +4569,57 @@ export function generateStandaloneGameHtml(
         });
       }
 
-      if (item.consumeOnUse) {
+      if (item.consumeOnUse === true || item.lifecycle === 'disposable') {
         inventory = inventory.filter(id => id !== item.id);
       }
 
       closeModal('modal-item-inspect');
       refreshInteractiveViews();
+      triggerAutosave();
       showToast(item.useMessage || 'Você utilizou ' + item.name + '!');
+    }
+
+    function setBackpackCategoryFilter(cat) {
+      backpackCategoryFilter = cat || 'all';
+      openBackpackModal();
     }
 
     function openBackpackModal() {
       const grid = document.getElementById('backpack-grid');
       if (!grid) return;
       grid.innerHTML = '';
+
+      const filtersEl = document.getElementById('backpack-category-filters');
+      if (filtersEl) {
+        filtersEl.innerHTML = '';
+        const categories = [
+          { id: 'all', label: 'Todos' },
+          { id: 'key', label: 'Chaves' },
+          { id: 'clue', label: 'Pistas' },
+          { id: 'document', label: 'Documentos' },
+          { id: 'consumable', label: 'Consumíveis' },
+          { id: 'tool', label: 'Ferramentas' },
+          { id: 'collectible', label: 'Colecionáveis' }
+        ];
+        categories.forEach(cat => {
+          const btn = document.createElement('button');
+          btn.className = 'btn-icon';
+          btn.style.fontSize = '0.68rem';
+          btn.style.padding = '0.25rem 0.55rem';
+          if (backpackCategoryFilter === cat.id) {
+            btn.style.background = '#f59e0b';
+            btn.style.color = '#020617';
+            btn.style.borderColor = '#f59e0b';
+            btn.style.fontWeight = '700';
+          }
+          btn.innerText = cat.label;
+          btn.onclick = (e) => {
+            e.stopPropagation();
+            setBackpackCategoryFilter(cat.id);
+          };
+          filtersEl.appendChild(btn);
+        });
+      }
 
       const banner = document.getElementById('backpack-combine-banner');
       const bannerLabel = document.getElementById('backpack-combine-label');
@@ -3597,18 +4634,27 @@ export function generateStandaloneGameHtml(
         }
       }
 
+      const filteredInventory = inventory.filter(id => {
+        if (backpackCategoryFilter === 'all') return true;
+        const item = (PROJECT.items || []).find(i => i.id === id);
+        return item && (item.category || 'clue') === backpackCategoryFilter;
+      });
+
       if (inventory.length === 0) {
         grid.innerHTML = '<div style="color: #64748b; text-align: center; grid-column: 1/-1; padding: 2rem;">Sua mochila está vazia no momento.</div>';
+      } else if (filteredInventory.length === 0) {
+        grid.innerHTML = '<div style="color: #64748b; text-align: center; grid-column: 1/-1; padding: 2rem;">Nenhum item nesta categoria.</div>';
       } else {
-        inventory.forEach(id => {
+        filteredInventory.forEach(id => {
           const item = (PROJECT.items || []).find(i => i.id === id);
           if (!item) return;
           const isSource = combiningSourceItemId === item.id;
-          const isCandidate = Boolean(combiningSourceItemId && !isSource && hasRecipePair(combiningSourceItemId, item.id));
+          const isDisposable = getItemLifecycle(item) === 'disposable';
+          const isCombinable = itemHasAnyRecipe(item.id);
 
           const card = document.createElement('div');
-          card.style.background = isSource ? 'rgba(245, 158, 11, 0.2)' : isCandidate ? 'rgba(6, 78, 59, 0.7)' : '#1e293b';
-          card.style.border = isSource ? '2px solid #f59e0b' : isCandidate ? '2px solid #34d399' : '1px solid #334155';
+          card.style.background = isSource ? 'rgba(245, 158, 11, 0.2)' : '#1e293b';
+          card.style.border = isSource ? '2px solid #f59e0b' : '1px solid #334155';
           card.style.borderRadius = '0.75rem';
           card.style.padding = '0.75rem';
           card.style.cursor = combiningSourceItemId ? 'pointer' : 'grab';
@@ -3621,8 +4667,16 @@ export function generateStandaloneGameHtml(
             ? '<img src="' + escapeHtml(item.imageUrl) + '" style="width:36px; height:36px; object-fit:contain;" />'
             : '<div style="font-size: 1.5rem;">📦</div>';
 
-          const badgeHtml = isCandidate ? '<span style="display:inline-block; margin-top:0.2rem; font-size:0.65rem; font-weight:800; color:#020617; background:#34d399; padding:0.1rem 0.4rem; border-radius:9999px;">COMBINÁVEL!</span>' : '';
-          card.innerHTML = graphicEl + '<div style="min-width:0; flex:1;"><div style="font-weight: 700; color: #fff; font-size: 0.85rem;">' + escapeHtml(item.name) + '</div><div style="font-size: 0.75rem; color: #94a3b8;">' + escapeHtml(item.category || 'Geral') + '</div>' + badgeHtml + '</div>';
+          // Neutral spoiler-free badges (never highlights which specific partner item combines!)
+          const tags = [];
+          tags.push('<span style="font-size:0.62rem; font-weight:700; color:' + (isDisposable ? '#fda4af' : '#bae6fd') + '; background:' + (isDisposable ? 'rgba(244,63,94,0.16)' : 'rgba(56,189,248,0.14)') + '; border:1px solid ' + (isDisposable ? 'rgba(244,63,94,0.35)' : 'rgba(56,189,248,0.3)') + '; padding:0.08rem 0.35rem; border-radius:4px;">' + (isDisposable ? 'Descartável' : 'Permanente') + '</span>');
+          if (item.usable) {
+            tags.push('<span style="font-size:0.62rem; font-weight:700; color:#6ee7b7; background:rgba(16,185,129,0.15); border:1px solid rgba(16,185,129,0.3); padding:0.08rem 0.35rem; border-radius:4px;">Usável</span>');
+          }
+          if (isCombinable) {
+            tags.push('<span style="font-size:0.62rem; font-weight:700; color:#fde68a; background:rgba(245,158,11,0.14); border:1px solid rgba(245,158,11,0.3); padding:0.08rem 0.35rem; border-radius:4px;">Combinável</span>');
+          }
+          card.innerHTML = graphicEl + '<div style="min-width:0; flex:1;"><div style="font-weight: 700; color: #fff; font-size: 0.85rem;">' + escapeHtml(item.name) + '</div><div style="font-size: 0.72rem; color: #94a3b8;">' + escapeHtml(item.category || 'Geral') + '</div><div style="display:flex; flex-wrap:wrap; gap:0.25rem; margin-top:0.3rem;">' + tags.join('') + '</div></div>';
 
           card.ondragstart = (e) => {
             e.dataTransfer.setData('text/plain', item.id);
@@ -3633,13 +4687,13 @@ export function generateStandaloneGameHtml(
             card.style.background = '#064e3b';
           };
           card.ondragleave = () => {
-            card.style.borderColor = '#334155';
-            card.style.background = '#1e293b';
+            card.style.borderColor = isSource ? '#f59e0b' : '#334155';
+            card.style.background = isSource ? 'rgba(245, 158, 11, 0.2)' : '#1e293b';
           };
           card.ondrop = (e) => {
             e.preventDefault();
-            card.style.borderColor = '#334155';
-            card.style.background = '#1e293b';
+            card.style.borderColor = isSource ? '#f59e0b' : '#334155';
+            card.style.background = isSource ? 'rgba(245, 158, 11, 0.2)' : '#1e293b';
             const draggedId = e.dataTransfer.getData('text/plain');
             tryFuseItems(draggedId, item.id);
           };
@@ -3811,14 +4865,60 @@ export function generateStandaloneGameHtml(
         titleScreen.style.backgroundImage = 'url("' + resolveAssetUrl(PROJECT.titleScreen.background) + '")';
       }
 
+      // Show Continue button only if at least one save (manual or autosave/legacy) exists
+      refreshContinueButton();
+
+      // Track active gameplay duration (pauses on title, modals, ending, or hidden tab)
+      setInterval(() => {
+        if (document.hidden) return;
+        const titleEl = document.getElementById('title-screen');
+        const endEl = document.getElementById('ending-screen');
+        if (!titleEl || titleEl.style.display !== 'none') return;
+        if (endEl && endEl.style.display !== 'none') return;
+        const modals = ['modal-saves', 'modal-endings', 'modal-backlog', 'modal-attributes', 'modal-settings', 'modal-item-inspect', 'modal-backpack'];
+        const anyModal = modals.some(id => {
+          const el = document.getElementById(id);
+          return el && el.style.display !== 'none';
+        });
+        if (!anyModal) playTimeSeconds += 1;
+      }, 1000);
+
       // Launch Studio Intro presentation before title screen
       startStudioIntro();
 
-      // Keyboard shortcuts (Space/Enter advance, ArrowLeft/PageUp rollback)
+      // Keyboard shortcuts (Space/Enter advance, ArrowLeft/PageUp rollback, H hide UI, Escape restore/close)
       window.addEventListener('keydown', (e) => {
         if (!studioIntroCompleted) return;
+        if (e.code === 'Escape') {
+          const savesModal = document.getElementById('modal-saves');
+          if (savesModal && savesModal.style.display !== 'none') {
+            e.preventDefault();
+            confirmSaveAction = null;
+            closeModal('modal-saves');
+            return;
+          }
+          if (isUiHidden) {
+            e.preventDefault();
+            setUiHidden(false);
+            return;
+          }
+        }
         const titleEl = document.getElementById('title-screen');
         if (titleEl && titleEl.style.display !== 'none') return;
+        if (e.code === 'KeyH') {
+          e.preventDefault();
+          setUiHidden(!isUiHidden);
+          return;
+        }
+        if (isUiHidden) {
+          if (e.code === 'Space' || e.code === 'Enter' || e.code === 'ArrowLeft' || e.code === 'PageUp') {
+            e.preventDefault();
+          }
+          return;
+        }
+        const openModals = ['modal-saves', 'modal-endings', 'modal-backlog', 'modal-attributes', 'modal-settings', 'modal-item-inspect', 'modal-backpack'];
+        if (openModals.some(id => { const el = document.getElementById(id); return el && el.style.display !== 'none'; })) return;
+
         if (e.code === 'Space' || e.code === 'Enter') {
           e.preventDefault();
           handleDialogueClick();
@@ -3832,6 +4932,7 @@ export function generateStandaloneGameHtml(
       const dh = document.getElementById('dialogue-hud');
       if (dh) {
         dh.addEventListener('wheel', (e) => {
+          if (isUiHidden) return;
           if (e.deltaY < -25 && rollbackStack.length > 0) rollbackStep();
         });
       }

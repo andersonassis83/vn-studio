@@ -299,6 +299,30 @@ export const TitleScreenEditor: React.FC<TitleScreenEditorProps> = ({ project, o
                 />
                 <span>Exibir Rodapé de Mochila & Atributos (Necessário para Uso/Fusão de Itens)</span>
               </label>
+
+              <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={project.settings?.autosaveEnabled !== false}
+                  onChange={(e) =>
+                    onChange({
+                      ...project,
+                      settings: {
+                        ...(project.settings || {
+                          textSpeed: 25,
+                          autoSpeed: 1800,
+                          soundEnabled: true,
+                          bgmVolume: 0.4,
+                          sfxVolume: 0.5,
+                        }),
+                        autosaveEnabled: e.target.checked,
+                      },
+                    })
+                  }
+                  className="rounded border-slate-700 text-amber-500 focus:ring-amber-500"
+                />
+                <span>Ativar Autosave Automático (Slot Independente)</span>
+              </label>
             </div>
 
             {/* In-game Dialogue Box Visual Theme */}

@@ -47,6 +47,8 @@ import {
   VNPlaytestStartTarget,
   VNVariableCondition,
   ComparisonOperator,
+  VNLightingPreset,
+  VNDialogueRole,
 } from '../../types/vn';
 import { getAssetLibrary } from '../../utils/assetLibraryStorage';
 import { AssetPickerModal, AssetPickerType } from '../assets/AssetPickerModal';
@@ -697,6 +699,31 @@ export const ScriptEditor: React.FC<ScriptEditorProps> = ({
                     <option value="gif">GIF Animado em Loop</option>
                   </select>
                 </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                    Iluminação Base da Cena
+                  </label>
+                  <select
+                    value={currentScene.lighting || 'none'}
+                    onChange={(e) =>
+                      updateCurrentScene((p) => ({
+                        ...p,
+                        lighting: e.target.value as VNLightingPreset,
+                      }))
+                    }
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400"
+                  >
+                    <option value="none">Neutra (Original)</option>
+                    <option value="warm">Quente (Âmbar)</option>
+                    <option value="cold">Fria (Azulada)</option>
+                    <option value="dark">Sombria / Escura</option>
+                    <option value="sunset">Crepúsculo / Pôr do Sol</option>
+                    <option value="emerald">Esmeralda / Mística</option>
+                    <option value="crimson">Carmesim / Alerta</option>
+                    <option value="noir">Noir (Baixa Saturação)</option>
+                  </select>
+                </div>
               </div>
 
               {/* Scene Transition, Dialogue Mode (ADV/NVL), & CG Unlock */}
@@ -1130,12 +1157,107 @@ export const ScriptEditor: React.FC<ScriptEditorProps> = ({
 
             {/* Point and Click Hotspot Pinpoint Editor (PAC Mode) */}
             {currentScene.mode === 'point_and_click' && (
-              <div className="bg-slate-900 border border-amber-500/40 rounded-2xl p-6 shadow-sm">
+              <div className="bg-slate-900 border border-amber-500/40 rounded-2xl p-6 shadow-sm space-y-5">
                 <HotspotPinEditor
                   scene={currentScene}
                   project={project}
                   onUpdateScene={(fields) => updateCurrentScene((p) => ({ ...p, ...fields }))}
                 />
+
+                {/* Configurable PAC Scene States */}
+                <div className="pt-4 border-t border-slate-800 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h5 className="text-xs font-bold text-amber-300">
+                      Estados Narrativos da Cena PAC (Revisitação & Encerramento)
+                    </h5>
+                    <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-300">
+                      <label className="flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(currentScene.pacStates?.repeatIntroOnRevisit)}
+                          onChange={(e) =>
+                            updateCurrentScene((p) => ({
+                              ...p,
+                              pacStates: {
+                                ...(p.pacStates || {}),
+                                repeatIntroOnRevisit: e.target.checked,
+                              },
+                            }))
+                          }
+                          className="accent-amber-400 rounded"
+                        />
+                        <span>Repetir falas intro ao revisitar</span>
+                      </label>
+                      <label className="flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(currentScene.pacStates?.hideGenericPrompts)}
+                          onChange={(e) =>
+                            updateCurrentScene((p) => ({
+                              ...p,
+                              pacStates: {
+                                ...(p.pacStates || {}),
+                                hideGenericPrompts: e.target.checked,
+                              },
+                            }))
+                          }
+                          className="accent-amber-400 rounded"
+                        />
+                        <span>Ocultar frase genérica padrão</span>
+                      </label>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                    <input
+                      type="text"
+                      value={currentScene.pacStates?.introMessage || ''}
+                      onChange={(e) =>
+                        updateCurrentScene((p) => ({
+                          ...p,
+                          pacStates: { ...(p.pacStates || {}), introMessage: e.target.value || undefined },
+                        }))
+                      }
+                      placeholder="Mensagem introdutória (1ª visita)"
+                      className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-1.5 text-white text-[11px]"
+                    />
+                    <input
+                      type="text"
+                      value={currentScene.pacStates?.pendingHint || ''}
+                      onChange={(e) =>
+                        updateCurrentScene((p) => ({
+                          ...p,
+                          pacStates: { ...(p.pacStates || {}), pendingHint: e.target.value || undefined },
+                        }))
+                      }
+                      placeholder="Dica enquanto houver interações pendentes"
+                      className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-1.5 text-white text-[11px]"
+                    />
+                    <input
+                      type="text"
+                      value={currentScene.pacStates?.confrontationText || ''}
+                      onChange={(e) =>
+                        updateCurrentScene((p) => ({
+                          ...p,
+                          pacStates: { ...(p.pacStates || {}), confrontationText: e.target.value || undefined },
+                        }))
+                      }
+                      placeholder="Aviso de confrontação ativa (opcional)"
+                      className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-1.5 text-white text-[11px]"
+                    />
+                    <input
+                      type="text"
+                      value={currentScene.pacStates?.completedMessage || ''}
+                      onChange={(e) =>
+                        updateCurrentScene((p) => ({
+                          ...p,
+                          pacStates: { ...(p.pacStates || {}), completedMessage: e.target.value || undefined },
+                        }))
+                      }
+                      placeholder="Mensagem ambiental de encerramento (tudo concluído)"
+                      className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-1.5 text-emerald-200 text-[11px]"
+                    />
+                  </div>
+                </div>
               </div>
             )}
 
@@ -1687,6 +1809,166 @@ export const ScriptEditor: React.FC<ScriptEditorProps> = ({
                                 ))}
                               </div>
                             </div>
+
+                            <div>
+                              <label className="block text-[10px] text-slate-400 mb-0.5">
+                                Papel da Fala (PAC / Revisitação)
+                              </label>
+                              <select
+                                value={dialogue.role || 'standard'}
+                                onChange={(e) =>
+                                  handleUpdateDialogue(dIdx, {
+                                    role: e.target.value === 'standard' ? undefined : (e.target.value as VNDialogueRole),
+                                  })
+                                }
+                                className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-white"
+                              >
+                                <option value="standard">Padrão</option>
+                                <option value="intro">Introdutória (não repete no retorno)</option>
+                                <option value="pending">Interação pendente</option>
+                                <option value="confrontation">Confrontação</option>
+                                <option value="conditional">Evento condicional</option>
+                                <option value="ambient_end">Encerramento ambiental</option>
+                              </select>
+                            </div>
+
+                            <div className="flex flex-col justify-end">
+                              <label className="flex items-center gap-1.5 text-[11px] text-amber-200 cursor-pointer bg-slate-950 border border-slate-700 rounded-lg px-2 py-1">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(dialogue.once)}
+                                  onChange={(e) =>
+                                    handleUpdateDialogue(dIdx, { once: e.target.checked || undefined })
+                                  }
+                                  className="accent-amber-400 rounded"
+                                />
+                                <span>Executar apenas uma vez</span>
+                              </label>
+                            </div>
+
+                            <div>
+                              <label className="block text-[10px] text-slate-400 mb-0.5">
+                                Hotspots exigidos / Itens consumidos (IDs)
+                              </label>
+                              <div className="grid grid-cols-2 gap-1">
+                                <input
+                                  type="text"
+                                  value={(dialogue.requiredHotspotIds || []).join(', ')}
+                                  onChange={(e) => {
+                                    const ids = e.target.value.split(',').map((s) => s.trim()).filter(Boolean);
+                                    handleUpdateDialogue(dIdx, { requiredHotspotIds: ids.length > 0 ? ids : undefined });
+                                  }}
+                                  placeholder="hs_id"
+                                  className="w-full bg-slate-950 border border-slate-700 rounded px-1.5 py-1 text-[10px] text-white font-mono"
+                                  title="IDs de hotspots exigidos (separados por vírgula)"
+                                />
+                                <input
+                                  type="text"
+                                  value={(dialogue.itemRemovals || []).join(', ')}
+                                  onChange={(e) => {
+                                    const ids = e.target.value.split(',').map((s) => s.trim()).filter(Boolean);
+                                    handleUpdateDialogue(dIdx, { itemRemovals: ids.length > 0 ? ids : undefined });
+                                  }}
+                                  placeholder="remover item"
+                                  className="w-full bg-slate-950 border border-slate-700 rounded px-1.5 py-1 text-[10px] text-rose-200 font-mono"
+                                  title="IDs de itens removidos ao ler esta fala"
+                                />
+                              </div>
+                            </div>
+
+                            {/* Dynamic FX Directive on Dialogue */}
+                            <div className="sm:col-span-3 pt-2 border-t border-slate-800/80 grid grid-cols-2 sm:grid-cols-5 gap-2">
+                              <select
+                                value={dialogue.fxEffects?.weatherEffect || ''}
+                                onChange={(e) =>
+                                  handleUpdateDialogue(dIdx, {
+                                    fxEffects: e.target.value
+                                      ? { ...(dialogue.fxEffects || {}), weatherEffect: e.target.value as VNWeatherEffect }
+                                      : dialogue.fxEffects
+                                      ? { ...dialogue.fxEffects, weatherEffect: undefined }
+                                      : undefined,
+                                  })
+                                }
+                                className="bg-slate-950 border border-slate-700 rounded px-1.5 py-1 text-white"
+                              >
+                                <option value="">Clima FX</option>
+                                <option value="none">Limpar</option>
+                                <option value="rain">Chuva</option>
+                                <option value="snow">Neve</option>
+                                <option value="fog">Névoa</option>
+                                <option value="embers">Brasas</option>
+                                <option value="vignette">Vinheta</option>
+                              </select>
+                              <select
+                                value={dialogue.fxEffects?.lighting || ''}
+                                onChange={(e) =>
+                                  handleUpdateDialogue(dIdx, {
+                                    fxEffects: e.target.value
+                                      ? { ...(dialogue.fxEffects || {}), lighting: e.target.value as VNLightingPreset }
+                                      : dialogue.fxEffects
+                                      ? { ...dialogue.fxEffects, lighting: undefined }
+                                      : undefined,
+                                  })
+                                }
+                                className="bg-slate-950 border border-slate-700 rounded px-1.5 py-1 text-white"
+                              >
+                                <option value="">Luz FX</option>
+                                <option value="none">Neutra</option>
+                                <option value="warm">Quente</option>
+                                <option value="cold">Fria</option>
+                                <option value="dark">Escura</option>
+                                <option value="sunset">Crepúsculo</option>
+                                <option value="emerald">Esmeralda</option>
+                                <option value="crimson">Carmesim</option>
+                                <option value="noir">Noir</option>
+                              </select>
+                              <select
+                                value={dialogue.fxEffects?.persistence || 'scene'}
+                                onChange={(e) =>
+                                  handleUpdateDialogue(dIdx, {
+                                    fxEffects: {
+                                      ...(dialogue.fxEffects || {}),
+                                      persistence: e.target.value as 'scene' | 'global' | 'dialogue',
+                                    },
+                                  })
+                                }
+                                className="bg-slate-950 border border-slate-700 rounded px-1.5 py-1 text-sky-200"
+                              >
+                                <option value="scene">Persistir: cena</option>
+                                <option value="dialogue">Persistir: fala</option>
+                                <option value="global">Persistir: global</option>
+                              </select>
+                              <input
+                                type="number"
+                                min={0}
+                                step={250}
+                                value={dialogue.fxEffects?.durationMs ?? ''}
+                                onChange={(e) => {
+                                  const ms = parseInt(e.target.value);
+                                  handleUpdateDialogue(dIdx, {
+                                    fxEffects: {
+                                      ...(dialogue.fxEffects || {}),
+                                      durationMs: Number.isFinite(ms) && ms > 0 ? ms : undefined,
+                                    },
+                                  });
+                                }}
+                                placeholder="Duração (ms)"
+                                className="bg-slate-950 border border-slate-700 rounded px-1.5 py-1 text-amber-200 font-mono"
+                              />
+                              <label className="flex items-center gap-1.5 bg-slate-950 border border-slate-700 rounded px-1.5 py-1 text-slate-300 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(dialogue.fxEffects?.resetFx)}
+                                  onChange={(e) =>
+                                    handleUpdateDialogue(dIdx, {
+                                      fxEffects: e.target.checked ? { resetFx: true } : undefined,
+                                    })
+                                  }
+                                  className="accent-rose-400 rounded"
+                                />
+                                <span>Reset FX</span>
+                              </label>
+                            </div>
                           </div>
                         )}
 
@@ -1874,8 +2156,112 @@ export const ScriptEditor: React.FC<ScriptEditorProps> = ({
                               ))}
                             </select>
                           </div>
+
+                          <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                            {choice.requiredItemId && (
+                              <label className="flex items-center gap-2 text-[11px] text-amber-200 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(choice.consumeRequiredItem)}
+                                  onChange={(e) =>
+                                    handleUpdateChoice(cIdx, {
+                                      consumeRequiredItem: e.target.checked || undefined,
+                                    })
+                                  }
+                                  className="accent-amber-400 rounded"
+                                />
+                                <span>Consumir item exigido ao escolher</span>
+                              </label>
+                            )}
+                            <input
+                              type="text"
+                              value={(choice.itemRemovals || []).join(', ')}
+                              onChange={(e) => {
+                                const ids = e.target.value.split(',').map((s) => s.trim()).filter(Boolean);
+                                handleUpdateChoice(cIdx, { itemRemovals: ids.length > 0 ? ids : undefined });
+                              }}
+                              placeholder="Remover itens (IDs por vírgula)"
+                              className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-rose-200 font-mono"
+                            />
+                          </div>
                         </div>
                       )}
+
+                      {/* Choice FX Directive */}
+                      <div className="pt-2 border-t border-slate-800/80 grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                        <select
+                          value={choice.fxEffects?.weatherEffect || ''}
+                          onChange={(e) =>
+                            handleUpdateChoice(cIdx, {
+                              fxEffects: e.target.value
+                                ? { ...(choice.fxEffects || {}), weatherEffect: e.target.value as VNWeatherEffect }
+                                : choice.fxEffects
+                                ? { ...choice.fxEffects, weatherEffect: undefined }
+                                : undefined,
+                            })
+                          }
+                          className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-white"
+                        >
+                          <option value="">Clima FX: manter</option>
+                          <option value="none">Nenhum</option>
+                          <option value="rain">Chuva</option>
+                          <option value="snow">Neve</option>
+                          <option value="fog">Névoa</option>
+                          <option value="embers">Brasas</option>
+                          <option value="vignette">Vinheta</option>
+                        </select>
+                        <select
+                          value={choice.fxEffects?.lighting || ''}
+                          onChange={(e) =>
+                            handleUpdateChoice(cIdx, {
+                              fxEffects: e.target.value
+                                ? { ...(choice.fxEffects || {}), lighting: e.target.value as VNLightingPreset }
+                                : choice.fxEffects
+                                ? { ...choice.fxEffects, lighting: undefined }
+                                : undefined,
+                            })
+                          }
+                          className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-white"
+                        >
+                          <option value="">Luz FX: manter</option>
+                          <option value="none">Neutra</option>
+                          <option value="warm">Quente</option>
+                          <option value="cold">Fria</option>
+                          <option value="dark">Escura</option>
+                          <option value="sunset">Crepúsculo</option>
+                          <option value="emerald">Esmeralda</option>
+                          <option value="crimson">Carmesim</option>
+                          <option value="noir">Noir</option>
+                        </select>
+                        <select
+                          value={choice.fxEffects?.persistence || 'global'}
+                          onChange={(e) =>
+                            handleUpdateChoice(cIdx, {
+                              fxEffects: {
+                                ...(choice.fxEffects || {}),
+                                persistence: e.target.value as 'scene' | 'global' | 'dialogue',
+                              },
+                            })
+                          }
+                          className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-sky-200"
+                        >
+                          <option value="global">Persistir: global</option>
+                          <option value="scene">Persistir: cena</option>
+                        </select>
+                        <label className="flex items-center gap-1.5 bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(choice.fxEffects?.resetFx)}
+                            onChange={(e) =>
+                              handleUpdateChoice(cIdx, {
+                                fxEffects: e.target.checked ? { resetFx: true } : undefined,
+                              })
+                            }
+                            className="accent-rose-400 rounded"
+                          />
+                          <span>Reset FX</span>
+                        </label>
+                      </div>
 
                       {/* Multi-Condition Variable Rules */}
                       {project.variables.length > 0 && (

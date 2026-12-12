@@ -11,11 +11,16 @@ import React, { useState } from 'react';
 import {
   VNProject,
   VNInventoryItem,
+  VNItemCategory,
   VNVariable,
 } from '../../types/vn';
 import { audioEngine } from '../../utils/audioEngine';
 import { resolveItemGraphicUrl } from '../../utils/itemArtwork';
-import { isVariableShownInFooter } from '../../utils/storyUtils';
+import {
+  getItemLifecycle,
+  isVariableShownInFooter,
+  itemHasAnyRecipe,
+} from '../../utils/storyUtils';
 import {
   Package,
   Key,
@@ -84,6 +89,7 @@ export const InventoryFooter: React.FC<InventoryFooterProps> = ({
   const [selectedItemForInspect, setSelectedItemForInspect] = useState<VNInventoryItem | null>(null);
   const [showFullBackpackModal, setShowFullBackpackModal] = useState(false);
   const [combiningWithItem, setCombiningWithItem] = useState<VNInventoryItem | null>(null);
+  const [categoryFilter, setCategoryFilter] = useState<'all' | VNItemCategory>('all');
 
   // Drag and Drop State
   const [draggedItemId, setDraggedItemId] = useState<string | null>(null);
@@ -136,14 +142,24 @@ export const InventoryFooter: React.FC<InventoryFooterProps> = ({
     }
   };
 
-  // Check if two items have a valid recipe
-  const hasFusionRecipe = (idA: string, idB: string): boolean => {
-    return (project.itemRecipes || []).some(
-      (r) =>
-        (r.itemAId === idA && r.itemBId === idB) ||
-        (r.itemAId === idB && r.itemBId === idA)
-    );
+  // Neutral property lookup (never reveals recipe partner or result prematurely)
+  const isItemCombinable = (itemId: string): boolean =>
+    itemHasAnyRecipe(itemId, project.itemRecipes);
+
+  const CATEGORY_LABELS: Record<'all' | VNItemCategory, string> = {
+    all: 'Todos',
+    key: 'Chaves',
+    clue: 'Pistas',
+    document: 'Documentos',
+    consumable: 'Consumíveis',
+    tool: 'Ferramentas',
+    collectible: 'Colecionáveis',
   };
+
+  const filteredHeldItems =
+    categoryFilter === 'all'
+      ? heldItems
+      : heldItems.filter((item) => item.category === categoryFilter);
 
   // Handle Drag Start
   const handleDragStart = (e: React.DragEvent, item: VNInventoryItem) => {
@@ -289,9 +305,6 @@ export const InventoryFooter: React.FC<InventoryFooterProps> = ({
                 heldItems.slice(0, 4).map((item) => {
                   const isDragged = draggedItemId === item.id;
                   const isDragOver = dragOverItemId === item.id;
-                  const canFuseWithDragged = Boolean(
-                    draggedItemId && draggedItemId !== item.id && hasFusionRecipe(draggedItemId, item.id)
-                  );
 
                   return (
                     <div
@@ -307,12 +320,10 @@ export const InventoryFooter: React.FC<InventoryFooterProps> = ({
                         isDragged ? 'opacity-40 scale-95 border-amber-400' : ''
                       } ${
                         isDragOver
-                          ? canFuseWithDragged
-                            ? 'bg-emerald-950/80 border-2 border-emerald-400 scale-105 shadow-[0_0_15px_rgba(52,211,153,0.5)]'
-                            : 'bg-amber-950/80 border-2 border-amber-400 scale-105 shadow-md'
+                          ? 'bg-amber-950/80 border-2 border-amber-400 scale-105 shadow-md'
                           : 'bg-slate-900 hover:bg-slate-850 border border-slate-800 hover:border-amber-400/60'
                       }`}
-                      title={`${item.name} · Arraste sobre outro item para fundir!`}
+                      title={`${item.name} · Arraste sobre outro item para tentar combinar`}
                     >
                       <span className="shrink-0 flex items-center justify-center">
                         {renderItemVisual(item, 'w-4 h-4')}
@@ -321,10 +332,10 @@ export const InventoryFooter: React.FC<InventoryFooterProps> = ({
                         {item.name}
                       </span>
 
-                      {/* Small Fusion Indicator if valid target */}
-                      {isDragOver && canFuseWithDragged && (
-                        <span className="absolute -top-3 left-1/2 -translate-x-1/2 bg-emerald-500 text-slate-950 font-bold text-[9px] px-1.5 py-0.2 rounded-full uppercase shadow">
-                          Fundir!
+                      {/* Neutral drag-over drop cue (does not reveal valid recipe partners prematurely) */}
+                      {isDragOver && (
+                        <span className="absolute -top-3 left-1/2 -translate-x-1/2 bg-amber-400 text-slate-950 font-bold text-[9px] px-1.5 py-0.2 rounded-full uppercase shadow">
+                          Soltar
                         </span>
                       )}
 
@@ -395,9 +406,30 @@ export const InventoryFooter: React.FC<InventoryFooterProps> = ({
               <h3 className="text-base font-bold text-white text-center">
                 {selectedItemForInspect.name}
               </h3>
-              <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-slate-800 text-amber-400 font-semibold mt-1 uppercase tracking-wider font-mono">
-                {selectedItemForInspect.category}
-              </span>
+              <div className="flex flex-wrap items-center justify-center gap-1.5 mt-1">
+                <span className="text-[10px] px-2.5 py-0.5 rounded-full bg-slate-800 text-amber-400 font-semibold uppercase tracking-wider font-mono">
+                  {CATEGORY_LABELS[selectedItemForInspect.category] || selectedItemForInspect.category}
+                </span>
+                {getItemLifecycle(selectedItemForInspect) === 'disposable' ? (
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-rose-950/70 text-rose-300 border border-rose-500/40 font-semibold">
+                    Descartável
+                  </span>
+                ) : (
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-sky-950/70 text-sky-300 border border-sky-500/40 font-semibold">
+                    Permanente
+                  </span>
+                )}
+                {selectedItemForInspect.usable && (
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-950/70 text-amber-300 border border-amber-500/40 font-semibold">
+                    Usável
+                  </span>
+                )}
+                {isItemCombinable(selectedItemForInspect.id) && (
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-950/70 text-emerald-300 border border-emerald-500/40 font-semibold">
+                    Combinável
+                  </span>
+                )}
+              </div>
             </div>
 
             {/* Description / Lore */}
@@ -512,6 +544,34 @@ export const InventoryFooter: React.FC<InventoryFooterProps> = ({
               </div>
             </div>
 
+            {/* Category Filter Bar */}
+            {heldItems.length > 0 && (
+              <div className="px-5 py-2.5 border-b border-slate-800/70 bg-slate-950/40 flex flex-wrap items-center gap-1.5">
+                {(['all', 'key', 'clue', 'document', 'consumable', 'tool', 'collectible'] as Array<'all' | VNItemCategory>).map((cat) => {
+                  const count =
+                    cat === 'all'
+                      ? heldItems.length
+                      : heldItems.filter((i) => i.category === cat).length;
+                  if (cat !== 'all' && count === 0) return null;
+                  const active = categoryFilter === cat;
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setCategoryFilter(cat)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors border ${
+                        active
+                          ? 'bg-amber-400 text-slate-950 border-amber-300'
+                          : 'bg-slate-900 text-slate-300 border-slate-800 hover:border-slate-600'
+                      }`}
+                    >
+                      {CATEGORY_LABELS[cat]} ({count})
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
             {/* Grid */}
             <div className="p-6 overflow-y-auto flex-1">
               {heldItems.length === 0 ? (
@@ -519,18 +579,18 @@ export const InventoryFooter: React.FC<InventoryFooterProps> = ({
                   <Package className="w-10 h-10 mx-auto mb-2 opacity-50" />
                   <p className="text-xs">Você ainda não coletou nenhum item.</p>
                 </div>
+              ) : filteredHeldItems.length === 0 ? (
+                <div className="p-10 text-center text-slate-500">
+                  <p className="text-xs">Nenhum item nesta categoria.</p>
+                </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {heldItems.map((item) => {
+                  {filteredHeldItems.map((item) => {
                     const isSourceCombining = combiningWithItem?.id === item.id;
-                    const canFuseWithSource = Boolean(
-                      combiningWithItem && combiningWithItem.id !== item.id && hasFusionRecipe(combiningWithItem.id, item.id)
-                    );
                     const isDragged = draggedItemId === item.id;
                     const isDragOver = dragOverItemId === item.id;
-                    const canFuseWithDragged = Boolean(
-                      draggedItemId && draggedItemId !== item.id && hasFusionRecipe(draggedItemId, item.id)
-                    );
+                    const lifecycle = getItemLifecycle(item);
+                    const combinable = isItemCombinable(item.id);
 
                     return (
                       <div
@@ -553,11 +613,7 @@ export const InventoryFooter: React.FC<InventoryFooterProps> = ({
                           isSourceCombining
                             ? 'bg-amber-950/40 border-2 border-amber-400 shadow-md ring-2 ring-amber-400/20'
                             : isDragOver
-                            ? canFuseWithDragged
-                              ? 'bg-emerald-950/80 border-2 border-emerald-400 scale-[1.02] shadow-[0_0_15px_rgba(52,211,153,0.4)]'
-                              : 'bg-amber-950/80 border-2 border-amber-400 scale-[1.02]'
-                            : canFuseWithSource
-                            ? 'bg-emerald-950/40 border-2 border-emerald-400 hover:scale-[1.02] animate-pulse'
+                            ? 'bg-amber-950/80 border-2 border-amber-400 scale-[1.02]'
                             : 'bg-slate-950 hover:bg-slate-850 border border-slate-800 hover:border-amber-400/50'
                         } ${isDragged ? 'opacity-40' : ''}`}
                       >
@@ -571,13 +627,27 @@ export const InventoryFooter: React.FC<InventoryFooterProps> = ({
                           <p className="text-[11px] text-slate-400 line-clamp-1 mt-0.5">
                             {item.description}
                           </p>
-                          <div className="flex items-center gap-2 mt-1">
+                          <div className="flex flex-wrap items-center gap-1.5 mt-1">
                             <span className="text-[9px] px-2 py-0.5 rounded-full bg-slate-900 text-slate-400 font-mono">
-                              {item.category}
+                              {CATEGORY_LABELS[item.category] || item.category}
                             </span>
-                            {canFuseWithSource && (
-                              <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-emerald-500 text-slate-950 font-bold uppercase">
-                                Combinável!
+                            <span
+                              className={`text-[9px] px-1.5 py-0.5 rounded-full font-semibold ${
+                                lifecycle === 'disposable'
+                                  ? 'bg-rose-950/70 text-rose-300 border border-rose-500/30'
+                                  : 'bg-sky-950/70 text-sky-300 border border-sky-500/30'
+                              }`}
+                            >
+                              {lifecycle === 'disposable' ? 'Descartável' : 'Permanente'}
+                            </span>
+                            {item.usable && (
+                              <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-amber-950/70 text-amber-300 border border-amber-500/30 font-semibold">
+                                Usável
+                              </span>
+                            )}
+                            {combinable && (
+                              <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-emerald-950/70 text-emerald-300 border border-emerald-500/30 font-semibold">
+                                Combinável
                               </span>
                             )}
                           </div>

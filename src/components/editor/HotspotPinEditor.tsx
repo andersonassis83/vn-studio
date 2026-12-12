@@ -4,6 +4,11 @@ import {
   VNScene,
   VNHotspot,
   VNHotspotAction,
+  ComparisonOperator,
+  VNVariableCondition,
+  VNConditionalTarget,
+  VNWeatherEffect,
+  VNLightingPreset,
 } from '../../types/vn';
 import {
   Sparkles,
@@ -458,23 +463,376 @@ export const HotspotPinEditor: React.FC<HotspotPinEditorProps> = ({
                 </select>
 
                 {selectedHotspot.requiredItemId && (
-                  <div>
-                    <label className="text-[10px] text-slate-400 block mb-0.5">
-                      Mensagem de Fechadura / Bloqueio
+                  <div className="space-y-2">
+                    <label className="flex items-center gap-2 text-[11px] text-amber-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(selectedHotspot.consumeRequiredItem)}
+                        onChange={(e) =>
+                          handleUpdateSelectedHotspot({ consumeRequiredItem: e.target.checked })
+                        }
+                        className="rounded border-slate-700 accent-amber-400"
+                      />
+                      <span>Consumir item exigido após uso</span>
                     </label>
-                    <input
-                      type="text"
-                      value={selectedHotspot.requiredItemFailedMessage || ''}
-                      onChange={(e) =>
-                        handleUpdateSelectedHotspot({
-                          requiredItemFailedMessage: e.target.value,
-                        })
-                      }
-                      placeholder="Ex: Trancado. Você precisa da Chave de Bronze!"
-                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1 text-xs text-rose-300 placeholder-slate-600"
-                    />
+                    <div>
+                      <label className="text-[10px] text-slate-400 block mb-0.5">
+                        Mensagem de Fechadura / Bloqueio
+                      </label>
+                      <input
+                        type="text"
+                        value={selectedHotspot.requiredItemFailedMessage || ''}
+                        onChange={(e) =>
+                          handleUpdateSelectedHotspot({
+                            requiredItemFailedMessage: e.target.value,
+                          })
+                        }
+                        placeholder="Ex: Trancado. Você precisa da Chave de Bronze!"
+                        className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1 text-xs text-rose-300 placeholder-slate-600"
+                      />
+                    </div>
                   </div>
                 )}
+
+                {/* Compound Conditions (ALL/ANY, variables, extra items, events) */}
+                <div className="pt-2 border-t border-slate-800 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-sky-300">
+                      Condições Compostas ({(selectedHotspot.conditions || (selectedHotspot.condition ? [selectedHotspot.condition] : [])).length})
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <select
+                        value={selectedHotspot.conditionLogic || 'all'}
+                        onChange={(e) =>
+                          handleUpdateSelectedHotspot({
+                            conditionLogic: e.target.value as 'all' | 'any',
+                          })
+                        }
+                        className="bg-slate-950 border border-slate-700 rounded px-2 py-0.5 text-[10px] text-slate-200"
+                      >
+                        <option value="all">Todas (ALL)</option>
+                        <option value="any">Qualquer uma (ANY)</option>
+                      </select>
+                      {project.variables.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const list: VNVariableCondition[] =
+                              selectedHotspot.conditions ||
+                              (selectedHotspot.condition ? [selectedHotspot.condition] : []);
+                            handleUpdateSelectedHotspot({
+                              condition: undefined,
+                              conditions: [
+                                ...list,
+                                { variableKey: project.variables[0].key, operator: '>=', value: 1 },
+                              ],
+                            });
+                          }}
+                          className="px-2 py-0.5 bg-slate-800 hover:bg-slate-700 text-sky-300 rounded text-[10px] font-semibold"
+                        >
+                          + Regra
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {(selectedHotspot.conditions || (selectedHotspot.condition ? [selectedHotspot.condition] : [])).map(
+                    (cond, idx) => {
+                      const list =
+                        selectedHotspot.conditions || (selectedHotspot.condition ? [selectedHotspot.condition] : []);
+                      return (
+                        <div key={idx} className="flex flex-wrap items-center gap-1.5 text-xs">
+                          <select
+                            value={cond.variableKey}
+                            onChange={(e) => {
+                              const next = [...list];
+                              next[idx] = { ...next[idx], variableKey: e.target.value };
+                              handleUpdateSelectedHotspot({ condition: undefined, conditions: next });
+                            }}
+                            className="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-white"
+                          >
+                            {project.variables.map((v) => (
+                              <option key={v.id} value={v.key}>{v.name}</option>
+                            ))}
+                          </select>
+                          <select
+                            value={cond.operator}
+                            onChange={(e) => {
+                              const next = [...list];
+                              next[idx] = { ...next[idx], operator: e.target.value as ComparisonOperator };
+                              handleUpdateSelectedHotspot({ condition: undefined, conditions: next });
+                            }}
+                            className="bg-slate-950 border border-slate-700 rounded px-1.5 py-1 text-amber-300 font-mono"
+                          >
+                            <option value=">=">&gt;=</option>
+                            <option value="<=">&lt;=</option>
+                            <option value="==">==</option>
+                            <option value="!=">!=</option>
+                            <option value=">">&gt;</option>
+                            <option value="<">&lt;</option>
+                          </select>
+                          <input
+                            type="number"
+                            value={cond.value}
+                            onChange={(e) => {
+                              const next = [...list];
+                              next[idx] = { ...next[idx], value: parseInt(e.target.value) || 0 };
+                              handleUpdateSelectedHotspot({ condition: undefined, conditions: next });
+                            }}
+                            className="w-14 bg-slate-950 border border-slate-700 rounded px-1.5 py-1 text-center text-amber-400 font-mono"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next = list.filter((_, i) => i !== idx);
+                              handleUpdateSelectedHotspot({
+                                condition: undefined,
+                                conditions: next.length > 0 ? next : undefined,
+                              });
+                            }}
+                            className="p-1 text-slate-500 hover:text-rose-400"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      );
+                    }
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div>
+                      <label className="text-[10px] text-slate-400 block mb-0.5">
+                        Eventos/Hotspots exigidos (IDs por vírgula)
+                      </label>
+                      <input
+                        type="text"
+                        value={(selectedHotspot.requiredHotspotIds || []).join(', ')}
+                        onChange={(e) => {
+                          const ids = e.target.value
+                            .split(',')
+                            .map((s) => s.trim())
+                            .filter(Boolean);
+                          handleUpdateSelectedHotspot({
+                            requiredHotspotIds: ids.length > 0 ? ids : undefined,
+                          });
+                        }}
+                        placeholder="ex: hotspot_alavanca"
+                        className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] text-slate-400 block mb-0.5">
+                        Consumir itens adicionais (IDs por vírgula)
+                      </label>
+                      <input
+                        type="text"
+                        value={(selectedHotspot.itemRemovals || []).join(', ')}
+                        onChange={(e) => {
+                          const ids = e.target.value
+                            .split(',')
+                            .map((s) => s.trim())
+                            .filter(Boolean);
+                          handleUpdateSelectedHotspot({
+                            itemRemovals: ids.length > 0 ? ids : undefined,
+                          });
+                        }}
+                        placeholder="ex: item_selo_cera"
+                        className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  <label className="flex items-center gap-2 text-[11px] text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(selectedHotspot.showWhenLocked)}
+                      onChange={(e) =>
+                        handleUpdateSelectedHotspot({ showWhenLocked: e.target.checked })
+                      }
+                      className="rounded border-slate-700 accent-amber-400"
+                    />
+                    <span>Exibir desabilitado se bloqueado (padrão: ocultar)</span>
+                  </label>
+                  {selectedHotspot.showWhenLocked && (
+                    <input
+                      type="text"
+                      value={selectedHotspot.conditionFailedMessage || ''}
+                      onChange={(e) =>
+                        handleUpdateSelectedHotspot({
+                          conditionFailedMessage: e.target.value || undefined,
+                        })
+                      }
+                      placeholder="Mensagem personalizada quando condição composta falhar"
+                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1 text-[11px] text-rose-200"
+                    />
+                  )}
+                </div>
+
+                {/* Prioritized Conditional Targets (Dynamic Revisitation) */}
+                <div className="pt-2 border-t border-slate-800 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold text-emerald-300">
+                      Destinos Condicionais / Revisitação ({(selectedHotspot.conditionalTargets || []).length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const existing = selectedHotspot.conditionalTargets || [];
+                        const nextTarget: VNConditionalTarget = {
+                          id: `ct_${Date.now()}`,
+                          label: `Estado ${existing.length + 1}`,
+                          targetSceneId: project.scenes[0]?.id || '',
+                        };
+                        handleUpdateSelectedHotspot({
+                          conditionalTargets: [...existing, nextTarget],
+                        });
+                      }}
+                      className="px-2 py-0.5 bg-slate-800 hover:bg-slate-700 text-emerald-300 rounded text-[10px] font-semibold"
+                    >
+                      + Destino
+                    </button>
+                  </div>
+                  {(selectedHotspot.conditionalTargets || []).map((ct, idx) => {
+                    const list = selectedHotspot.conditionalTargets || [];
+                    return (
+                      <div key={ct.id || idx} className="p-2 bg-slate-950 border border-slate-800 rounded-lg space-y-1.5 text-[11px]">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[10px] font-mono text-slate-500">#{idx + 1}</span>
+                          <input
+                            type="text"
+                            value={ct.label || ''}
+                            onChange={(e) => {
+                              const next = [...list];
+                              next[idx] = { ...next[idx], label: e.target.value };
+                              handleUpdateSelectedHotspot({ conditionalTargets: next });
+                            }}
+                            placeholder="Rótulo"
+                            className="w-24 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-white"
+                          />
+                          <select
+                            value={ct.targetSceneId}
+                            onChange={(e) => {
+                              const next = [...list];
+                              next[idx] = { ...next[idx], targetSceneId: e.target.value };
+                              handleUpdateSelectedHotspot({ conditionalTargets: next });
+                            }}
+                            className="flex-1 min-w-0 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-emerald-300"
+                          >
+                            {project.scenes.map((sc) => (
+                              <option key={sc.id} value={sc.id}>{sc.title} ({sc.id})</option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => {
+                              const next = [...list];
+                              [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+                              handleUpdateSelectedHotspot({ conditionalTargets: next });
+                            }}
+                            className="px-1 text-slate-400 hover:text-white disabled:opacity-30"
+                            title="Prioridade acima"
+                          >
+                            ↑
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next = list.filter((_, i) => i !== idx);
+                              handleUpdateSelectedHotspot({
+                                conditionalTargets: next.length > 0 ? next : undefined,
+                              });
+                            }}
+                            className="p-0.5 text-slate-500 hover:text-rose-400"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <select
+                            value={ct.requiredItemId || ''}
+                            onChange={(e) => {
+                              const next = [...list];
+                              next[idx] = { ...next[idx], requiredItemId: e.target.value || undefined };
+                              handleUpdateSelectedHotspot({ conditionalTargets: next });
+                            }}
+                            className="bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-amber-200"
+                          >
+                            <option value="">Sem item exigido</option>
+                            {(project.items || []).map((it) => (
+                              <option key={it.id} value={it.id}>Item: {it.name}</option>
+                            ))}
+                          </select>
+                          <input
+                            type="text"
+                            value={(ct.requiredHotspotIds || []).join(', ')}
+                            onChange={(e) => {
+                              const ids = e.target.value.split(',').map((s) => s.trim()).filter(Boolean);
+                              const next = [...list];
+                              next[idx] = { ...next[idx], requiredHotspotIds: ids.length > 0 ? ids : undefined };
+                              handleUpdateSelectedHotspot({ conditionalTargets: next });
+                            }}
+                            placeholder="Hotspots: hs_a, hs_b"
+                            className="bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-white font-mono"
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Hotspot FX Directive */}
+                <div className="pt-2 border-t border-slate-800 space-y-1.5">
+                  <span className="text-[11px] font-semibold text-purple-300 block">
+                    FX Dinâmico ao Acionar (Opcional)
+                  </span>
+                  <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                    <select
+                      value={selectedHotspot.fxEffects?.weatherEffect || ''}
+                      onChange={(e) =>
+                        handleUpdateSelectedHotspot({
+                          fxEffects: e.target.value
+                            ? { ...(selectedHotspot.fxEffects || {}), weatherEffect: e.target.value as VNWeatherEffect }
+                            : selectedHotspot.fxEffects
+                            ? { ...selectedHotspot.fxEffects, weatherEffect: undefined }
+                            : undefined,
+                        })
+                      }
+                      className="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-white"
+                    >
+                      <option value="">Clima: manter</option>
+                      <option value="none">Nenhum</option>
+                      <option value="rain">Chuva</option>
+                      <option value="snow">Neve</option>
+                      <option value="fog">Névoa</option>
+                      <option value="embers">Brasas</option>
+                      <option value="vignette">Vinheta</option>
+                    </select>
+                    <select
+                      value={selectedHotspot.fxEffects?.lighting || ''}
+                      onChange={(e) =>
+                        handleUpdateSelectedHotspot({
+                          fxEffects: e.target.value
+                            ? { ...(selectedHotspot.fxEffects || {}), lighting: e.target.value as VNLightingPreset }
+                            : selectedHotspot.fxEffects
+                            ? { ...selectedHotspot.fxEffects, lighting: undefined }
+                            : undefined,
+                        })
+                      }
+                      className="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-white"
+                    >
+                      <option value="">Luz: manter</option>
+                      <option value="none">Neutra</option>
+                      <option value="warm">Quente</option>
+                      <option value="cold">Fria</option>
+                      <option value="dark">Escura</option>
+                      <option value="sunset">Crepúsculo</option>
+                      <option value="emerald">Esmeralda</option>
+                      <option value="crimson">Carmesim</option>
+                      <option value="noir">Noir</option>
+                    </select>
+                  </div>
+                </div>
               </div>
 
               {/* Observation / Dialogue Speech */}

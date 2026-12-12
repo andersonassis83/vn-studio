@@ -248,6 +248,7 @@ const VALID_DIALOGUE_MODES = new Set(['adv', 'nvl']);
 const VALID_TRANSITIONS = new Set(['none', 'fade', 'dissolve', 'slide-left', 'slide-right', 'zoom']);
 const VALID_WEATHER = new Set(['none', 'rain', 'snow', 'fog', 'embers', 'vignette']);
 const VALID_ENDING_TYPES = new Set(['good', 'bad', 'true', 'neutral', 'secret']);
+const VALID_LIGHTING = new Set(['none', 'warm', 'cold', 'dark', 'sunset', 'emerald', 'crimson', 'noir']);
 const VALID_HOTSPOT_ACTIONS = new Set([
   'collect_item',
   'change_scene',
@@ -867,7 +868,7 @@ export function validateProjectStrict(
     }
   });
 
-  // Track item acquisition & requirements across scenes
+  // Track item acquisition, consumption, and requirements across scenes
   const requiredItemRefs: Array<{
     itemId: string;
     sceneId: string;
@@ -875,6 +876,62 @@ export function validateProjectStrict(
     context: string;
     target: EditorLocateTarget;
   }> = [];
+  const itemGrantCount = new Map<string, number>();
+  const bumpGrant = (itemId: string) => {
+    obtainableItems.add(itemId);
+    itemGrantCount.set(itemId, (itemGrantCount.get(itemId) || 0) + 1);
+  };
+  const consumedItemRefs: Array<{
+    itemId: string;
+    context: string;
+    target: EditorLocateTarget;
+  }> = [];
+
+  // Pre-collect all hotspot IDs across project for requiredHotspotIds reference checks
+  const allProjectHotspotIds = new Set<string>();
+  scenes.forEach((sc) => {
+    if (sc && Array.isArray(sc.hotspots)) {
+      sc.hotspots.forEach((hs) => {
+        if (hs && typeof hs.id === 'string' && hs.id) allProjectHotspotIds.add(hs.id);
+      });
+    }
+  });
+
+  // Track recipe ingredient consumptions
+  recipes.forEach((rec) => {
+    if (!rec || typeof rec !== 'object') return;
+    const consumeA = typeof rec.consumeItemA === 'boolean' ? rec.consumeItemA : rec.consumeIngredients !== false;
+    const consumeB = typeof rec.consumeItemB === 'boolean' ? rec.consumeItemB : rec.consumeIngredients !== false;
+    if (rec.itemAId && consumeA) {
+      consumedItemRefs.push({
+        itemId: rec.itemAId,
+        context: `Receita "${rec.id}" (ingrediente A)`,
+        target: { tab: 'ITEMS', recipeId: rec.id },
+      });
+    }
+    if (rec.itemBId && consumeB) {
+      consumedItemRefs.push({
+        itemId: rec.itemBId,
+        context: `Receita "${rec.id}" (ingrediente B)`,
+        target: { tab: 'ITEMS', recipeId: rec.id },
+      });
+    }
+    if (rec.resultItemId && itemMap.has(rec.resultItemId)) {
+      bumpGrant(rec.resultItemId);
+    }
+  });
+
+  // Track self-consuming usable items
+  items.forEach((it) => {
+    if (!it || typeof it !== 'object' || !it.id) return;
+    if (it.usable && (it.consumeOnUse === true || it.lifecycle === 'disposable')) {
+      consumedItemRefs.push({
+        itemId: it.id,
+        context: `Uso do item descartável "${it.name || it.id}"`,
+        target: { tab: 'ITEMS', itemId: it.id },
+      });
+    }
+  });
 
   let totalDialogues = 0;
   let totalChoices = 0;
@@ -923,6 +980,35 @@ export function validateProjectStrict(
         `${contextLabel} usa operador inválido "${cond.operator}".`,
         { target }
       );
+    }
+  };
+
+  const validateFxDirective = (
+    fx: VNDialogue['fxEffects'],
+    scene: VNScene,
+    contextLabel: string,
+    target: EditorLocateTarget
+  ) => {
+    if (!fx || typeof fx !== 'object') return;
+    if (fx.lighting && !VALID_LIGHTING.has(fx.lighting)) {
+      pushIssue('warning', 'INVALID_FX_LIGHTING', 'schema', `${contextLabel} usa iluminação desconhecida "${fx.lighting}".`, { target });
+    }
+    if (fx.weatherEffect && !VALID_WEATHER.has(fx.weatherEffect)) {
+      pushIssue('warning', 'INVALID_FX_WEATHER', 'schema', `${contextLabel} usa clima desconhecido "${fx.weatherEffect}".`, { target });
+    }
+    if (Array.isArray(fx.layerOps)) {
+      const layerIds = new Set((scene.customLayers || []).map((l) => l.id));
+      fx.layerOps.forEach((op) => {
+        if (op && op.layerId && !layerIds.has(op.layerId)) {
+          pushIssue(
+            'warning',
+            'INVALID_FX_LAYER_REF',
+            'reference',
+            `${contextLabel} referencia camada inexistente "${op.layerId}" em fxEffects.layerOps.`,
+            { target }
+          );
+        }
+      });
     }
   };
 
@@ -1003,7 +1089,7 @@ export function validateProjectStrict(
             { elementId: d.id, target }
           );
         } else {
-          obtainableItems.add(d.itemRewardId);
+          bumpGrant(d.itemRewardId);
         }
       }
 
@@ -1026,10 +1112,41 @@ export function validateProjectStrict(
           });
         }
       }
+      if (Array.isArray(d.requiredItemIds)) {
+        d.requiredItemIds.forEach((itId) => {
+          if (!itId) return;
+          if (!itemMap.has(itId)) {
+            pushIssue('error', 'INVALID_ITEM_REF', 'reference', `Fala #${dIdx + 1} em "${scene.title}" exige item inexistente "${itId}".`, { elementId: d.id, target });
+          } else {
+            requiredItemRefs.push({ itemId: itId, sceneId: scene.id, sceneTitle: scene.title, context: `Fala #${dIdx + 1}`, target });
+          }
+        });
+      }
+      if (Array.isArray(d.requiredHotspotIds)) {
+        d.requiredHotspotIds.forEach((hsId) => {
+          if (hsId && !allProjectHotspotIds.has(hsId)) {
+            pushIssue('warning', 'INVALID_HOTSPOT_REF', 'reference', `Fala #${dIdx + 1} em "${scene.title}" exige hotspot inexistente "${hsId}".`, { elementId: d.id, target });
+          }
+        });
+      }
+      if (Array.isArray(d.itemRemovals)) {
+        d.itemRemovals.forEach((itId) => {
+          if (!itId) return;
+          if (!itemMap.has(itId)) {
+            pushIssue('error', 'INVALID_ITEM_REF', 'reference', `Fala #${dIdx + 1} em "${scene.title}" remove item inexistente "${itId}".`, { elementId: d.id, target });
+          } else {
+            consumedItemRefs.push({ itemId: itId, context: `Fala #${dIdx + 1} em "${scene.title}"`, target });
+          }
+        });
+      }
 
       if (d.condition) {
         validateConditionObj(d.condition, `Fala #${dIdx + 1} em "${scene.title}"`, target);
       }
+      if (Array.isArray(d.conditions)) {
+        d.conditions.forEach((cond) => validateConditionObj(cond, `Fala #${dIdx + 1} em "${scene.title}"`, target));
+      }
+      validateFxDirective(d.fxEffects, scene, `Fala #${dIdx + 1} em "${scene.title}"`, target);
       if (d.variableEffects && typeof d.variableEffects === 'object' && !Array.isArray(d.variableEffects)) {
         Object.keys(d.variableEffects).forEach((k) => {
           if (!varByKey.has(k)) {
@@ -1132,7 +1249,32 @@ export function validateProjectStrict(
             context: `Escolha "${c.text}"`,
             target,
           });
+          if (c.consumeRequiredItem) {
+            consumedItemRefs.push({ itemId: c.requiredItemId, context: `Escolha "${c.text}" (consumo do item exigido)`, target });
+          }
         }
+      }
+
+      if (Array.isArray(c.requiredItemIds)) {
+        c.requiredItemIds.forEach((itId) => {
+          if (!itId) return;
+          if (!itemMap.has(itId)) {
+            pushIssue('error', 'INVALID_ITEM_REF', 'reference', `Escolha "${c.text}" exige item inexistente "${itId}".`, { elementId: c.id, target });
+          } else {
+            requiredItemRefs.push({ itemId: itId, sceneId: scene.id, sceneTitle: scene.title, context: `Escolha "${c.text}"`, target });
+            if (c.consumeRequiredItem) {
+              consumedItemRefs.push({ itemId: itId, context: `Escolha "${c.text}" (consumo do item exigido)`, target });
+            }
+          }
+        });
+      }
+
+      if (Array.isArray(c.requiredHotspotIds)) {
+        c.requiredHotspotIds.forEach((hsId) => {
+          if (hsId && !allProjectHotspotIds.has(hsId)) {
+            pushIssue('warning', 'INVALID_HOTSPOT_REF', 'reference', `Escolha "${c.text}" exige hotspot inexistente "${hsId}".`, { elementId: c.id, target });
+          }
+        });
       }
 
       if (Array.isArray(c.itemRewards)) {
@@ -1147,7 +1289,7 @@ export function validateProjectStrict(
               { elementId: c.id, target }
             );
           } else {
-            obtainableItems.add(itId);
+            bumpGrant(itId);
           }
         });
       }
@@ -1163,9 +1305,13 @@ export function validateProjectStrict(
               `Escolha "${c.text}" remove item inexistente "${itId}".`,
               { elementId: c.id, target }
             );
+          } else {
+            consumedItemRefs.push({ itemId: itId, context: `Escolha "${c.text}"`, target });
           }
         });
       }
+
+      validateFxDirective(c.fxEffects, scene, `Escolha "${c.text}" em "${scene.title}"`, target);
 
       if (
         c.showWhenLocked !== true &&
@@ -1239,12 +1385,13 @@ export function validateProjectStrict(
         );
       }
 
-      if (h.actionType === 'change_scene' && !h.targetSceneId) {
+      const hasConditionalTargets = Array.isArray(h.conditionalTargets) && h.conditionalTargets.some((t) => Boolean(t && t.targetSceneId));
+      if (h.actionType === 'change_scene' && !h.targetSceneId && !hasConditionalTargets) {
         pushIssue(
           'error',
           'HOTSPOT_MISSING_TARGET',
           'logic',
-          `Hotspot "${h.title}" está configurado como "change_scene", mas não define targetSceneId.`,
+          `Hotspot "${h.title}" está configurado como "change_scene", mas não define targetSceneId nem conditionalTargets.`,
           { elementId: h.id, target }
         );
       }
@@ -1263,6 +1410,50 @@ export function validateProjectStrict(
         }
       }
 
+      if (Array.isArray(h.conditionalTargets)) {
+        h.conditionalTargets.forEach((ct, ctIdx) => {
+          if (!ct || typeof ct !== 'object') return;
+          if (!ct.targetSceneId || !sceneMap.has(ct.targetSceneId)) {
+            pushIssue(
+              'error',
+              'BROKEN_CONDITIONAL_TARGET',
+              'reference',
+              `Hotspot "${h.title}" possui destino condicional #${ctIdx + 1} apontando para cena inexistente "${ct.targetSceneId || '(vazio)'}".`,
+              { elementId: h.id, target }
+            );
+          } else {
+            neighbors.add(ct.targetSceneId);
+          }
+          if (ct.condition) validateConditionObj(ct.condition, `Destino condicional #${ctIdx + 1} de "${h.title}"`, target);
+          if (Array.isArray(ct.conditions)) {
+            ct.conditions.forEach((cond) => validateConditionObj(cond, `Destino condicional #${ctIdx + 1} de "${h.title}"`, target));
+          }
+          if (ct.requiredItemId && !itemMap.has(ct.requiredItemId)) {
+            pushIssue('error', 'INVALID_ITEM_REF', 'reference', `Destino condicional #${ctIdx + 1} de "${h.title}" exige item inexistente "${ct.requiredItemId}".`, { elementId: h.id, target });
+          }
+          if (Array.isArray(ct.requiredItemIds)) {
+            ct.requiredItemIds.forEach((itId) => {
+              if (itId && !itemMap.has(itId)) {
+                pushIssue('error', 'INVALID_ITEM_REF', 'reference', `Destino condicional #${ctIdx + 1} de "${h.title}" exige item inexistente "${itId}".`, { elementId: h.id, target });
+              }
+            });
+          }
+          if (Array.isArray(ct.requiredHotspotIds)) {
+            ct.requiredHotspotIds.forEach((hsId) => {
+              if (hsId && !allProjectHotspotIds.has(hsId)) {
+                pushIssue('warning', 'INVALID_HOTSPOT_REF', 'reference', `Destino condicional #${ctIdx + 1} de "${h.title}" exige hotspot inexistente "${hsId}".`, { elementId: h.id, target });
+              }
+            });
+          }
+        });
+      }
+
+      if (h.condition) validateConditionObj(h.condition, `Hotspot "${h.title}" em "${scene.title}"`, target);
+      if (Array.isArray(h.conditions)) {
+        h.conditions.forEach((cond) => validateConditionObj(cond, `Hotspot "${h.title}" em "${scene.title}"`, target));
+      }
+      validateFxDirective(h.fxEffects, scene, `Hotspot "${h.title}" em "${scene.title}"`, target);
+
       if (typeof h.itemRewardId === 'string' && h.itemRewardId) {
         if (!itemMap.has(h.itemRewardId)) {
           pushIssue(
@@ -1273,7 +1464,7 @@ export function validateProjectStrict(
             { elementId: h.id, target }
           );
         } else {
-          obtainableItems.add(h.itemRewardId);
+          bumpGrant(h.itemRewardId);
         }
       }
 
@@ -1294,7 +1485,43 @@ export function validateProjectStrict(
             context: `Hotspot "${h.title}"`,
             target,
           });
+          if (h.consumeRequiredItem) {
+            consumedItemRefs.push({ itemId: h.requiredItemId, context: `Hotspot "${h.title}" (consumo do item exigido)`, target });
+          }
         }
+      }
+
+      if (Array.isArray(h.requiredItemIds)) {
+        h.requiredItemIds.forEach((itId) => {
+          if (!itId) return;
+          if (!itemMap.has(itId)) {
+            pushIssue('error', 'INVALID_ITEM_REF', 'reference', `Hotspot "${h.title}" exige item inexistente "${itId}".`, { elementId: h.id, target });
+          } else {
+            requiredItemRefs.push({ itemId: itId, sceneId: scene.id, sceneTitle: scene.title, context: `Hotspot "${h.title}"`, target });
+            if (h.consumeRequiredItem) {
+              consumedItemRefs.push({ itemId: itId, context: `Hotspot "${h.title}" (consumo do item exigido)`, target });
+            }
+          }
+        });
+      }
+
+      if (Array.isArray(h.requiredHotspotIds)) {
+        h.requiredHotspotIds.forEach((hsId) => {
+          if (hsId && !allProjectHotspotIds.has(hsId)) {
+            pushIssue('warning', 'INVALID_HOTSPOT_REF', 'reference', `Hotspot "${h.title}" exige hotspot inexistente "${hsId}".`, { elementId: h.id, target });
+          }
+        });
+      }
+
+      if (Array.isArray(h.itemRemovals)) {
+        h.itemRemovals.forEach((itId) => {
+          if (!itId) return;
+          if (!itemMap.has(itId)) {
+            pushIssue('error', 'INVALID_ITEM_REF', 'reference', `Hotspot "${h.title}" remove item inexistente "${itId}".`, { elementId: h.id, target });
+          } else {
+            consumedItemRefs.push({ itemId: itId, context: `Hotspot "${h.title}"`, target });
+          }
+        });
       }
 
       if (h.variableEffects && typeof h.variableEffects === 'object' && !Array.isArray(h.variableEffects)) {
@@ -1350,7 +1577,11 @@ export function validateProjectStrict(
       }
     } else {
       // Check for dead end
-      const hasOutgoingPac = hotspots.some((h) => Boolean(h.targetSceneId));
+      const hasOutgoingPac = hotspots.some(
+        (h) =>
+          Boolean(h.targetSceneId) ||
+          Boolean(Array.isArray(h.conditionalTargets) && h.conditionalTargets.some((t) => Boolean(t && t.targetSceneId)))
+      );
       const hasAnyExit = choices.length > 0 || Boolean(scene.nextSceneId) || hasOutgoingPac;
       if (!hasAnyExit) {
         pushIssue(
@@ -1383,6 +1614,26 @@ export function validateProjectStrict(
           elementId: req.itemId,
           suggestion: 'Adicione o item como recompensa em alguma cena anterior ou ajuste a trava.',
           target: req.target,
+        }
+      );
+    }
+  });
+
+  // 3b. Premature item consumption risk (single-source item consumed while required elsewhere)
+  consumedItemRefs.forEach((cons) => {
+    const otherReqs = requiredItemRefs.filter((r) => r.itemId === cons.itemId);
+    const grants = itemGrantCount.get(cons.itemId) || 0;
+    if (otherReqs.length > 0 && grants <= 1) {
+      const itemName = itemMap.get(cons.itemId)?.name || cons.itemId;
+      pushIssue(
+        'warning',
+        'PREMATURE_ITEM_CONSUMPTION_RISK',
+        'logic',
+        `Risco de consumo prematuro: "${itemName}" (${cons.itemId}) é consumido em ${cons.context}, possui apenas ${grants} fonte(s) de obtenção e também é exigido em outro ponto (${otherReqs[0].context}).`,
+        {
+          elementId: cons.itemId,
+          suggestion: 'Marque o item como permanente, desative o consumo nessa ação ou ofereça uma segunda fonte de obtenção.',
+          target: cons.target,
         }
       );
     }

@@ -2,7 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import JSZip from 'jszip';
 
-import { CURRENT_SCHEMA_VERSION, ENGINE_VERSION, VNProject } from '../src/types/vn';
+import {
+  AUTOSAVE_SLOT_NUMBER,
+  CURRENT_SCHEMA_VERSION,
+  ENGINE_VERSION,
+  MANUAL_SAVE_SLOT_COUNT,
+  VNProject,
+} from '../src/types/vn';
 import { SAMPLE_PROJECT_CAFE, SAMPLE_PROJECT_VESPER } from '../src/data/sampleProjects';
 import { migrateVNProject } from '../src/utils/schemaMigration';
 import {
@@ -40,20 +46,40 @@ import {
 import {
   analyzeProjectImportJson,
   deleteProject,
+  deleteSaveSlot,
+  formatPlayTime,
+  getAutosaveSlot,
+  getSaveSlots,
   getStoredProjects,
   importProjectFromJson,
+  normalizeSaveState,
+  sanitizeSaveThumbnail,
+  saveAutosave,
+  saveGameSlot,
 } from '../src/utils/storage';
 import {
   validateModularSelectionDependencies,
 } from '../src/utils/modularIo';
 import {
+  applyChoiceEffects,
+  applyCombineItems,
+  applyHotspotEffects,
+  applyUseItem,
   applyVariableEffects,
+  evaluateCompoundConditions,
+  evaluateHotspotState,
   evaluateSceneChoices,
   evaluateVariableCondition,
   findNextDisplayableDialogueIndex,
+  getItemLifecycle,
   isVariableShownInFooter,
   isVariableVisibleToPlayer,
+  itemHasAnyRecipe,
+  resolveConditionalTarget,
+  resolveEffectiveSceneFx,
   resolveEndingForScene,
+  resolveFxState,
+  resolvePacSceneStatus,
   shouldDisplayDialogue,
 } from '../src/utils/storyUtils';
 import {
@@ -931,5 +957,724 @@ test('15. Exported standalone HTML runtime enforces bottom ADV dock, NVL inline 
   assert.equal(runEval.lockCheck.isLocked, true);
   assert.equal(runEval.lockCheck.reason, 'Falta Pilha');
 });
+
+test('16. Compound hotspot conditions (ALL/ANY), dynamic visibility, revisitation via conditionalTargets, and preserved state', () => {
+  const proj: VNProject = {
+    ...generateProjectTemplate(),
+    id: 'test_hotspots_revisit',
+    items: [
+      { id: 'it_chave', name: 'Chave', description: 'Chave', icon: 'Key', category: 'key', lifecycle: 'permanent' },
+      { id: 'it_passe', name: 'Passe', description: 'Passe', icon: 'FileText', category: 'document', lifecycle: 'disposable' },
+    ],
+    variables: [
+      { id: 'v_conf', key: 'confianca', name: 'Confiança', initialValue: 0, visibleToPlayer: true },
+    ],
+    scenes: [
+      {
+        id: 's_hub',
+        title: 'Hub PAC',
+        mode: 'point_and_click',
+        background: 'mansion',
+        dialogues: [],
+        choices: [],
+        hotspots: [
+          {
+            id: 'hs_hidden_all',
+            title: 'Cofre (ALL)',
+            x: 20,
+            y: 20,
+            actionType: 'inspect_dialogue',
+            conditionLogic: 'all',
+            requiredItemId: 'it_chave',
+            requiredHotspotIds: ['hs_pista'],
+            conditions: [{ variableKey: 'confianca', operator: '>=', value: 2 }],
+          },
+          {
+            id: 'hs_shown_any',
+            title: 'Porta (ANY)',
+            x: 70,
+            y: 50,
+            actionType: 'change_scene',
+            targetSceneId: 's_normal',
+            conditionLogic: 'any',
+            requiredItemId: 'it_chave',
+            conditions: [{ variableKey: 'confianca', operator: '>=', value: 3 }],
+            showWhenLocked: true,
+            conditionFailedMessage: 'Consiga a chave ou confiança >= 3',
+            conditionalTargets: [
+              { id: 'ct_secret', targetSceneId: 's_secreta', requiredItemId: 'it_passe', requiredHotspotIds: ['hs_pista'] },
+              { id: 'ct_alt', targetSceneId: 's_alt', condition: { variableKey: 'confianca', operator: '>=', value: 5 } },
+            ],
+          },
+        ],
+      },
+      { id: 's_normal', title: 'Normal', background: 'mansion', dialogues: [], choices: [], isEnding: true, endingId: 'final_1' },
+      { id: 's_alt', title: 'Alternativa', background: 'mansion', dialogues: [], choices: [], isEnding: true, endingId: 'final_1' },
+      { id: 's_secreta', title: 'Secreta', background: 'mansion', dialogues: [], choices: [], isEnding: true, endingId: 'final_1' },
+    ],
+  };
+
+  const hsAll = proj.scenes[0].hotspots![0];
+  const hsAny = proj.scenes[0].hotspots![1];
+
+  // Hidden by default when locked
+  const s1 = evaluateHotspotState(hsAll, { confianca: 0 }, [], [], proj.items);
+  assert.equal(s1.isLocked, true);
+  assert.equal(s1.visible, false);
+
+  // ALL passes only when item + hotspot + variable all match
+  assert.equal(evaluateHotspotState(hsAll, { confianca: 2 }, ['it_chave'], [], proj.items).isLocked, true);
+  assert.equal(evaluateHotspotState(hsAll, { confianca: 2 }, ['it_chave'], ['hs_pista'], proj.items).isLocked, false);
+
+  // ANY shows locked tooltip when showWhenLocked=true, unlocks with either requirement
+  const anyLocked = evaluateHotspotState(hsAny, { confianca: 0 }, [], [], proj.items);
+  assert.equal(anyLocked.visible, true);
+  assert.equal(anyLocked.isLocked, true);
+  assert.equal(anyLocked.reason, 'Consiga a chave ou confiança >= 3');
+
+  // Dynamic revisitation resolves conditionalTargets by deterministic priority
+  assert.equal(resolveConditionalTarget(hsAny.conditionalTargets, hsAny.targetSceneId, { confianca: 0 }, ['it_chave'], []).targetSceneId, 's_normal');
+  assert.equal(resolveConditionalTarget(hsAny.conditionalTargets, hsAny.targetSceneId, { confianca: 5 }, ['it_chave'], []).targetSceneId, 's_alt');
+  assert.equal(resolveConditionalTarget(hsAny.conditionalTargets, hsAny.targetSceneId, { confianca: 5 }, ['it_chave', 'it_passe'], ['hs_pista']).targetSceneId, 's_secreta');
+
+  // Hotspot execution consumes only when configured and preserves triggeredHotspots
+  const hsOut = applyHotspotEffects(
+    { ...hsAny, consumedOnce: true, consumeRequiredItem: true, itemRemovals: ['it_passe'] },
+    { confianca: 5 },
+    ['it_chave', 'it_passe'],
+    ['hs_pista'],
+    proj.variables,
+    proj.items
+  );
+  assert.equal(hsOut.blocked, false);
+  assert.deepEqual(hsOut.inventory, []);
+  assert.ok(hsOut.triggeredHotspots.includes('hs_pista'));
+  assert.ok(hsOut.triggeredHotspots.includes('hs_shown_any'));
+  // Note: because hsOut removed it_passe before target resolution, target falls back to s_alt (post-effect state!)
+  assert.equal(hsOut.resolvedTargetSceneId, 's_alt');
+  assert.equal(evaluateCompoundConditions({ requiredItemIds: ['it_chave', 'it_passe'], conditionLogic: 'any' }, {}, ['it_passe']).passed, true);
+});
+
+test('17. Item lifecycle (permanent/disposable), selective crafting (A+B and B+A), choice consumption, and spoiler-free metadata', () => {
+  const catalog = [
+    { id: 'tool_martelo', name: 'Martelo', description: 'Ferramenta', icon: 'Wrench', category: 'tool' as const, lifecycle: 'permanent' as const },
+    { id: 'mat_prego', name: 'Prego', description: 'Descartável', icon: 'Pin', category: 'consumable' as const, lifecycle: 'disposable' as const, usable: true, variableEffectsOnUse: { progresso: 1 } },
+    { id: 'res_caixa', name: 'Caixa', description: 'Montada', icon: 'Box', category: 'key' as const, lifecycle: 'permanent' as const },
+    { id: 'legacy_a', name: 'A', description: 'A', icon: 'Box', category: 'clue' as const },
+    { id: 'legacy_b', name: 'B', description: 'B', icon: 'Box', category: 'clue' as const },
+    { id: 'legacy_c', name: 'C', description: 'C', icon: 'Box', category: 'clue' as const },
+  ];
+  const recipes = [
+    { id: 'r_sel', itemAId: 'tool_martelo', itemBId: 'mat_prego', resultItemId: 'res_caixa', consumeItemA: false, consumeItemB: true, consumeIngredients: true },
+    { id: 'r_leg', itemAId: 'legacy_a', itemBId: 'legacy_b', resultItemId: 'legacy_c', consumeIngredients: true },
+  ];
+
+  assert.equal(getItemLifecycle(catalog[0]), 'permanent');
+  assert.equal(getItemLifecycle(catalog[1]), 'disposable');
+  assert.equal(itemHasAnyRecipe('tool_martelo', recipes), true);
+  assert.equal(itemHasAnyRecipe('res_caixa', recipes), false);
+
+  // Disposable item vanishes when used even if consumeOnUse was omitted
+  const useRes = applyUseItem(catalog[1], { progresso: 0 }, ['tool_martelo', 'mat_prego']);
+  assert.equal(useRes.variables.progresso, 1);
+  assert.deepEqual(useRes.inventory, ['tool_martelo']);
+
+  // Selective crafting preserves permanent tool and removes disposable material in BOTH orders
+  const fus1 = applyCombineItems(recipes, catalog, 'tool_martelo', 'mat_prego', ['tool_martelo', 'mat_prego']);
+  assert.equal(fus1.fused, true);
+  assert.deepEqual(fus1.inventory, ['tool_martelo', 'res_caixa']);
+  assert.deepEqual(fus1.consumedItems, ['mat_prego']);
+
+  const fus2 = applyCombineItems(recipes, catalog, 'mat_prego', 'tool_martelo', ['tool_martelo', 'mat_prego']);
+  assert.equal(fus2.fused, true);
+  assert.deepEqual(fus2.inventory, ['tool_martelo', 'res_caixa']);
+  assert.deepEqual(fus2.consumedItems, ['mat_prego']);
+
+  // Legacy consumeIngredients still removes both ingredients when individual flags are absent
+  const fusLeg = applyCombineItems(recipes, catalog, 'legacy_a', 'legacy_b', ['legacy_a', 'legacy_b']);
+  assert.equal(fusLeg.fused, true);
+  assert.deepEqual(fusLeg.inventory, ['legacy_c']);
+
+  // Choice consumeRequiredItem removes required item cleanly
+  const chOut = applyChoiceEffects(
+    { id: 'c1', text: 'Entregar', targetSceneId: 's2', requiredItemId: 'mat_prego', consumeRequiredItem: true },
+    {},
+    ['tool_martelo', 'mat_prego']
+  );
+  assert.deepEqual(chOut.inventory, ['tool_martelo']);
+  assert.deepEqual(chOut.removedItems, ['mat_prego']);
+});
+
+test('18. PAC scene states (no forced generic copy), once/intro dialogue suppression, and dynamic FX persistence/duration/reset', () => {
+  const scene = {
+    id: 'pac_1',
+    title: 'Salão',
+    mode: 'point_and_click' as const,
+    background: 'mansion',
+    weatherEffect: 'rain' as const,
+    lighting: 'warm' as const,
+    customLayers: [{ id: 'layer_fog', name: 'Névoa', type: 'image' as const, url: 'fog.png', opacity: 0.5, enabled: false }],
+    pacStates: {
+      introMessage: 'Bem-vindo ao salão.',
+      completedMessage: 'Nada mais a investigar aqui.',
+      hideGenericPrompts: true,
+    },
+    hotspots: [
+      { id: 'hs_1', title: 'Pista', x: 50, y: 50, actionType: 'collect_item' as const, consumedOnce: true },
+    ],
+    dialogues: [
+      { id: 'd_intro', speaker: 'Arthur', text: 'Primeira visita.', role: 'intro' as const },
+      { id: 'd_once', speaker: 'Arthur', text: 'Só aparece uma vez.', once: true },
+      { id: 'd_std', speaker: 'Arthur', text: 'Sempre visível.' },
+    ],
+    choices: [],
+  };
+
+  // First visit shows introMessage, revisit with hideGenericPrompts yields no forced generic text
+  const st1 = resolvePacSceneStatus(scene, {}, [], [], []);
+  assert.equal(st1.activeMessage, 'Bem-vindo ao salão.');
+  const st2 = resolvePacSceneStatus(scene, {}, [], [], ['pac_1']);
+  assert.equal(st2.activeMessage, undefined);
+  assert.equal(st2.messageKind, 'none');
+  const stDone = resolvePacSceneStatus(scene, {}, [], ['hs_1'], ['pac_1']);
+  assert.equal(stDone.activeMessage, 'Nada mais a investigar aqui.');
+  assert.equal(stDone.messageKind, 'completed');
+
+  // once & intro suppression on revisit
+  assert.equal(shouldDisplayDialogue(scene.dialogues[0], {}, [], [], ['d_intro'], { isRevisit: true, repeatIntroOnRevisit: false }), false);
+  assert.equal(shouldDisplayDialogue(scene.dialogues[0], {}, [], [], ['d_intro'], { isRevisit: true, repeatIntroOnRevisit: true }), true);
+  assert.equal(shouldDisplayDialogue(scene.dialogues[1], {}, [], [], ['d_once']), false);
+  assert.equal(findNextDisplayableDialogueIndex(scene, 0, {}, [], [], ['d_intro', 'd_once'], ['pac_1']), 2);
+
+  // FX directive apply, layer toggle, duration expiry, and reset
+  const fx1 = resolveFxState(
+    scene,
+    undefined,
+    { lighting: 'crimson', weatherEffect: 'embers', layerOps: [{ layerId: 'layer_fog', action: 'show' }, { layerId: 'layer_fog', action: 'set_opacity', opacity: 0.9 }], persistence: 'global', durationMs: 500 },
+    1000
+  );
+  const effActive = resolveEffectiveSceneFx(scene, fx1, 1200);
+  assert.equal(effActive.lighting, 'crimson');
+  assert.equal(effActive.weatherEffect, 'embers');
+  assert.equal(effActive.layers[0].enabled, true);
+  assert.equal(effActive.layers[0].opacity, 0.9);
+
+  const effExpired = resolveEffectiveSceneFx(scene, fx1, 1600);
+  assert.equal(effExpired.lighting, 'warm');
+  assert.equal(effExpired.weatherEffect, 'rain');
+  assert.equal(effExpired.layers[0].enabled, false);
+
+  const fxReset = resolveFxState(scene, fx1, { resetFx: true }, 1200);
+  assert.equal(fxReset, undefined);
+});
+
+test('19. Validator catches premature item consumption risk, Story SDK schema validates expanded-mechanics example, and Simulator traverses conditionalTargets', () => {
+  const sdkFiles = buildStorySdkFiles();
+  const expanded = JSON.parse(sdkFiles['examples/expanded-mechanics.example.json']) as VNProject;
+  assert.equal(validateAgainstJsonSchema2020_12(expanded).length, 0);
+  const sdkReport = validateProjectStrict(expanded, { assetLibrary: createDefaultAssetLibrary() });
+  assert.equal(sdkReport.summary.errors, 0);
+
+  // Simulate expanded example: verifies dynamic PAC hotspot route + conditional target
+  const simExpanded = simulateProjectRoutes(expanded);
+  assert.ok(simExpanded.reachableSceneIds.includes('cena_galeria_normal'));
+  assert.ok(simExpanded.reachableEndings.some((e) => e.endingId === 'end_exp_normal'));
+
+  // Premature item consumption risk warning when single-source item is consumed and required elsewhere
+  const riskProj: VNProject = {
+    ...generateProjectTemplate(),
+    id: 'test_premature_consume',
+    items: [{ id: 'it_token', name: 'Ficha', description: 'Ficha', icon: 'Key', category: 'key', lifecycle: 'disposable' }],
+    scenes: [
+      {
+        id: 's1',
+        title: 'S1',
+        background: 'mansion',
+        dialogues: [{ id: 'd1', speaker: 'N', text: 'Toma.', itemRewardId: 'it_token' }],
+        choices: [
+          { id: 'c_consume', text: 'Gastar', targetSceneId: 's2', requiredItemId: 'it_token', consumeRequiredItem: true },
+        ],
+      },
+      {
+        id: 's2',
+        title: 'S2',
+        background: 'mansion',
+        dialogues: [],
+        choices: [
+          { id: 'c_need_again', text: 'Usar de novo', targetSceneId: 's_end', requiredItemId: 'it_token' },
+        ],
+      },
+      { id: 's_end', title: 'Fim', background: 'mansion', dialogues: [], choices: [], isEnding: true, endingId: 'final_1' },
+    ],
+  };
+  const riskReport = validateProjectStrict(riskProj, { assetLibrary: createDefaultAssetLibrary() });
+  assert.ok(riskReport.issues.some((i) => i.code === 'PREMATURE_ITEM_CONSUMPTION_RISK'));
+});
+
+test('20. Exported HTML runtime mirrors expanded mechanics parity with zero recipe-partner spoilers', async () => {
+  const sdkFiles = buildStorySdkFiles();
+  const expanded = JSON.parse(sdkFiles['examples/expanded-mechanics.example.json']) as VNProject;
+  const html = generateStandaloneGameHtml(expanded, 'generic', {
+    assetLibrary: createDefaultAssetLibrary(),
+  });
+
+  // Spoiler-free check: hasRecipePair must NOT exist in exported player runtime
+  assert.equal(html.includes('function hasRecipePair'), false);
+  assert.ok(html.includes('id="lighting-overlay"'));
+  assert.ok(html.includes('id="backpack-category-filters"'));
+  assert.ok(html.includes('function evalHotspotState(h)'));
+  assert.ok(html.includes('function resolveConditionalTarget('));
+  assert.ok(html.includes('function resolvePacSceneStatus('));
+  assert.ok(html.includes('function resolveFxState('));
+  assert.ok(html.includes('function shouldConsumeRecipeIngredient('));
+
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>\s*<\/body>/);
+  assert.ok(scriptMatch && scriptMatch[1]);
+  const scriptCode = scriptMatch[1];
+  assert.doesNotThrow(() => new Function(scriptCode));
+
+  const vm = await import('node:vm');
+  const sandbox: Record<string, unknown> = {};
+  const initSliceEnd = scriptCode.indexOf('function updateRollbackButton()');
+  assert.ok(initSliceEnd > 0);
+  vm.runInNewContext(scriptCode.slice(0, initSliceEnd), sandbox);
+
+  const vmOut = vm.runInNewContext(
+    `variables = { alerta: 0 };
+     inventory = ['item_gazua', 'item_oleo'];
+     triggeredHotspots = [];
+     completedDialogueIds = ['d_exp_intro'];
+     visitedSceneIds = ['cena_salao'];
+     const sc = PROJECT.scenes[0];
+     const hsPortao = sc.hotspots[1];
+     const lockedState = evalHotspotState(hsPortao);
+     const pacMsgPending = resolvePacSceneStatus(sc).activeMessage;
+     const unlockedState = (triggeredHotspots = ['hs_bancada'], inventory = ['item_gazua', 'item_chave_mestra'], evalHotspotState(hsPortao));
+     const fx = resolveFxState(sc, null, { lighting: 'crimson', weatherEffect: 'embers', persistence: 'scene', durationMs: 500 }, 1000);
+     const effLive = resolveEffectiveSceneFx(sc, fx, 1200);
+     const effExp = resolveEffectiveSceneFx(sc, fx, 1700);
+     ({
+       lockedVisible: lockedState.visible,
+       lockedFlag: lockedState.isLocked,
+       unlockedTarget: unlockedState.resolvedTargetSceneId,
+       consumeA: shouldConsumeRecipeIngredient(PROJECT.itemRecipes[0], 'A'),
+       consumeB: shouldConsumeRecipeIngredient(PROJECT.itemRecipes[0], 'B'),
+       introSuppressed: shouldShowDialogue(sc.dialogues[0], sc),
+       pacMsgPending: pacMsgPending,
+       pacMsgAfterComplete: resolvePacSceneStatus(sc).activeMessage,
+       fxLiveLight: effLive.lighting,
+       fxExpLight: effExp.lighting
+     })`,
+    sandbox
+  ) as {
+    lockedVisible: boolean;
+    lockedFlag: boolean;
+    unlockedTarget: string;
+    consumeA: boolean;
+    consumeB: boolean;
+    introSuppressed: boolean;
+    pacMsgPending: string;
+    pacMsgAfterComplete: string;
+    fxLiveLight: string;
+    fxExpLight: string;
+  };
+
+  assert.equal(vmOut.lockedVisible, true);
+  assert.equal(vmOut.lockedFlag, true);
+  assert.equal(vmOut.unlockedTarget, 'cena_galeria_secreta');
+  assert.equal(vmOut.consumeA, false);
+  assert.equal(vmOut.consumeB, true);
+  assert.equal(vmOut.introSuppressed, false);
+  assert.equal(vmOut.pacMsgPending, 'Ainda há pontos para investigar neste salão.');
+  assert.equal(vmOut.pacMsgAfterComplete, 'Todas as pistas do salão foram recolhidas.');
+  assert.equal(vmOut.fxLiveLight, 'crimson');
+  assert.equal(vmOut.fxExpLight, 'warm');
+});
+
+function createInMemoryStorage() {
+  const map = new Map<string, string>();
+  return {
+    getItem: (k: string) => (map.has(k) ? map.get(k)! : null),
+    setItem: (k: string, v: string) => {
+      map.set(k, String(v));
+    },
+    removeItem: (k: string) => {
+      map.delete(k);
+    },
+    clear: () => map.clear(),
+    key: (i: number) => Array.from(map.keys())[i] ?? null,
+    get length() {
+      return map.size;
+    },
+    _dump: () => Object.fromEntries(map.entries()),
+  };
+}
+
+test('21. Multi-slot saves (6 manual + independent autosave), full snapshot integrity, project isolation, and metadata helpers', () => {
+  const origLs = (globalThis as any).localStorage;
+  const mockLs = createInMemoryStorage();
+  (globalThis as any).localStorage = mockLs;
+
+  try {
+    assert.equal(MANUAL_SAVE_SLOT_COUNT, 6);
+    assert.equal(AUTOSAVE_SLOT_NUMBER, 0);
+    assert.equal(formatPlayTime(0), '00:00');
+    assert.equal(formatPlayTime(125), '02:05');
+    assert.equal(formatPlayTime(3723), '1h 02m 03s');
+
+    // Large data URI thumbnails must NOT bloat localStorage saves
+    const hugeDataUri = 'data:image/png;base64,' + 'A'.repeat(4000);
+    assert.equal(sanitizeSaveThumbnail(hugeDataUri), undefined);
+    assert.equal(sanitizeSaveThumbnail('mansion'), 'mansion');
+
+    // Save 6 independent manual slots for Campaign A
+    for (let s = 1; s <= 6; s++) {
+      const res = saveGameSlot({
+        id: `save_a_${s}`,
+        slotNumber: s,
+        projectId: 'proj_campaign_a',
+        projectTitle: 'Campanha A',
+        timestamp: 1700000000000 + s * 60000,
+        sceneId: `cena_${s}`,
+        sceneTitle: `Capítulo ${s}`,
+        dialogueIndex: s,
+        variables: { coragem: s * 2, segredo_interno: 99 },
+        inventory: s >= 3 ? ['item_gazua', 'item_chave_mestra'] : ['item_lanterna'],
+        triggeredHotspots: s >= 2 ? ['hs_porta', 'hs_cofre'] : [],
+        completedDialogueIds: ['d_intro'],
+        visitedSceneIds: ['cena_1', `cena_${s}`],
+        activeFx: { lighting: 'crimson', weatherEffect: 'rain', persistence: 'global' },
+        activeObservation: s === 4 ? { title: 'Quadro', speaker: 'Arthur', text: 'Há uma marca atrás.', targetSceneId: 'cena_5' } : null,
+        pacDialogueDismissed: s === 4,
+        difficulty: s % 2 === 0 ? 'hard' : 'easy',
+        history: [{ speaker: 'Arthur', text: `Fala ${s}` }],
+        playTimeSeconds: s * 300,
+        thumbnail: s === 5 ? hugeDataUri : 'mansion',
+      });
+      assert.equal(res.ok, true);
+    }
+
+    // Independent autosave slot 0 must NOT overwrite any manual slot 1..6
+    const autoRes = saveAutosave({
+      id: 'auto_a',
+      projectId: 'proj_campaign_a',
+      projectTitle: 'Campanha A',
+      timestamp: 1700009000000,
+      sceneId: 'cena_auto',
+      sceneTitle: 'Salão Revisita',
+      dialogueIndex: 2,
+      variables: { coragem: 42 },
+      inventory: ['item_chave_mestra'],
+      triggeredHotspots: ['hs_bancada'],
+      completedDialogueIds: ['d_intro', 'd_revisit'],
+      visitedSceneIds: ['cena_1', 'cena_auto'],
+      activeFx: { lighting: 'noir', persistence: 'global' },
+      history: [{ speaker: 'Narrador', text: 'Autosave snapshot' }],
+      playTimeSeconds: 950,
+      thumbnail: 'library',
+    });
+    assert.equal(autoRes.ok, true);
+
+    const allA = getSaveSlots('proj_campaign_a');
+    assert.equal(allA.length, 7); // 1 autosave + 6 manual slots
+    const autoSlot = getAutosaveSlot('proj_campaign_a');
+    assert.ok(autoSlot);
+    assert.equal(autoSlot.saveType, 'auto');
+    assert.equal(autoSlot.slotNumber, 0);
+    assert.equal(autoSlot.playTimeSeconds, 950);
+
+    // Check full integrity on slot 4 (PAC observation, crafting item, FX, revisitation)
+    const slot4 = allA.find((s) => s.slotNumber === 4)!;
+    assert.equal(slot4.saveType, 'manual');
+    assert.equal(slot4.variables.coragem, 8);
+    assert.deepEqual(slot4.inventory, ['item_gazua', 'item_chave_mestra']);
+    assert.deepEqual(slot4.triggeredHotspots, ['hs_porta', 'hs_cofre']);
+    assert.deepEqual(slot4.completedDialogueIds, ['d_intro']);
+    assert.equal(slot4.activeFx?.lighting, 'crimson');
+    assert.equal(slot4.activeFx?.persistence, 'global');
+    assert.equal(slot4.activeObservation?.targetSceneId, 'cena_5');
+    assert.equal(slot4.pacDialogueDismissed, true);
+    assert.equal(slot4.difficulty, 'hard');
+    assert.equal(slot4.playTimeSeconds, 1200);
+
+    // Slot 5 stripped huge data URI thumbnail
+    const slot5 = allA.find((s) => s.slotNumber === 5)!;
+    assert.equal(slot5.thumbnail, undefined);
+
+    // Overwrite slot 2 independently — all other manual slots & autosave stay intact
+    saveGameSlot({
+      ...slot4,
+      id: 'save_a_2_overwrite',
+      slotNumber: 2,
+      sceneTitle: 'Capítulo 2 (Revisado)',
+      playTimeSeconds: 1800,
+    });
+    assert.equal(getSaveSlots('proj_campaign_a').find((s) => s.slotNumber === 2)?.sceneTitle, 'Capítulo 2 (Revisado)');
+    assert.equal(getSaveSlots('proj_campaign_a').find((s) => s.slotNumber === 3)?.sceneTitle, 'Capítulo 3');
+    assert.equal(getAutosaveSlot('proj_campaign_a')?.sceneTitle, 'Salão Revisita');
+
+    // Delete single slot 6 — manual 1..5 and autosave stay intact
+    const delRes = deleteSaveSlot('proj_campaign_a', 6);
+    assert.equal(delRes.ok, true);
+    assert.equal(getSaveSlots('proj_campaign_a').length, 6);
+    assert.equal(getSaveSlots('proj_campaign_a').find((s) => s.slotNumber === 6), undefined);
+
+    // Project isolation: Campaign B sees zero saves from Campaign A
+    assert.equal(getSaveSlots('proj_campaign_b').length, 0);
+    saveGameSlot({
+      id: 'save_b_1',
+      slotNumber: 1,
+      projectId: 'proj_campaign_b',
+      projectTitle: 'Campanha B',
+      timestamp: 1700010000000,
+      sceneId: 'b_start',
+      sceneTitle: 'Café Inicial',
+      dialogueIndex: 0,
+      variables: { simpatia: 3 },
+      history: [],
+      playTimeSeconds: 45,
+    });
+    assert.equal(getSaveSlots('proj_campaign_a').find((s) => s.slotNumber === 1)?.sceneTitle, 'Capítulo 1');
+    assert.equal(getSaveSlots('proj_campaign_b').find((s) => s.slotNumber === 1)?.sceneTitle, 'Café Inicial');
+  } finally {
+    (globalThis as any).localStorage = origLs;
+  }
+});
+
+test('22. Legacy save migration, corrupt data resilience, and project deletion cleanup', () => {
+  const origLs = (globalThis as any).localStorage;
+  const mockLs = createInMemoryStorage();
+  (globalThis as any).localStorage = mockLs;
+
+  try {
+    // Seed legacy per-slot keys (older HTML5 format without saveType, playTimeSeconds, completedDialogueIds, visitedSceneIds)
+    mockLs.setItem(
+      'vn_save_legacy_proj_slot_2',
+      JSON.stringify({
+        sceneId: 'old_scene_2',
+        sceneTitle: 'Corredor Antigo',
+        dialogueIndex: 3,
+        variables: { coragem: 5, broken: 'ignore_me' },
+        inventory: ['chave_velha'],
+        timestamp: 1680000000000,
+      })
+    );
+    mockLs.setItem(
+      'vn_save_legacy_proj_autosave',
+      JSON.stringify({
+        sceneId: 'old_auto',
+        sceneTitle: 'Auto Antigo',
+        dialogueIndex: 1,
+        variables: { pistas: 2 },
+        timestamp: 1680005000000,
+      })
+    );
+    // Corrupt slot should be skipped safely without throwing
+    mockLs.setItem('vn_save_legacy_proj_slot_3', '{not valid json');
+
+    const migrated = getSaveSlots('legacy_proj');
+    assert.equal(migrated.length, 2);
+
+    const autoM = migrated.find((s) => s.slotNumber === 0)!;
+    assert.equal(autoM.saveType, 'auto');
+    assert.equal(autoM.schemaVersion, CURRENT_SCHEMA_VERSION);
+    assert.equal(autoM.sceneId, 'old_auto');
+    assert.equal(autoM.playTimeSeconds, 0);
+
+    const slot2M = migrated.find((s) => s.slotNumber === 2)!;
+    assert.equal(slot2M.saveType, 'manual');
+    assert.equal(slot2M.variables.coragem, 5);
+    assert.equal('broken' in slot2M.variables, false);
+    assert.deepEqual(slot2M.inventory, ['chave_velha']);
+    assert.deepEqual(slot2M.completedDialogueIds, []);
+    assert.deepEqual(slot2M.visitedSceneIds, []);
+
+    // Malformed objects return null safely
+    assert.equal(normalizeSaveState(null, 'legacy_proj'), null);
+    assert.equal(normalizeSaveState({ sceneId: '' }, 'legacy_proj'), null);
+
+    // Deleting project cleans both unified and legacy save keys
+    deleteProject('legacy_proj');
+    assert.equal(mockLs.getItem('vn_studio_saves_legacy_proj'), null);
+    assert.equal(mockLs.getItem('vn_save_legacy_proj_slot_2'), null);
+    assert.equal(mockLs.getItem('vn_save_legacy_proj_autosave'), null);
+  } finally {
+    (globalThis as any).localStorage = origLs;
+  }
+});
+
+test('23. Story SDK schema, capabilities, and repair registry preserve settings.autosaveEnabled', () => {
+  const tpl = generateProjectTemplate();
+  assert.equal(tpl.settings.autosaveEnabled, true);
+  assert.equal(validateAgainstJsonSchema2020_12(tpl).length, 0);
+
+  const disabledAutosave: VNProject = {
+    ...tpl,
+    settings: { ...tpl.settings, autosaveEnabled: false },
+  };
+  assert.equal(validateAgainstJsonSchema2020_12(disabledAutosave).length, 0);
+  const repaired = validateAndRepairVNProject(disabledAutosave).fixedProject;
+  assert.equal(repaired.settings.autosaveEnabled, false);
+
+  const caps = generateCapabilitiesManifest() as any;
+  assert.equal(caps.runtimeSemantics.saveSystem.manualSlots, 6);
+  assert.equal(caps.runtimeSemantics.saveSystem.independentAutosaveSlot, 0);
+  assert.equal(caps.runtimeSemantics.saveSystem.autosaveConfigurableSetting, 'settings.autosaveEnabled');
+  assert.equal(caps.runtimeSemantics.visualAppreciationMode.keepsBackgroundAndCharactersVisible, true);
+  assert.equal(caps.runtimeSemantics.visualAppreciationMode.blocksAccidentalAdvanceAndAutoplay, true);
+});
+
+test('24. Exported HTML5 runtime parity for 6 manual slots, autosave, legacy migration, and HUD hide keeping characters visible', async () => {
+  const proj: VNProject = {
+    ...generateProjectTemplate(),
+    id: 'export_save_test',
+    settings: {
+      ...generateProjectTemplate().settings,
+      autosaveEnabled: true,
+    },
+  };
+  const html = generateStandaloneGameHtml(proj, 'generic', {
+    assetLibrary: createDefaultAssetLibrary(),
+  });
+
+  // Visual appreciation CSS must NOT hide #characters-stage or #stage-bg
+  assert.ok(html.includes('.ui-hidden #hud-top-bar'));
+  assert.ok(html.includes('.ui-hidden #stage-middle-region'));
+  assert.ok(html.includes('.ui-hidden #inventory-footer'));
+  assert.ok(html.includes('.ui-hidden #pac-hotspots-container'));
+  assert.equal(html.includes('.ui-hidden #characters-stage'), false);
+  assert.equal(html.includes('.ui-hidden #stage-bg'), false);
+  assert.ok(html.includes('id="ui-restore-overlay"'));
+  assert.ok(html.includes('id="btn-restore-ui"'));
+  assert.ok(html.includes('id="btn-hide-ui"'));
+
+  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>\s*<\/body>/);
+  assert.ok(scriptMatch && scriptMatch[1]);
+  const scriptCode = scriptMatch[1];
+  assert.doesNotThrow(() => new Function(scriptCode));
+
+  // Execute save/autosave/migration/hide-HUD functions inside node:vm
+  const vm = await import('node:vm');
+  const mockLs = createInMemoryStorage();
+  const classSet = new Set<string>();
+  const mockStage = {
+    classList: {
+      add: (c: string) => classSet.add(c),
+      remove: (c: string) => classSet.delete(c),
+      contains: (c: string) => classSet.has(c),
+    },
+  };
+  const mockBtnContinue = { style: { display: 'none' } };
+  const sandbox: Record<string, unknown> = {
+    localStorage: mockLs,
+    document: {
+      getElementById: (id: string) => {
+        if (id === 'vn-stage') return mockStage;
+        if (id === 'btn-continue') return mockBtnContinue;
+        return null;
+      },
+      hidden: false,
+    },
+    clearTimeout,
+    setTimeout,
+    setInterval,
+    Date,
+    Math,
+    Object,
+    Array,
+    JSON,
+    String,
+    Number,
+    Boolean,
+    isFinite,
+    console,
+  };
+
+  // Seed legacy save before initializing VM calls
+  mockLs.setItem(
+    'vn_save_export_save_test_slot_1',
+    JSON.stringify({
+      sceneId: 'cena_inicial',
+      sceneTitle: 'Cena Legada',
+      dialogueIndex: 0,
+      variables: { afinidade: 7 },
+      timestamp: 1690000000000,
+    })
+  );
+
+  // Extract state declarations + save/UI helpers up to openSavesModal
+  const stateStart = scriptCode.indexOf('// Global Runtime State');
+  const helpersEnd = scriptCode.indexOf('function openMenuModal()');
+  assert.ok(stateStart > 0 && helpersEnd > stateStart);
+  const fullSetup =
+    scriptCode.slice(0, scriptCode.indexOf('// Global Runtime State')) +
+    scriptCode.slice(stateStart, helpersEnd);
+  vm.runInNewContext(fullSetup, sandbox);
+
+  const res = vm.runInNewContext(
+    `variables = { afinidade: 11 };
+     inventory = ['item_craft'];
+     triggeredHotspots = ['hs_1'];
+     completedDialogueIds = ['d_1'];
+     visitedSceneIds = ['cena_inicial'];
+     playTimeSeconds = 185;
+     const migratedList = getAllSaves();
+     const saveRes2 = saveSlotData(buildSaveSnapshot(2));
+     const saveRes6 = saveSlotData(buildSaveSnapshot(6));
+     triggerAutosave();
+     setUiHidden(true);
+     const hiddenWhileUiOff = isUiHidden;
+     const dialBefore = dialogueIndex;
+     handleDialogueClick();
+     advanceDialogue();
+     const dialAfterClickWhileHidden = dialogueIndex;
+     setUiHidden(false);
+     refreshContinueButton();
+     ({
+       migratedCount: migratedList.length,
+       migratedTitle: migratedList[0].sceneTitle,
+       migratedSaveType: migratedList[0].saveType,
+       saveRes2Ok: saveRes2.ok,
+       saveRes6Ok: saveRes6.ok,
+       totalSavesAfterAuto: getAllSaves().length,
+       autoPlayTime: getAllSaves().find(s => s.slotNumber === 0).playTimeSeconds,
+       slot6Crafted: getAllSaves().find(s => s.slotNumber === 6).inventory[0],
+       hiddenWhileUiOff: hiddenWhileUiOff,
+       dialBefore: dialBefore,
+       dialAfterClickWhileHidden: dialAfterClickWhileHidden,
+       formattedTime: formatPlayTime(185),
+       continueDisplay: document.getElementById('btn-continue').style.display
+     })`,
+    sandbox
+  ) as {
+    migratedCount: number;
+    migratedTitle: string;
+    migratedSaveType: string;
+    saveRes2Ok: boolean;
+    saveRes6Ok: boolean;
+    totalSavesAfterAuto: number;
+    autoPlayTime: number;
+    slot6Crafted: string;
+    hiddenWhileUiOff: boolean;
+    dialBefore: number;
+    dialAfterClickWhileHidden: number;
+    formattedTime: string;
+    continueDisplay: string;
+  };
+
+  assert.equal(res.migratedCount, 1);
+  assert.equal(res.migratedTitle, 'Cena Legada');
+  assert.equal(res.migratedSaveType, 'manual');
+  assert.equal(res.saveRes2Ok, true);
+  assert.equal(res.saveRes6Ok, true);
+  assert.equal(res.totalSavesAfterAuto, 4); // migrated slot 1 + slot 2 + slot 6 + autosave slot 0
+  assert.equal(res.autoPlayTime, 185);
+  assert.equal(res.slot6Crafted, 'item_craft');
+  assert.equal(res.hiddenWhileUiOff, true);
+  assert.equal(res.dialAfterClickWhileHidden, res.dialBefore); // clicking/advancing blocked while hidden
+  assert.equal(res.formattedTime, '03:05');
+  assert.equal(res.continueDisplay, 'flex');
+});
+
 
 

@@ -2,7 +2,14 @@
  * Offline Persistence and JSON Import/Export for VN Studio
  */
 
-import { VNProject, VNSaveState, VNValidationReport } from '../types/vn';
+import {
+  VNProject,
+  VNSaveState,
+  VNValidationReport,
+  AUTOSAVE_SLOT_NUMBER,
+  MANUAL_SAVE_SLOT_COUNT,
+  CURRENT_SCHEMA_VERSION,
+} from '../types/vn';
 import { INITIAL_SAMPLE_PROJECTS } from '../data/sampleProjects';
 import {
   validateAndRepairVNProject,
@@ -15,6 +22,7 @@ import { StrictValidationReport, validateProjectStrict } from './projectValidato
 const STORAGE_KEY_PROJECTS = 'vn_studio_projects_v2';
 const STORAGE_KEY_UNLOCKED_ENDINGS = 'vn_studio_unlocked_endings_';
 const STORAGE_KEY_SAVE_SLOTS = 'vn_studio_saves_';
+const STORAGE_KEY_LEGACY_SAVE_PREFIX = 'vn_save_';
 const STORAGE_KEY_UNLOCKED_CGS = 'vn_studio_unlocked_cgs_';
 
 export interface StorageOperationResult {
@@ -148,9 +156,13 @@ export function deleteProject(projectId: string): boolean {
   const projects = getStoredProjects();
   const filtered = projects.filter((p) => p.id !== projectId);
   const res = saveStoredProjects(filtered);
-  // Clear saves, unlocked endings, and unlocked CGs
+  // Clear saves (including legacy keys), unlocked endings, and unlocked CGs
   try {
     localStorage.removeItem(`${STORAGE_KEY_SAVE_SLOTS}${projectId}`);
+    for (let i = 0; i <= MANUAL_SAVE_SLOT_COUNT; i++) {
+      localStorage.removeItem(`${STORAGE_KEY_LEGACY_SAVE_PREFIX}${projectId}_slot_${i}`);
+    }
+    localStorage.removeItem(`${STORAGE_KEY_LEGACY_SAVE_PREFIX}${projectId}_autosave`);
     localStorage.removeItem(`${STORAGE_KEY_UNLOCKED_ENDINGS}${projectId}`);
     localStorage.removeItem(`${STORAGE_KEY_UNLOCKED_CGS}${projectId}`);
   } catch {
@@ -361,25 +373,220 @@ export function importProjectFromJson(
   }
 }
 
-// Save Game Slots Management
+// Save Game Helpers & Legacy Migration
+
+/**
+ * Formats accumulated gameplay seconds cleanly for save metadata cards.
+ */
+export function formatPlayTime(totalSeconds?: number): string {
+  const safe = typeof totalSeconds === 'number' && Number.isFinite(totalSeconds) && totalSeconds > 0
+    ? Math.floor(totalSeconds)
+    : 0;
+  const hrs = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const secs = safe % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return hrs > 0 ? `${hrs}h ${pad(mins)}m ${pad(secs)}s` : `${pad(mins)}:${pad(secs)}`;
+}
+
+/**
+ * Keeps save payloads compact and localStorage-safe by only embedding short URLs/preset IDs
+ * as thumbnails (large data URIs are resolved from the project's scene background at render time).
+ */
+export function sanitizeSaveThumbnail(bgKeyOrUrl?: string): string | undefined {
+  if (!bgKeyOrUrl || typeof bgKeyOrUrl !== 'string') return undefined;
+  const trimmed = bgKeyOrUrl.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith('data:') && trimmed.length > 2048) return undefined;
+  if (trimmed.length > 2048) return undefined;
+  return trimmed;
+}
+
+/**
+ * Normalizes and migrates any legacy save payload into the current VNSaveState format.
+ */
+export function normalizeSaveState(
+  raw: unknown,
+  fallbackProjectId: string,
+  fallbackSlotNumber?: number
+): VNSaveState | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const sceneId = typeof obj.sceneId === 'string' && obj.sceneId.trim() ? obj.sceneId : '';
+  if (!sceneId) return null;
+
+  const slotNumber =
+    typeof obj.slotNumber === 'number' && Number.isFinite(obj.slotNumber)
+      ? Math.max(0, Math.floor(obj.slotNumber))
+      : fallbackSlotNumber ?? 1;
+  const saveType =
+    obj.saveType === 'auto' || slotNumber === AUTOSAVE_SLOT_NUMBER ? 'auto' : 'manual';
+
+  const vars: Record<string, number> = {};
+  if (obj.variables && typeof obj.variables === 'object' && !Array.isArray(obj.variables)) {
+    for (const [k, v] of Object.entries(obj.variables as Record<string, unknown>)) {
+      if (typeof v === 'number' && Number.isFinite(v)) {
+        vars[k] = v;
+      }
+    }
+  }
+
+  const stringList = (val: unknown): string[] =>
+    Array.isArray(val) ? val.filter((x): x is string => typeof x === 'string') : [];
+
+  const history: Array<{ speaker: string; text: string }> = Array.isArray(obj.history)
+    ? obj.history
+        .filter((h): h is Record<string, unknown> => Boolean(h) && typeof h === 'object')
+        .map((h) => ({
+          speaker: typeof h.speaker === 'string' ? h.speaker : '',
+          text: typeof h.text === 'string' ? h.text : '',
+        }))
+    : [];
+
+  let activeObservation: VNSaveState['activeObservation'] = undefined;
+  if (obj.activeObservation && typeof obj.activeObservation === 'object' && !Array.isArray(obj.activeObservation)) {
+    const obs = obj.activeObservation as Record<string, unknown>;
+    if (typeof obs.text === 'string') {
+      activeObservation = {
+        title: typeof obs.title === 'string' ? obs.title : '',
+        speaker: typeof obs.speaker === 'string' ? obs.speaker : undefined,
+        text: obs.text,
+        targetSceneId: typeof obs.targetSceneId === 'string' ? obs.targetSceneId : undefined,
+      };
+    }
+  }
+
+  let activeFx: VNSaveState['activeFx'] = undefined;
+  if (obj.activeFx && typeof obj.activeFx === 'object' && !Array.isArray(obj.activeFx)) {
+    const fx = obj.activeFx as Record<string, unknown>;
+    activeFx = {
+      ...(fx as VNSaveState['activeFx']),
+      layerOverrides:
+        fx.layerOverrides && typeof fx.layerOverrides === 'object' && !Array.isArray(fx.layerOverrides)
+          ? { ...(fx.layerOverrides as Record<string, { enabled?: boolean; opacity?: number }>) }
+          : undefined,
+    };
+  }
+
+  return {
+    id: typeof obj.id === 'string' && obj.id ? obj.id : `save_migrated_${slotNumber}_${Date.now()}`,
+    slotNumber,
+    saveType,
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    projectId: typeof obj.projectId === 'string' && obj.projectId ? obj.projectId : fallbackProjectId,
+    projectTitle: typeof obj.projectTitle === 'string' ? obj.projectTitle : '',
+    timestamp:
+      typeof obj.timestamp === 'number' && Number.isFinite(obj.timestamp)
+        ? obj.timestamp
+        : Date.now(),
+    sceneId,
+    sceneTitle: typeof obj.sceneTitle === 'string' && obj.sceneTitle ? obj.sceneTitle : sceneId,
+    dialogueIndex:
+      typeof obj.dialogueIndex === 'number' && Number.isFinite(obj.dialogueIndex) && obj.dialogueIndex >= 0
+        ? Math.floor(obj.dialogueIndex)
+        : 0,
+    variables: vars,
+    inventory: stringList(obj.inventory),
+    triggeredHotspots: stringList(obj.triggeredHotspots),
+    completedDialogueIds: stringList(obj.completedDialogueIds),
+    visitedSceneIds: stringList(obj.visitedSceneIds),
+    activeFx,
+    activeObservation,
+    pacDialogueDismissed: obj.pacDialogueDismissed === true,
+    difficulty: obj.difficulty === 'hard' ? 'hard' : obj.difficulty === 'easy' ? 'easy' : undefined,
+    history,
+    playTimeSeconds:
+      typeof obj.playTimeSeconds === 'number' && Number.isFinite(obj.playTimeSeconds) && obj.playTimeSeconds >= 0
+        ? Math.floor(obj.playTimeSeconds)
+        : 0,
+    thumbnail: sanitizeSaveThumbnail(typeof obj.thumbnail === 'string' ? obj.thumbnail : undefined),
+  };
+}
+
+// Save Game Slots Management (isolated per projectId + automatic legacy migration)
 export function getSaveSlots(projectId: string): VNSaveState[] {
+  const bySlot = new Map<number, VNSaveState>();
+  let migratedAny = false;
+
   try {
     const raw = localStorage.getItem(`${STORAGE_KEY_SAVE_SLOTS}${projectId}`);
-    if (!raw) return [];
-    return JSON.parse(raw);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          const normalized = normalizeSaveState(item, projectId);
+          if (normalized && normalized.projectId === projectId) {
+            bySlot.set(normalized.slotNumber, normalized);
+          }
+        }
+      }
+    }
   } catch {
-    return [];
+    // ignore corrupt unified array and still attempt legacy recovery
   }
+
+  // Recover any legacy per-slot keys (vn_save_<projectId>_slot_1..6 & _autosave)
+  for (let i = 1; i <= MANUAL_SAVE_SLOT_COUNT; i++) {
+    if (bySlot.has(i)) continue;
+    try {
+      const legacyRaw = localStorage.getItem(`${STORAGE_KEY_LEGACY_SAVE_PREFIX}${projectId}_slot_${i}`);
+      if (legacyRaw) {
+        const parsed = JSON.parse(legacyRaw);
+        const normalized = normalizeSaveState(parsed, projectId, i);
+        if (normalized) {
+          bySlot.set(i, normalized);
+          migratedAny = true;
+        }
+      }
+    } catch {
+      // skip corrupt legacy slot without aborting recovery of other slots
+    }
+  }
+  if (!bySlot.has(AUTOSAVE_SLOT_NUMBER)) {
+    try {
+      const legacyAuto = localStorage.getItem(`${STORAGE_KEY_LEGACY_SAVE_PREFIX}${projectId}_autosave`);
+      if (legacyAuto) {
+        const parsed = JSON.parse(legacyAuto);
+        const normalized = normalizeSaveState(parsed, projectId, AUTOSAVE_SLOT_NUMBER);
+        if (normalized) {
+          bySlot.set(AUTOSAVE_SLOT_NUMBER, normalized);
+          migratedAny = true;
+        }
+      }
+    } catch {
+      // skip corrupt legacy autosave
+    }
+  }
+
+  const list = Array.from(bySlot.values()).sort((a, b) => a.slotNumber - b.slotNumber);
+  if (migratedAny && list.length > 0) {
+    try {
+      localStorage.setItem(`${STORAGE_KEY_SAVE_SLOTS}${projectId}`, JSON.stringify(list));
+    } catch {
+      // keep in-memory migrated list even if storage is tight
+    }
+  }
+  return list;
+}
+
+export function getAutosaveSlot(projectId: string): VNSaveState | undefined {
+  return getSaveSlots(projectId).find(
+    (s) => s.slotNumber === AUTOSAVE_SLOT_NUMBER || s.saveType === 'auto'
+  );
 }
 
 export function saveGameSlot(saveState: VNSaveState): StorageOperationResult {
   try {
+    const normalized = normalizeSaveState(saveState, saveState.projectId, saveState.slotNumber);
+    if (!normalized) {
+      return { ok: false, error: 'Dados de salvamento inválidos.' };
+    }
     const slots = getSaveSlots(saveState.projectId);
-    const existingIdx = slots.findIndex((s) => s.slotNumber === saveState.slotNumber);
+    const existingIdx = slots.findIndex((s) => s.slotNumber === normalized.slotNumber);
     if (existingIdx >= 0) {
-      slots[existingIdx] = saveState;
+      slots[existingIdx] = normalized;
     } else {
-      slots.push(saveState);
+      slots.push(normalized);
     }
     slots.sort((a, b) => a.slotNumber - b.slotNumber);
     localStorage.setItem(`${STORAGE_KEY_SAVE_SLOTS}${saveState.projectId}`, JSON.stringify(slots));
@@ -390,10 +597,23 @@ export function saveGameSlot(saveState: VNSaveState): StorageOperationResult {
   }
 }
 
+export function saveAutosave(saveState: Omit<VNSaveState, 'slotNumber' | 'saveType'>): StorageOperationResult {
+  return saveGameSlot({
+    ...saveState,
+    slotNumber: AUTOSAVE_SLOT_NUMBER,
+    saveType: 'auto',
+  });
+}
+
 export function deleteSaveSlot(projectId: string, slotNumber: number): StorageOperationResult {
   try {
     const slots = getSaveSlots(projectId).filter((s) => s.slotNumber !== slotNumber);
     localStorage.setItem(`${STORAGE_KEY_SAVE_SLOTS}${projectId}`, JSON.stringify(slots));
+    if (slotNumber === AUTOSAVE_SLOT_NUMBER) {
+      localStorage.removeItem(`${STORAGE_KEY_LEGACY_SAVE_PREFIX}${projectId}_autosave`);
+    } else {
+      localStorage.removeItem(`${STORAGE_KEY_LEGACY_SAVE_PREFIX}${projectId}_slot_${slotNumber}`);
+    }
     return { ok: true };
   } catch (err) {
     return makeStorageError(err, 'Falha ao apagar slot salvo');
