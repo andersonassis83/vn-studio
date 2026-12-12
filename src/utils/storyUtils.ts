@@ -623,7 +623,27 @@ export function resolveEndingForScene(
 }
 
 /**
+ * Returns true only when an item is explicitly usable and has an actionable effect,
+ * consumption behavior, or dedicated useMessage (hiding "Usar" for inspection/combination-only items).
+ */
+export function isItemActionableForUse(item?: VNInventoryItem | null): boolean {
+  if (!item || item.usable !== true) return false;
+  const hasVarEffects = Boolean(
+    item.variableEffectsOnUse &&
+      Object.entries(item.variableEffectsOnUse).some(
+        ([, val]) => typeof val === 'number' && !Number.isNaN(val)
+      )
+  );
+  const consumesOnUse =
+    item.consumeOnUse === true || item.lifecycle === 'disposable';
+  const hasUseMessage = Boolean(item.useMessage && item.useMessage.trim().length > 0);
+  return hasVarEffects || consumesOnUse || hasUseMessage;
+}
+
+/**
  * Applies using a usable inventory item deterministically.
+ * Confirms `used: true` only when the item is usable, owned, actionable, and not blocked
+ * by current attribute limits; otherwise preserves item and state untouched.
  */
 export function applyUseItem(
   item: VNInventoryItem,
@@ -631,12 +651,94 @@ export function applyUseItem(
   inventory: string[],
   projectVariables?: VNVariable[]
 ): {
+  used: boolean;
+  blocked?: boolean;
+  reason?: string;
   variables: Record<string, number>;
   inventory: string[];
   changes: string[];
   visibleChanges: string[];
   message: string;
 } {
+  if (!item || item.usable !== true) {
+    const reason = 'Este item serve apenas para inspeção ou combinação.';
+    return {
+      used: false,
+      blocked: true,
+      reason,
+      variables: { ...variables },
+      inventory: [...inventory],
+      changes: [],
+      visibleChanges: [],
+      message: reason,
+    };
+  }
+
+  if (!inventory.includes(item.id)) {
+    const reason = 'Este item não está na sua mochila no momento.';
+    return {
+      used: false,
+      blocked: true,
+      reason,
+      variables: { ...variables },
+      inventory: [...inventory],
+      changes: [],
+      visibleChanges: [],
+      message: reason,
+    };
+  }
+
+  if (!isItemActionableForUse(item)) {
+    const reason = 'Este item não possui efeito de uso direto neste contexto.';
+    return {
+      used: false,
+      blocked: true,
+      reason,
+      variables: { ...variables },
+      inventory: [...inventory],
+      changes: [],
+      visibleChanges: [],
+      message: reason,
+    };
+  }
+
+  const effectEntries = Object.entries(item.variableEffectsOnUse || {}).filter(
+    ([, delta]) => typeof delta === 'number' && !Number.isNaN(delta)
+  );
+  if (effectEntries.length > 0 && projectVariables && projectVariables.length > 0) {
+    const nonZeroEntries = effectEntries.filter(([, delta]) => delta !== 0);
+    if (nonZeroEntries.length > 0) {
+      const allBlockedByLimits = nonZeroEntries.every(([key, delta]) => {
+        const varDef = projectVariables.find((v) => v.key === key);
+        if (!varDef) return false;
+        const current = variables[key] ?? varDef.initialValue ?? 0;
+        if (delta > 0 && typeof varDef.max === 'number' && current >= varDef.max) {
+          return true;
+        }
+        if (delta < 0 && typeof varDef.min === 'number' && current <= varDef.min) {
+          return true;
+        }
+        return false;
+      });
+      if (allBlockedByLimits) {
+        const targetNames = nonZeroEntries
+          .map(([key]) => projectVariables.find((v) => v.key === key)?.name || key)
+          .join(', ');
+        const reason = `Não é possível usar "${item.name}" agora: ${targetNames} já está no limite.`;
+        return {
+          used: false,
+          blocked: true,
+          reason,
+          variables: { ...variables },
+          inventory: [...inventory],
+          changes: [],
+          visibleChanges: [],
+          message: reason,
+        };
+      }
+    }
+  }
+
   const eff = applyVariableEffects(
     variables,
     item.variableEffectsOnUse,
@@ -649,11 +751,13 @@ export function applyUseItem(
     : [...inventory];
 
   return {
+    used: true,
+    blocked: false,
     variables: eff.variables,
     inventory: nextInv,
     changes: eff.changes,
     visibleChanges: eff.visibleChanges,
-    message: item.useMessage || `Você utilizou ${item.name}!`,
+    message: item.useMessage || `Item usado: ${item.name}!`,
   };
 }
 

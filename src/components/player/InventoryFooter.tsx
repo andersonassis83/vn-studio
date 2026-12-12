@@ -18,6 +18,7 @@ import { audioEngine } from '../../utils/audioEngine';
 import { resolveItemGraphicUrl } from '../../utils/itemArtwork';
 import {
   getItemLifecycle,
+  isItemActionableForUse,
   isVariableShownInFooter,
   itemHasAnyRecipe,
 } from '../../utils/storyUtils';
@@ -52,7 +53,7 @@ interface InventoryFooterProps {
   project: VNProject;
   inventory: string[]; // List of item IDs currently held by player
   variables: Record<string, number>; // Current variable values in game
-  onUseItem?: (item: VNInventoryItem) => void;
+  onUseItem?: (item: VNInventoryItem) => { used: boolean; message?: string } | boolean | void;
   onCombineItems?: (itemAId: string, itemBId: string) => void;
   onOpenAttributesModal?: () => void;
 }
@@ -87,6 +88,7 @@ export const InventoryFooter: React.FC<InventoryFooterProps> = ({
 }) => {
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [selectedItemForInspect, setSelectedItemForInspect] = useState<VNInventoryItem | null>(null);
+  const [inspectBlockedMessage, setInspectBlockedMessage] = useState<string | null>(null);
   const [showFullBackpackModal, setShowFullBackpackModal] = useState(false);
   const [combiningWithItem, setCombiningWithItem] = useState<VNInventoryItem | null>(null);
   const [categoryFilter, setCategoryFilter] = useState<'all' | VNItemCategory>('all');
@@ -131,15 +133,24 @@ export const InventoryFooter: React.FC<InventoryFooterProps> = ({
   // Inspect an item
   const handleInspectItem = (item: VNInventoryItem) => {
     audioEngine.playSfx('choice');
+    setInspectBlockedMessage(null);
     setSelectedItemForInspect(item);
   };
 
-  // Use an item from inspect modal
+  // Use an item from inspect modal (only closes when runtime confirms application)
   const handleUse = (item: VNInventoryItem) => {
-    if (onUseItem) {
-      onUseItem(item);
-      setSelectedItemForInspect(null);
+    if (!onUseItem) return;
+    const outcome = onUseItem(item);
+    if (outcome === false) {
+      setInspectBlockedMessage('Não foi possível usar este item neste contexto. O item e o estado da partida foram preservados.');
+      return;
     }
+    if (outcome && typeof outcome === 'object' && outcome.used === false) {
+      setInspectBlockedMessage(outcome.message || 'Não foi possível usar este item neste contexto.');
+      return;
+    }
+    setInspectBlockedMessage(null);
+    setSelectedItemForInspect(null);
   };
 
   // Neutral property lookup (never reveals recipe partner or result prematurely)
@@ -339,7 +350,7 @@ export const InventoryFooter: React.FC<InventoryFooterProps> = ({
                         </span>
                       )}
 
-                      {item.usable && !isDragOver && (
+                      {isItemActionableForUse(item) && !isDragOver && (
                         <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" title="Item Usável" />
                       )}
                     </div>
@@ -419,7 +430,7 @@ export const InventoryFooter: React.FC<InventoryFooterProps> = ({
                     Permanente
                   </span>
                 )}
-                {selectedItemForInspect.usable && (
+                {isItemActionableForUse(selectedItemForInspect) && (
                   <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-950/70 text-amber-300 border border-amber-500/40 font-semibold">
                     Usável
                   </span>
@@ -459,10 +470,23 @@ export const InventoryFooter: React.FC<InventoryFooterProps> = ({
               <span>Dica: Arraste este item sobre outro na barra inferior ou na mochila para fundi-los!</span>
             </div>
 
+            {/* Blocked / Impediment Notice */}
+            {inspectBlockedMessage && (
+              <div
+                role="alert"
+                className="p-3 bg-rose-950/70 rounded-xl border border-rose-500/50 text-xs text-rose-200 leading-relaxed"
+              >
+                {inspectBlockedMessage}
+              </div>
+            )}
+
             {/* Actions */}
             <div className="pt-2 flex items-center justify-end gap-2.5">
               <button
-                onClick={() => setSelectedItemForInspect(null)}
+                onClick={() => {
+                  setInspectBlockedMessage(null);
+                  setSelectedItemForInspect(null);
+                }}
                 className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-semibold rounded-xl transition-colors"
               >
                 Guardar
@@ -473,6 +497,7 @@ export const InventoryFooter: React.FC<InventoryFooterProps> = ({
                 <button
                   onClick={() => {
                     setCombiningWithItem(selectedItemForInspect);
+                    setInspectBlockedMessage(null);
                     setSelectedItemForInspect(null);
                     setShowFullBackpackModal(true);
                   }}
@@ -483,7 +508,7 @@ export const InventoryFooter: React.FC<InventoryFooterProps> = ({
                 </button>
               )}
 
-              {selectedItemForInspect.usable && (
+              {onUseItem && isItemActionableForUse(selectedItemForInspect) && (
                 <button
                   onClick={() => handleUse(selectedItemForInspect)}
                   className="px-5 py-2 bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold rounded-xl transition-all shadow-md flex items-center gap-1.5"
@@ -640,7 +665,7 @@ export const InventoryFooter: React.FC<InventoryFooterProps> = ({
                             >
                               {lifecycle === 'disposable' ? 'Descartável' : 'Permanente'}
                             </span>
-                            {item.usable && (
+                            {isItemActionableForUse(item) && (
                               <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-amber-950/70 text-amber-300 border border-amber-500/30 font-semibold">
                                 Usável
                               </span>

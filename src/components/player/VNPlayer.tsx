@@ -164,6 +164,7 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
   const [displayedText, setDisplayedText] = useState<string>('');
   const [isTyping, setIsTyping] = useState<boolean>(false);
   const typewriterTimerRef = useRef<number | null>(null);
+  const choicesGuardUntilRef = useRef<number>(0);
 
   // Player UI state
   const [isUiHidden, setIsUiHidden] = useState<boolean>(false);
@@ -389,6 +390,9 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
     );
   }, [currentScene, dialogueIndex, variables, inventory, triggeredHotspots, completedDialogueIds, visitedSceneIds]);
 
+  // Show choices only after the last visible dialogue has finished typing (or immediately on skip / missing dialogue)
+  const canShowChoices = isEndOfDialogues && (!isTyping || !currentDialogue);
+
   // Variables permitted in player-facing UI (excludes internal visibleToPlayer: false vars)
   const visibleVariables = useMemo(
     () => (project.variables || []).filter(isVariableVisibleToPlayer),
@@ -517,10 +521,16 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
     setViewMode('PLAYING');
   };
 
-  // Use Item from Inventory Footer
-  const handleUseItem = (item: VNInventoryItem) => {
-    audioEngine.playSfx('choice');
+  // Use Item from Inventory Footer (confirms runtime application before mutating state or showing success)
+  const handleUseItem = (item: VNInventoryItem): { used: boolean; message: string } => {
     const result = applyUseItem(item, variables, inventory, project.variables);
+    if (!result.used) {
+      audioEngine.playSfx('warning');
+      setFloatingNotification(result.message);
+      setTimeout(() => setFloatingNotification(null), 3500);
+      return { used: false, message: result.message };
+    }
+    audioEngine.playSfx('choice');
     setVariables(result.variables);
     setInventory(result.inventory);
     setFloatingNotification(result.message);
@@ -529,6 +539,7 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
       variables: result.variables,
       inventory: result.inventory,
     });
+    return { used: true, message: result.message };
   };
 
   // Combine / Fuse Items (Drag and Drop in Inventory)
@@ -772,7 +783,8 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
       updatedVarsForText,
       project.variables
     );
-    if (isFastForward) {
+    const codePoints = Array.from(fullText);
+    if (isFastForward || codePoints.length === 0) {
       setDisplayedText(fullText);
       setIsTyping(false);
       return;
@@ -786,14 +798,14 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
 
     typewriterTimerRef.current = window.setInterval(() => {
       charIdx++;
-      setDisplayedText(fullText.slice(0, charIdx));
+      setDisplayedText(codePoints.slice(0, charIdx).join(''));
 
       // Optional subtle typewriter tick
       if (charIdx % 3 === 0) {
         audioEngine.playSfx('typewriter');
       }
 
-      if (charIdx >= fullText.length) {
+      if (charIdx >= codePoints.length) {
         if (typewriterTimerRef.current) clearInterval(typewriterTimerRef.current);
         setIsTyping(false);
       }
@@ -824,8 +836,11 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
   // Advance dialogue or transition scene
   const handleAdvanceDialogue = () => {
     if (isTyping && currentDialogue) {
-      // Instant reveal
+      // Instant reveal — guard newly revealed choices against accidental click-through
       if (typewriterTimerRef.current) clearInterval(typewriterTimerRef.current);
+      if (isEndOfDialogues && currentScene?.choices && currentScene.choices.length > 0 && !currentScene.isEnding) {
+        choicesGuardUntilRef.current = Date.now() + 260;
+      }
       setDisplayedText(resolvedDialogueText);
       setIsTyping(false);
       return;
@@ -963,6 +978,9 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
 
   // Choice Selection
   const handleSelectChoice = (choice: VNChoice) => {
+    if (Date.now() < choicesGuardUntilRef.current) {
+      return;
+    }
     const lockResult = evaluateChoiceLock(
       choice,
       variables,
@@ -2043,7 +2061,7 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
                         {d.speaker}:
                       </span>
                     )}
-                    <p className="text-sm sm:text-lg text-slate-100 leading-relaxed inline">
+                    <p className="text-sm sm:text-lg text-slate-100 leading-relaxed inline whitespace-pre-wrap">
                       {textContent}
                       {isLast && isTyping && (
                         <span className="inline-block w-1.5 h-4 ml-1 bg-amber-400 animate-pulse" />
@@ -2054,7 +2072,7 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
               })}
 
             {/* Inline Choices in NVL Mode */}
-            {isEndOfDialogues && currentScene?.choices && currentScene.choices.length > 0 && (
+            {canShowChoices && currentScene?.choices && currentScene.choices.length > 0 && !currentScene.isEnding && (
               <div
                 onClick={(e) => e.stopPropagation()}
                 className="pt-4 border-t border-slate-800 space-y-2.5 animate-fadeIn"
@@ -2139,8 +2157,11 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
             )}
 
             {/* Choices Docked in Bottom Region (preserves characters & scenery above) */}
-            {((isEndOfDialogues || (isPacMode && (pacDialogueDismissed || !currentDialogue))) && currentScene?.choices && currentScene.choices.length > 0) && (
-              <div className="flex flex-col gap-2 animate-fadeIn">
+            {((canShowChoices || (isPacMode && (pacDialogueDismissed || !currentDialogue))) && currentScene?.choices && currentScene.choices.length > 0 && !currentScene.isEnding) && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="flex flex-col gap-2 animate-fadeIn"
+              >
                 <div className="text-center text-[11px] sm:text-xs font-semibold tracking-wider uppercase text-amber-400 drop-shadow">
                   {isPacMode ? 'Caminhos & Ações Disponíveis' : 'Faça sua escolha para prosseguir'}
                 </div>
@@ -2279,7 +2300,7 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
 
                 {/* Dialogue Prose */}
                 <div className="mt-1.5 min-h-[3.5rem] sm:min-h-[4.25rem] flex flex-col justify-between">
-                  <p className="text-sm sm:text-lg text-slate-100 leading-relaxed font-normal max-h-[20dvh] overflow-y-auto pr-1">
+                  <p className="text-sm sm:text-lg text-slate-100 leading-relaxed font-normal max-h-[20dvh] overflow-y-auto pr-1 whitespace-pre-wrap">
                     {currentDialogue ? displayedText : 'Nenhum diálogo exibível neste estado.'}
                     {isTyping && currentDialogue && <span className="inline-block w-1.5 h-4 ml-1 bg-amber-400 animate-pulse" />}
                   </p>
@@ -2287,7 +2308,7 @@ export const VNPlayer: React.FC<VNPlayerProps> = ({
                   {/* Advance Hint & PAC Exploration Button */}
                   <div className="flex flex-wrap items-center justify-between gap-2 mt-2.5 pt-2 border-t border-slate-800/60 text-xs text-slate-400 select-none">
                     <span className="text-[11px] text-slate-400">
-                      {isEndOfDialogues && currentScene?.choices?.length
+                      {canShowChoices && currentScene?.choices?.length
                         ? allChoicesLocked
                           ? 'Nenhuma escolha disponível neste estado — use a mochila ou volte'
                           : 'Escolha uma opção acima'

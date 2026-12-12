@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import vm from 'node:vm';
 import JSZip from 'jszip';
 
 import {
@@ -72,6 +73,7 @@ import {
   evaluateVariableCondition,
   findNextDisplayableDialogueIndex,
   getItemLifecycle,
+  isItemActionableForUse,
   isVariableShownInFooter,
   isVariableVisibleToPlayer,
   itemHasAnyRecipe,
@@ -83,7 +85,13 @@ import {
   shouldDisplayDialogue,
 } from '../src/utils/storyUtils';
 import {
+  normalizeSvgDataUri,
+  resolveItemGraphicUrl,
+} from '../src/utils/itemArtwork';
+import {
   auditProjectPortability,
+  exportForLocalPc,
+  exportForSteamDesktop,
   generateStandaloneGameHtml,
   safeSerializeJsonForHtmlScript,
 } from '../src/utils/gameExporter';
@@ -1674,6 +1682,462 @@ test('24. Exported HTML5 runtime parity for 6 manual slots, autosave, legacy mig
   assert.equal(res.dialAfterClickWhileHidden, res.dialBefore); // clicking/advancing blocked while hidden
   assert.equal(res.formattedTime, '03:05');
   assert.equal(res.continueDisplay, 'flex');
+});
+
+function createMinimalVmDomHarness() {
+  const elements = new Map<string, any>();
+  const intervals = new Map<number, { fn: () => void }>();
+  const timeouts = new Map<number, { fn: () => void; ms: number }>();
+  let nextTimerId = 1;
+
+  function makeEl(id = '', tag = 'div'): any {
+    const el: any = {
+      id,
+      tagName: tag.toUpperCase(),
+      style: { display: 'block', opacity: '1' },
+      className: '',
+      classList: {
+        _set: new Set<string>(),
+        add(c: string) { this._set.add(c); },
+        remove(c: string) { this._set.delete(c); },
+        contains(c: string) { return this._set.has(c); },
+      },
+      children: [] as any[],
+      _text: '',
+      _innerHtml: '',
+      _attrs: new Map<string, string>(),
+      src: '',
+      alt: '',
+      disabled: false,
+      onclick: null as any,
+      scrollTop: 0,
+      scrollHeight: 0,
+      width: 1280,
+      height: 720,
+      offsetWidth: 1280,
+      getContext() {
+        return {
+          clearRect() {},
+          beginPath() {},
+          moveTo() {},
+          lineTo() {},
+          stroke() {},
+          fill() {},
+          arc() {},
+          fillRect() {},
+          createRadialGradient() { return { addColorStop() {} }; },
+        };
+      },
+      appendChild(child: any) { this.children.push(child); return child; },
+      setAttribute(k: string, v: string) { this._attrs.set(k, v); if (k === 'src') this.src = v; },
+      getAttribute(k: string) { return this._attrs.get(k) ?? (k === 'src' ? this.src : null); },
+      get textContent() { return this._text; },
+      set textContent(v: string) { this._text = String(v ?? ''); },
+      // Simulate Chromium/Electron collapsing trailing whitespace when mutating innerText
+      get innerText() { return this._text.replace(/[ \t]+$/g, ''); },
+      set innerText(v: string) { this._text = String(v ?? '').replace(/[ \t]+$/g, ''); },
+      get innerHTML() { return this._innerHtml; },
+      set innerHTML(v: string) { this._innerHtml = String(v ?? ''); this.children = []; },
+    };
+    return el;
+  }
+
+  const getEl = (id: string) => {
+    if (!elements.has(id)) elements.set(id, makeEl(id));
+    return elements.get(id)!;
+  };
+
+  const storage = new Map<string, string>();
+  const sandbox: any = {
+    console,
+    Math,
+    Date,
+    JSON,
+    Object,
+    Array,
+    String,
+    Number,
+    Boolean,
+    RegExp,
+    Error,
+    setTimeout(fn: () => void, ms = 0) {
+      const id = nextTimerId++;
+      timeouts.set(id, { fn, ms });
+      return id;
+    },
+    clearTimeout(id: number) { timeouts.delete(id); },
+    setInterval(fn: () => void) {
+      const id = nextTimerId++;
+      intervals.set(id, { fn });
+      return id;
+    },
+    clearInterval(id: number) { intervals.delete(id); },
+    localStorage: {
+      getItem: (k: string) => storage.get(k) ?? null,
+      setItem: (k: string, v: string) => storage.set(k, String(v)),
+      removeItem: (k: string) => storage.delete(k),
+      key: (i: number) => Array.from(storage.keys())[i] ?? null,
+      get length() { return storage.size; },
+    },
+    document: {
+      hidden: false,
+      body: makeEl('body', 'body'),
+      getElementById: (id: string) => getEl(id),
+      createElement: (tag: string) => makeEl('', tag),
+      querySelectorAll: () => [],
+    },
+    window: null as any,
+  };
+  sandbox.window = sandbox;
+  sandbox.addEventListener = () => {};
+  return { vm, sandbox, getEl, intervals, timeouts };
+}
+
+test('25. Desktop/standalone typewriter preserves spaces, accents, emojis and intentional newlines mid-typing and after skip', () => {
+  const sampleText = 'Olá, coração!\nVocê está pronto para Xylos? ✨';
+  const proj: VNProject = {
+    ...JSON.parse(JSON.stringify(SAMPLE_PROJECT_VESPER)),
+    id: 'test_typewriter_spaces',
+    scenes: [
+      {
+        id: 's1',
+        title: 'Teste Texto',
+        background: 'mansion',
+        dialogues: [{ id: 'd1', speaker: 'Guia', text: sampleText }],
+        choices: [],
+      },
+    ],
+  };
+
+  const html = generateStandaloneGameHtml(proj, 'desktop');
+  assert.match(html, /\.dialogue-text\s*\{[^}]*white-space:\s*pre-wrap;/);
+  assert.match(html, /\.nvl-line\s*\{[^}]*white-space:\s*pre-wrap;/);
+  assert.match(html, /#nvl-active-span\s*\{\s*white-space:\s*pre-wrap;\s*\}/);
+
+  const scriptMatch = html.match(/<script>\s*([\s\S]*?)<\/script>\s*<\/body>/);
+  assert.ok(scriptMatch, 'Expected inline game script');
+
+  const { vm, sandbox, getEl, intervals } = createMinimalVmDomHarness();
+  vm.createContext(sandbox);
+  vm.runInContext(scriptMatch[1], sandbox);
+
+  vm.runInContext('currentSceneId = "s1"; dialogueIndex = 0; renderDialogue();', sandbox);
+  const contentEl = getEl('dialogue-content');
+
+  // Tick through first 16 characters including spaces, accents and '\n'
+  const tickOnce = () => {
+    const active = Array.from(intervals.values())[0];
+    if (active) active.fn();
+  };
+  for (let i = 0; i < 16; i++) tickOnce();
+  const midTyping = contentEl.textContent;
+  assert.equal(midTyping, Array.from(sampleText).slice(0, 16).join(''));
+  assert.ok(midTyping.includes(' '), 'Spaces must survive mid-typing');
+  assert.ok(midTyping.includes('\n'), 'Intentional newline must survive mid-typing');
+  assert.ok(midTyping.includes('á') && midTyping.includes('çã'), 'Portuguese accents must survive mid-typing');
+
+  // Skip typing mid-sentence and verify exact text preservation
+  vm.runInContext('handleDialogueClick();', sandbox);
+  assert.equal(contentEl.textContent, sampleText);
+  assert.equal(vm.runInContext('isTyping', sandbox), false);
+
+  // Also test full natural completion without skipping
+  vm.runInContext('renderDialogue();', sandbox);
+  const totalCodePoints = Array.from(sampleText).length;
+  for (let i = 0; i < totalCodePoints + 2; i++) tickOnce();
+  assert.equal(contentEl.textContent, sampleText);
+  assert.equal(vm.runInContext('isTyping', sandbox), false);
+});
+
+test('26. Desktop/standalone choices appear immediately after last line finishes or is skipped, with click-through guard', () => {
+  const proj: VNProject = {
+    ...JSON.parse(JSON.stringify(SAMPLE_PROJECT_VESPER)),
+    id: 'test_choices_immediate',
+    variables: [
+      { id: 'v1', key: 'chave_ok', name: 'Acesso', initialValue: 0, visibleToPlayer: true },
+    ],
+    scenes: [
+      {
+        id: 's1',
+        title: 'Escolha Imediata',
+        background: 'mansion',
+        dialogues: [
+          { id: 'd1', speaker: 'A', text: 'Linha um.' },
+          { id: 'd2', speaker: 'A', text: 'Última fala.' },
+        ],
+        choices: [
+          { id: 'c_open', text: 'Seguir em frente', targetSceneId: 's2' },
+          {
+            id: 'c_hidden',
+            text: 'Secreta oculta',
+            targetSceneId: 's2',
+            condition: { variableKey: 'chave_ok', operator: '>=', value: 1 },
+          },
+          {
+            id: 'c_locked_vis',
+            text: 'Porta trancada',
+            targetSceneId: 's2',
+            condition: { variableKey: 'chave_ok', operator: '>=', value: 1 },
+            conditionFailedMessage: 'Requer acesso',
+            showWhenLocked: true,
+          },
+        ],
+      },
+      {
+        id: 's2',
+        title: 'Cena 2',
+        background: 'mansion',
+        dialogues: [{ id: 'd3', speaker: 'A', text: 'Chegou!' }],
+        choices: [],
+      },
+    ],
+  };
+
+  const html = generateStandaloneGameHtml(proj, 'desktop');
+  const scriptMatch = html.match(/<script>\s*([\s\S]*?)<\/script>\s*<\/body>/);
+  assert.ok(scriptMatch);
+
+  const { vm, sandbox, getEl, intervals } = createMinimalVmDomHarness();
+  vm.createContext(sandbox);
+  vm.runInContext(scriptMatch[1], sandbox);
+
+  const finishTypingNow = () => {
+    for (let i = 0; i < 40; i++) {
+      const active = Array.from(intervals.values())[0];
+      if (!active) break;
+      active.fn();
+    }
+  };
+
+  // Start scene on first line: choices must NOT appear after line 1 finishes
+  vm.runInContext('loadScene("s1", true);', sandbox);
+  finishTypingNow();
+  assert.equal(vm.runInContext('isChoicesOpen', sandbox), false);
+
+  // Advance to last line and let typewriter finish naturally: choices MUST appear immediately without extra click
+  vm.runInContext('handleDialogueClick();', sandbox);
+  assert.equal(vm.runInContext('dialogueIndex', sandbox), 1);
+  finishTypingNow();
+  assert.equal(vm.runInContext('isChoicesOpen', sandbox), true);
+  const choicesCont = getEl('choices-container');
+  assert.equal(choicesCont.style.display, 'flex');
+  assert.equal(choicesCont.children.length, 2); // c_open + c_locked_vis; c_hidden stays hidden
+  assert.equal(choicesCont.children[0].disabled, false);
+  assert.equal(choicesCont.children[1].disabled, true);
+
+  // Reload and skip typing of the last line: choices appear immediately AND immediate click-through is blocked
+  vm.runInContext('loadScene("s1", true);', sandbox);
+  vm.runInContext('handleDialogueClick();', sandbox); // skip d1
+  vm.runInContext('handleDialogueClick();', sandbox); // advance to d2 (typing starts)
+  vm.runInContext('handleDialogueClick();', sandbox); // skip d2 -> reveals choices with click guard
+  assert.equal(vm.runInContext('isChoicesOpen', sandbox), true);
+  assert.equal(choicesCont.children.length, 2);
+  choicesCont.children[0].onclick({ stopPropagation() {} });
+  assert.equal(vm.runInContext('currentSceneId', sandbox), 's1', 'Accidental click-through must NOT pick a choice');
+
+  // After guard window expires, clicking the choice transitions normally
+  vm.runInContext('choicesRevealGuardUntil = Date.now() - 1;', sandbox);
+  choicesCont.children[0].onclick({ stopPropagation() {} });
+  assert.equal(vm.runInContext('currentSceneId', sandbox), 's2');
+});
+
+test('27. Offline SVG data URIs normalize cleanly and Electron exports bundle assets with security flags intact', async () => {
+  const rawSvg = 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect fill="#ff5500" width="100" height="100"/></svg>';
+  const normalized = normalizeSvgDataUri(rawSvg);
+  assert.ok(!normalized.includes('#ff5500'), 'Raw # must be percent-encoded to avoid fragment truncation');
+  assert.ok(normalized.includes('%23ff5500'));
+  assert.ok(!normalized.includes('"'), 'Raw quotes must be encoded');
+  assert.ok(!normalized.includes('<svg'), 'Raw < must be encoded');
+
+  // Already encoded mockup SVG must NOT be double-encoded
+  const mockup = generateAssetMockupDataUrl('background', 'Sala Teste', 'bg_test');
+  assert.equal(normalizeSvgDataUri(mockup), mockup);
+  assert.equal(resolveItemGraphicUrl({ imageUrl: rawSvg }), normalized);
+
+  const proj: VNProject = {
+    ...JSON.parse(JSON.stringify(SAMPLE_PROJECT_VESPER)),
+    id: 'test_svg_offline',
+    title: 'Teste Offline SVG',
+    titleScreen: {
+      ...SAMPLE_PROJECT_VESPER.titleScreen,
+      background: rawSvg,
+    },
+    items: [
+      {
+        id: 'item_svg',
+        name: 'Relíquia Vetorial',
+        description: 'Item em SVG bruto.',
+        icon: 'Gem',
+        imageUrl: rawSvg,
+        category: 'collectible',
+        usable: false,
+      },
+    ],
+    scenes: [
+      {
+        id: 's1',
+        title: 'Sala Vetorial',
+        background: rawSvg,
+        charactersOnStage: [
+          {
+            id: 'c1',
+            characterId: 'hero',
+            name: 'Herói',
+            characterImage: mockup,
+            position: 'center',
+          },
+        ],
+        dialogues: [{ id: 'd1', speaker: 'Herói', text: 'Olhe os mockups offline!' }],
+        choices: [],
+      },
+    ],
+  };
+
+  // Runtime resolveAssetUrl normalizes raw SVG data URIs AND strips leading '/' from fallback
+  const html = generateStandaloneGameHtml(proj, 'desktop');
+  const scriptMatch = html.match(/<script>\s*([\s\S]*?)<\/script>\s*<\/body>/);
+  assert.ok(scriptMatch);
+  const { vm, sandbox, getEl } = createMinimalVmDomHarness();
+  vm.createContext(sandbox);
+  vm.runInContext(scriptMatch[1], sandbox);
+  const resolvedRaw = vm.runInContext(`resolveAssetUrl(${JSON.stringify(rawSvg)})`, sandbox);
+  assert.equal(resolvedRaw, normalized);
+  const resolvedFallback = vm.runInContext('resolveAssetUrl("")', sandbox);
+  assert.equal(resolvedFallback.startsWith('/'), false, 'Fallback path must be relative for Electron file://');
+
+  // Inspect item mounts an <img> DOM node using resolved SVG URI
+  vm.runInContext('inventory = ["item_svg"]; inspectItem("item_svg");', sandbox);
+  const iconEl = getEl('inspect-item-icon');
+  assert.equal(iconEl.children.length, 1);
+  assert.equal(iconEl.children[0].tagName, 'IMG');
+  assert.equal(iconEl.children[0].src, normalized);
+
+  // Local PC Electron export uses scaffold-electron/ (no double src/src/) and keeps security flags
+  const pcBlob = await exportForLocalPc(proj);
+  const pcZip = await JSZip.loadAsync(pcBlob);
+  const pcMain = await pcZip.file('scaffold-electron/main.js')!.async('string');
+  const pcPkg = JSON.parse(await pcZip.file('scaffold-electron/package.json')!.async('string'));
+  assert.match(pcMain, /nodeIntegration:\s*false/);
+  assert.match(pcMain, /contextIsolation:\s*true/);
+  assert.match(pcMain, /webSecurity:\s*true/);
+  assert.deepEqual(pcPkg.build.files, ['**/*']);
+  assert.equal(pcZip.file('scaffold-electron/src/src/images/environments/vn_mystery_mansion_1793207565747.jpg'), null);
+
+  // Steam Electron export keeps security flags and includes files: ['**/*']
+  const steamBlob = await exportForSteamDesktop(proj);
+  const steamZip = await JSZip.loadAsync(steamBlob);
+  const steamMain = await steamZip.file('main.js')!.async('string');
+  const steamPkg = JSON.parse(await steamZip.file('package.json')!.async('string'));
+  assert.match(steamMain, /nodeIntegration:\s*false/);
+  assert.match(steamMain, /contextIsolation:\s*true/);
+  assert.match(steamMain, /webSecurity:\s*true/);
+  assert.deepEqual(steamPkg.build.files, ['**/*']);
+});
+
+test('28. Item Use action confirms runtime application, hides Use for inspection/combination items, and preserves state when blocked', () => {
+  const vars = [
+    { id: 'v_hp', key: 'vida', name: 'Vida', initialValue: 10, min: 0, max: 10, visibleToPlayer: true },
+  ];
+  const inspectOnlyItem = {
+    id: 'item_inspect',
+    name: 'Pingente de Prata',
+    description: 'Apenas para inspeção ou combinação.',
+    icon: 'Gem',
+    category: 'collectible' as const,
+    usable: false,
+  };
+  const emptyUsableItem = {
+    id: 'item_empty_usable',
+    name: 'Peça Sem Efeito',
+    description: 'Marcado usable mas sem efeito nem mensagem.',
+    icon: 'Key',
+    category: 'clue' as const,
+    usable: true,
+  };
+  const potionItem = {
+    id: 'item_potion',
+    name: 'Poção de Vida',
+    description: 'Recupera +3 de Vida.',
+    icon: 'FlaskConical',
+    category: 'consumable' as const,
+    lifecycle: 'disposable' as const,
+    usable: true,
+    consumeOnUse: true,
+    variableEffectsOnUse: { vida: 3 },
+    useMessage: 'Item usado: +3 Vida!',
+  };
+
+  assert.equal(isItemActionableForUse(inspectOnlyItem), false);
+  assert.equal(isItemActionableForUse(emptyUsableItem), false);
+  assert.equal(isItemActionableForUse(potionItem), true);
+
+  // Blocked: inspection-only
+  const rInspect = applyUseItem(inspectOnlyItem, { vida: 5 }, ['item_inspect'], vars);
+  assert.equal(rInspect.used, false);
+  assert.equal(rInspect.blocked, true);
+  assert.deepEqual(rInspect.inventory, ['item_inspect']);
+  assert.equal(rInspect.variables.vida, 5);
+
+  // Blocked: usable potion when Vida is already at max (10/10) — preserves item & state!
+  const rBlockedMax = applyUseItem(potionItem, { vida: 10 }, ['item_potion'], vars);
+  assert.equal(rBlockedMax.used, false);
+  assert.equal(rBlockedMax.blocked, true);
+  assert.match(rBlockedMax.message, /limite/i);
+  assert.deepEqual(rBlockedMax.inventory, ['item_potion']);
+  assert.equal(rBlockedMax.variables.vida, 10);
+
+  // Allowed: potion when Vida is below max (5/10) — applies effect & consumes
+  const rOk = applyUseItem(potionItem, { vida: 5 }, ['item_potion'], vars);
+  assert.equal(rOk.used, true);
+  assert.equal(rOk.variables.vida, 8);
+  assert.deepEqual(rOk.inventory, []);
+  assert.equal(rOk.message, 'Item usado: +3 Vida!');
+
+  // Verify parity in exported standalone HTML/desktop runtime
+  const proj: VNProject = {
+    ...JSON.parse(JSON.stringify(SAMPLE_PROJECT_VESPER)),
+    id: 'test_use_item_runtime',
+    variables: vars,
+    items: [inspectOnlyItem, emptyUsableItem, potionItem],
+    scenes: [
+      {
+        id: 's1',
+        title: 'Teste Uso',
+        background: 'mansion',
+        dialogues: [{ id: 'd1', speaker: 'A', text: 'Teste' }],
+        choices: [],
+      },
+    ],
+  };
+
+  const html = generateStandaloneGameHtml(proj, 'desktop');
+  const scriptMatch = html.match(/<script>\s*([\s\S]*?)<\/script>\s*<\/body>/);
+  assert.ok(scriptMatch);
+  const { vm, sandbox, getEl } = createMinimalVmDomHarness();
+  vm.createContext(sandbox);
+  vm.runInContext(scriptMatch[1], sandbox);
+
+  // Inspection-only & empty-usable hide the Use button
+  vm.runInContext('inventory = ["item_inspect", "item_empty_usable", "item_potion"];', sandbox);
+  vm.runInContext('inspectItem("item_inspect");', sandbox);
+  assert.equal(getEl('btn-use-item').style.display, 'none');
+  vm.runInContext('inspectItem("item_empty_usable");', sandbox);
+  assert.equal(getEl('btn-use-item').style.display, 'none');
+
+  // Usable potion at max Vida shows button, blocks use with explanation, preserves item & Vida
+  vm.runInContext('variables.vida = 10; inspectItem("item_potion");', sandbox);
+  assert.equal(getEl('btn-use-item').style.display, 'inline-block');
+  vm.runInContext('useSelectedItem();', sandbox);
+  assert.equal(getEl('inspect-item-blocked-msg').style.display, 'block');
+  assert.match(getEl('inspect-item-blocked-msg').textContent, /limite/i);
+  assert.equal(vm.runInContext('inventory.includes("item_potion")', sandbox), true);
+  assert.equal(vm.runInContext('variables.vida', sandbox), 10);
+
+  // Usable potion below max applies effect, consumes item, clears block msg, confirms message
+  vm.runInContext('variables.vida = 4; useSelectedItem();', sandbox);
+  assert.equal(vm.runInContext('inventory.includes("item_potion")', sandbox), false);
+  assert.equal(vm.runInContext('variables.vida', sandbox), 7);
+  assert.equal(getEl('floating-toast').innerText, 'Item usado: +3 Vida!');
 });
 
 

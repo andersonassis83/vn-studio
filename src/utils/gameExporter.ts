@@ -1154,6 +1154,7 @@ export function generateStandaloneGameHtml(
       min-height: 2.8rem;
       max-height: 20dvh;
       overflow-y: auto;
+      white-space: pre-wrap;
       word-break: break-word;
     }
 
@@ -1605,7 +1606,8 @@ export function generateStandaloneGameHtml(
       gap: 0.9rem;
       cursor: pointer;
     }
-    .nvl-line { font-size: clamp(0.95rem, 2.2vw, 1.05rem); line-height: 1.65; color: #f1f5f9; }
+    .nvl-line { font-size: clamp(0.95rem, 2.2vw, 1.05rem); line-height: 1.65; color: #f1f5f9; white-space: pre-wrap; }
+    #nvl-active-span { white-space: pre-wrap; }
     .nvl-line-past { opacity: 0.62; }
     .nvl-speaker { color: #f59e0b; font-weight: 700; text-transform: uppercase; font-size: 0.8rem; margin-right: 0.5rem; }
 
@@ -1907,7 +1909,8 @@ export function generateStandaloneGameHtml(
           <span id="inspect-item-category" class="ending-badge" style="font-size: 0.7rem; margin-bottom: 0.5rem;">Item</span>
           <p id="inspect-item-desc" style="color: #cbd5e1; font-size: 0.9rem; line-height: 1.5; margin-top: 0.5rem;"></p>
         </div>
-        <div id="inspect-item-effects" style="background: #1e293b; padding: 0.75rem; border-radius: 0.5rem; font-size: 0.8rem; margin-bottom: 1rem; display: none;"></div>
+        <div id="inspect-item-effects" style="background: #1e293b; padding: 0.75rem; border-radius: 0.5rem; font-size: 0.8rem; margin-bottom: 0.75rem; display: none;"></div>
+        <div id="inspect-item-blocked-msg" role="alert" style="background: rgba(136, 19, 55, 0.72); border: 1px solid rgba(244, 63, 94, 0.55); color: #fecdd3; padding: 0.7rem 0.8rem; border-radius: 0.5rem; font-size: 0.8rem; line-height: 1.45; margin-bottom: 0.5rem; display: none;"></div>
       </div>
       <div style="display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: flex-end; margin-top: 0.75rem; flex-shrink: 0;">
         <button class="btn-icon" onclick="closeModal('modal-item-inspect')">Fechar</button>
@@ -1965,6 +1968,7 @@ export function generateStandaloneGameHtml(
     let selectedInspectItemId = null;
     let combiningSourceItemId = null;
     let isChoicesOpen = false;
+    let choicesRevealGuardUntil = 0;
     let isFooterCollapsed = false;
     let dialogueHistory = [];
     let rollbackStack = [];
@@ -2035,6 +2039,68 @@ export function generateStandaloneGameHtml(
       if (item.lifecycle === 'permanent' || item.lifecycle === 'disposable') return item.lifecycle;
       if (item.consumeOnUse || item.category === 'consumable') return 'disposable';
       return 'permanent';
+    }
+
+    function isItemActionableForUse(item) {
+      if (!item || item.usable !== true) return false;
+      const hasVarEffects = Boolean(
+        item.variableEffectsOnUse &&
+        Object.entries(item.variableEffectsOnUse).some(([, val]) => typeof val === 'number' && !Number.isNaN(val))
+      );
+      const consumesOnUse = item.consumeOnUse === true || item.lifecycle === 'disposable';
+      const hasUseMessage = Boolean(item.useMessage && String(item.useMessage).trim().length > 0);
+      return hasVarEffects || consumesOnUse || hasUseMessage;
+    }
+
+    function applyUseItemRuntime(item) {
+      if (!item || item.usable !== true) {
+        return { used: false, blocked: true, message: 'Este item serve apenas para inspeção ou combinação.' };
+      }
+      if (!inventory.includes(item.id)) {
+        return { used: false, blocked: true, message: 'Este item não está na sua mochila no momento.' };
+      }
+      if (!isItemActionableForUse(item)) {
+        return { used: false, blocked: true, message: 'Este item não possui efeito de uso direto neste contexto.' };
+      }
+      const effectEntries = Object.entries(item.variableEffectsOnUse || {}).filter(
+        ([, delta]) => typeof delta === 'number' && !Number.isNaN(delta)
+      );
+      const nonZeroEntries = effectEntries.filter(([, delta]) => delta !== 0);
+      if (nonZeroEntries.length > 0 && Array.isArray(PROJECT.variables) && PROJECT.variables.length > 0) {
+        const allBlockedByLimits = nonZeroEntries.every(([key, delta]) => {
+          const varDef = PROJECT.variables.find(v => v.key === key);
+          if (!varDef) return false;
+          const current = variables[key] ?? varDef.initialValue ?? 0;
+          if (delta > 0 && typeof varDef.max === 'number' && current >= varDef.max) return true;
+          if (delta < 0 && typeof varDef.min === 'number' && current <= varDef.min) return true;
+          return false;
+        });
+        if (allBlockedByLimits) {
+          const targetNames = nonZeroEntries.map(([key]) => {
+            const varDef = PROJECT.variables.find(v => v.key === key);
+            return varDef ? varDef.name : key;
+          }).join(', ');
+          return {
+            used: false,
+            blocked: true,
+            message: 'Não é possível usar "' + item.name + '" agora: ' + targetNames + ' já está no limite.'
+          };
+        }
+      }
+
+      if (effectEntries.length > 0) {
+        effectEntries.forEach(([k, d]) => {
+          variables[k] = (variables[k] ?? 0) + d;
+        });
+      }
+      if (item.consumeOnUse === true || item.lifecycle === 'disposable') {
+        inventory = inventory.filter(id => id !== item.id);
+      }
+      return {
+        used: true,
+        blocked: false,
+        message: item.useMessage || ('Item usado: ' + item.name + '!')
+      };
     }
 
     function itemHasAnyRecipe(itemId) {
@@ -2410,6 +2476,7 @@ export function generateStandaloneGameHtml(
       activeFx = cloneFxState(snap.activeFx);
       dialogueHistory = snap.history || [];
       isChoicesOpen = false;
+      choicesRevealGuardUntil = 0;
       combiningSourceItemId = null;
       const choicesCont = document.getElementById('choices-container');
       if (choicesCont) choicesCont.style.display = 'none';
@@ -2893,11 +2960,14 @@ export function generateStandaloneGameHtml(
       }
       currentSceneId = scene.id;
       isChoicesOpen = false;
+      choicesRevealGuardUntil = 0;
       activeObservation = null;
       const obsBox = document.getElementById('pac-observation-box');
       if (obsBox) obsBox.style.display = 'none';
       const choicesCont = document.getElementById('choices-container');
       if (choicesCont) choicesCont.style.display = 'none';
+      const nvlChoicesCont = document.getElementById('nvl-choices-container');
+      if (nvlChoicesCont) nvlChoicesCont.style.display = 'none';
       recordCollectibleCG(scene);
       const firstIdx = findNextValidDialogue(scene, 0);
       dialogueIndex = firstIdx !== -1 ? firstIdx : (scene.dialogues ? scene.dialogues.length : 0);
@@ -3234,7 +3304,7 @@ export function generateStandaloneGameHtml(
                   pending: scene.title || 'Exploração'
                 };
                 document.getElementById('speaker-name').innerText = labelMap[pacStatus.messageKind] || scene.title || 'Exploração';
-                document.getElementById('dialogue-content').innerText = interpolateVars(pacStatus.activeMessage);
+                document.getElementById('dialogue-content').textContent = interpolateVars(pacStatus.activeMessage);
                 const avatarWrap = document.getElementById('speaker-avatar-wrap');
                 if (avatarWrap) avatarWrap.style.display = 'none';
               } else {
@@ -3283,7 +3353,7 @@ export function generateStandaloneGameHtml(
           if (hudEl) {
             hudEl.style.display = 'flex';
             document.getElementById('speaker-name').innerText = 'Aviso de Fluxo';
-            document.getElementById('dialogue-content').innerText = 'Fim dos diálogos desta cena (nenhuma escolha, próxima cena ou final configurado).';
+            document.getElementById('dialogue-content').textContent = 'Fim dos diálogos desta cena (nenhuma escolha, próxima cena ou final configurado).';
           }
         }
         return;
@@ -3415,22 +3485,87 @@ export function generateStandaloneGameHtml(
       typewriter(finalText);
     }
 
+    function isCurrentLineLastDisplayable(scene) {
+      if (!scene) return false;
+      return findNextValidDialogue(scene, dialogueIndex + 1) === -1;
+    }
+
+    function maybeRevealChoicesAfterTyping(activateClickGuard) {
+      const scene = PROJECT.scenes.find(s => s.id === currentSceneId);
+      if (!scene || scene.isEnding || !Array.isArray(scene.choices) || scene.choices.length === 0) {
+        return false;
+      }
+      if (!isCurrentLineLastDisplayable(scene)) {
+        return false;
+      }
+      if (autoTimer) {
+        clearTimeout(autoTimer);
+        autoTimer = null;
+      }
+      if (activateClickGuard) {
+        choicesRevealGuardUntil = Date.now() + 260;
+      }
+      if (isChoicesOpen) return true;
+      isChoicesOpen = true;
+
+      const choicesCont = document.getElementById('choices-container');
+      const nvlEl = document.getElementById('nvl-overlay');
+      const isNvl = scene.dialogueMode === 'nvl' && scene.mode !== 'point_and_click';
+
+      if (isNvl && nvlEl) {
+        if (choicesCont) choicesCont.style.display = 'none';
+        let nvlChoices = document.getElementById('nvl-choices-container');
+        if (!nvlChoices) {
+          nvlChoices = document.createElement('div');
+          nvlChoices.id = 'nvl-choices-container';
+          nvlChoices.style.display = 'flex';
+          nvlChoices.style.flexDirection = 'column';
+          nvlChoices.style.gap = '0.5rem';
+          nvlChoices.style.paddingTop = '0.75rem';
+          nvlChoices.style.borderTop = '1px solid rgba(255,255,255,0.12)';
+          nvlChoices.onclick = (e) => e.stopPropagation();
+          nvlEl.appendChild(nvlChoices);
+        }
+        renderChoices(scene.choices, nvlChoices);
+        nvlEl.scrollTop = nvlEl.scrollHeight;
+      } else if (choicesCont) {
+        renderChoices(scene.choices, choicesCont);
+      }
+      return true;
+    }
+
     function typewriter(fullText, targetEl) {
       if (typeTimer) clearInterval(typeTimer);
       const contentEl = targetEl || document.getElementById('dialogue-content');
-      contentEl.innerHTML = '';
+      const textStr = String(fullText ?? '');
+      const chars = Array.from(textStr);
+      if (contentEl) {
+        contentEl.textContent = '';
+      }
+      if (chars.length === 0) {
+        typeTimer = null;
+        isTyping = false;
+        const shownChoices = maybeRevealChoicesAfterTyping(false);
+        if (!shownChoices && autoPlay) scheduleAutoAdvance();
+        return;
+      }
       isTyping = true;
       let charIdx = 0;
 
       typeTimer = setInterval(() => {
-        if (charIdx < fullText.length) {
-          contentEl.innerText += fullText[charIdx];
+        if (charIdx < chars.length) {
           charIdx++;
-        } else {
+          if (contentEl) {
+            // Use textContent + code-point slice so Chromium/Electron never collapses trailing spaces or breaks accents/newlines
+            contentEl.textContent = chars.slice(0, charIdx).join('');
+          }
+        }
+        if (charIdx >= chars.length) {
           clearInterval(typeTimer);
           typeTimer = null;
           isTyping = false;
-          if (autoPlay) scheduleAutoAdvance();
+          const shownChoices = maybeRevealChoicesAfterTyping(false);
+          if (!shownChoices && autoPlay) scheduleAutoAdvance();
         }
       }, textSpeed);
     }
@@ -3441,16 +3576,27 @@ export function generateStandaloneGameHtml(
       const dialogue = scene && scene.dialogues && scene.dialogues[dialogueIndex];
 
       if (isTyping && dialogue) {
-        // Instant complete
+        // Instant complete preserving spaces, accents and intentional line breaks
         if (typeTimer) clearInterval(typeTimer);
         typeTimer = null;
         const target = scene.dialogueMode === 'nvl'
           ? (document.getElementById('nvl-active-span') || document.getElementById('dialogue-content'))
           : document.getElementById('dialogue-content');
-        if (target) target.innerText = currentNvlFullText || interpolateVars(dialogue.text || '');
+        if (target) target.textContent = currentNvlFullText || interpolateVars(dialogue.text || '');
         isTyping = false;
-        if (autoPlay && !isUiHidden) scheduleAutoAdvance();
+        const shownChoices = maybeRevealChoicesAfterTyping(true);
+        if (!shownChoices && autoPlay && !isUiHidden) scheduleAutoAdvance();
       } else {
+        if (
+          isChoicesOpen &&
+          scene &&
+          !scene.isEnding &&
+          Array.isArray(scene.choices) &&
+          scene.choices.length > 0 &&
+          isCurrentLineLastDisplayable(scene)
+        ) {
+          return;
+        }
         advanceDialogue();
       }
     }
@@ -3467,9 +3613,9 @@ export function generateStandaloneGameHtml(
 
     function scheduleAutoAdvance() {
       if (autoTimer) clearTimeout(autoTimer);
-      if (isUiHidden) return;
+      if (isUiHidden || isChoicesOpen) return;
       autoTimer = setTimeout(() => {
-        if (autoPlay && !isTyping && !isUiHidden) {
+        if (autoPlay && !isTyping && !isUiHidden && !isChoicesOpen) {
           advanceDialogue();
         }
       }, autoSpeed);
@@ -3554,8 +3700,8 @@ export function generateStandaloneGameHtml(
         }
 
         btn.onclick = (e) => {
-          e.stopPropagation();
-          if (isLocked) return;
+          if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+          if (isLocked || Date.now() < choicesRevealGuardUntil) return;
           pushRollback();
           playSfx('choice');
           // Apply variable effects (and toast visible ones in non-hard mode)
@@ -4409,11 +4555,22 @@ export function generateStandaloneGameHtml(
             slot.title = item.name + ' · Clique para inspecionar/usar ou arraste sobre outro item para fundir!';
             slot.draggable = true;
 
-            const iconHtml = item.imageUrl
-              ? '<img src="' + escapeHtml(item.imageUrl) + '" style="width:16px; height:16px; object-fit:contain;" />'
-              : '<span>📦</span>';
-
-            slot.innerHTML = iconHtml + ' <span>' + escapeHtml(item.name) + '</span>';
+            if (item.imageUrl) {
+              const imgEl = document.createElement('img');
+              imgEl.src = resolveAssetUrl(item.imageUrl);
+              imgEl.alt = item.name || '';
+              imgEl.style.width = '16px';
+              imgEl.style.height = '16px';
+              imgEl.style.objectFit = 'contain';
+              slot.appendChild(imgEl);
+            } else {
+              const fallbackSpan = document.createElement('span');
+              fallbackSpan.textContent = '📦';
+              slot.appendChild(fallbackSpan);
+            }
+            const nameSpan = document.createElement('span');
+            nameSpan.textContent = item.name || '';
+            slot.appendChild(nameSpan);
 
             // Drag and drop events for item fusion
             slot.ondragstart = (e) => {
@@ -4495,14 +4652,31 @@ export function generateStandaloneGameHtml(
       selectedInspectItemId = item.id;
       document.getElementById('inspect-item-name').innerText = item.name;
       const lifecycleLabel = getItemLifecycle(item) === 'disposable' ? ' · Descartável' : ' · Permanente';
-      const usableLabel = item.usable ? ' · Usável' : '';
+      const actionableForUse = isItemActionableForUse(item);
+      const usableLabel = actionableForUse ? ' · Usável' : '';
       const combinableLabel = itemHasAnyRecipe(item.id) ? ' · Combinável' : '';
       document.getElementById('inspect-item-category').innerText = (item.category || 'Item').toUpperCase() + lifecycleLabel + usableLabel + combinableLabel;
       document.getElementById('inspect-item-desc').innerText = item.description || 'Sem descrição detalhada.';
 
+      const blockedEl = document.getElementById('inspect-item-blocked-msg');
+      if (blockedEl) {
+        blockedEl.textContent = '';
+        blockedEl.style.display = 'none';
+      }
+
       const iconEl = document.getElementById('inspect-item-icon');
+      iconEl.textContent = '';
       if (item.imageUrl) {
-        iconEl.innerHTML = '<img src="' + escapeHtml(item.imageUrl) + '" style="width:72px; height:72px; object-fit:contain; filter: drop-shadow(0 4px 10px rgba(0,0,0,0.6)); margin:0 auto;" />';
+        const img = document.createElement('img');
+        img.src = resolveAssetUrl(item.imageUrl);
+        img.alt = item.name || '';
+        img.style.width = '72px';
+        img.style.height = '72px';
+        img.style.objectFit = 'contain';
+        img.style.filter = 'drop-shadow(0 4px 10px rgba(0,0,0,0.6))';
+        img.style.margin = '0 auto';
+        img.style.display = 'block';
+        iconEl.appendChild(img);
       } else {
         iconEl.innerText = '📦';
       }
@@ -4524,11 +4698,13 @@ export function generateStandaloneGameHtml(
       }
 
       const useBtn = document.getElementById('btn-use-item');
-      if (item.usable) {
-        useBtn.style.display = 'inline-block';
-        useBtn.innerText = (item.consumeOnUse || item.lifecycle === 'disposable') ? 'Usar (Consumível)' : 'Usar Item';
-      } else {
-        useBtn.style.display = 'none';
+      if (useBtn) {
+        if (actionableForUse) {
+          useBtn.style.display = 'inline-block';
+          useBtn.innerText = (item.consumeOnUse || item.lifecycle === 'disposable') ? 'Usar (Consumível)' : 'Usar Item';
+        } else {
+          useBtn.style.display = 'none';
+        }
       }
 
       const combineBtn = document.getElementById('btn-combine-item');
@@ -4559,24 +4735,28 @@ export function generateStandaloneGameHtml(
     function useSelectedItem() {
       if (!selectedInspectItemId) return;
       const item = (PROJECT.items || []).find(i => i.id === selectedInspectItemId);
-      if (!item || !item.usable) return;
+      const blockedEl = document.getElementById('inspect-item-blocked-msg');
+      const result = applyUseItemRuntime(item);
+
+      if (!result.used) {
+        playSfx('warning');
+        if (blockedEl) {
+          blockedEl.textContent = result.message;
+          blockedEl.style.display = 'block';
+        }
+        showToast(result.message);
+        return;
+      }
 
       playSfx('choice');
-
-      if (item.variableEffectsOnUse) {
-        Object.entries(item.variableEffectsOnUse).forEach(([k, d]) => {
-          variables[k] = (variables[k] ?? 0) + d;
-        });
+      if (blockedEl) {
+        blockedEl.textContent = '';
+        blockedEl.style.display = 'none';
       }
-
-      if (item.consumeOnUse === true || item.lifecycle === 'disposable') {
-        inventory = inventory.filter(id => id !== item.id);
-      }
-
       closeModal('modal-item-inspect');
       refreshInteractiveViews();
       triggerAutosave();
-      showToast(item.useMessage || 'Você utilizou ' + item.name + '!');
+      showToast(result.message);
     }
 
     function setBackpackCategoryFilter(cat) {
@@ -4663,20 +4843,35 @@ export function generateStandaloneGameHtml(
           card.style.gap = '0.75rem';
           card.draggable = !combiningSourceItemId;
 
-          const graphicEl = item.imageUrl
-            ? '<img src="' + escapeHtml(item.imageUrl) + '" style="width:36px; height:36px; object-fit:contain;" />'
-            : '<div style="font-size: 1.5rem;">📦</div>';
+          if (item.imageUrl) {
+            const imgEl = document.createElement('img');
+            imgEl.src = resolveAssetUrl(item.imageUrl);
+            imgEl.alt = item.name || '';
+            imgEl.style.width = '36px';
+            imgEl.style.height = '36px';
+            imgEl.style.objectFit = 'contain';
+            card.appendChild(imgEl);
+          } else {
+            const fallbackIcon = document.createElement('div');
+            fallbackIcon.style.fontSize = '1.5rem';
+            fallbackIcon.textContent = '📦';
+            card.appendChild(fallbackIcon);
+          }
 
           // Neutral spoiler-free badges (never highlights which specific partner item combines!)
           const tags = [];
           tags.push('<span style="font-size:0.62rem; font-weight:700; color:' + (isDisposable ? '#fda4af' : '#bae6fd') + '; background:' + (isDisposable ? 'rgba(244,63,94,0.16)' : 'rgba(56,189,248,0.14)') + '; border:1px solid ' + (isDisposable ? 'rgba(244,63,94,0.35)' : 'rgba(56,189,248,0.3)') + '; padding:0.08rem 0.35rem; border-radius:4px;">' + (isDisposable ? 'Descartável' : 'Permanente') + '</span>');
-          if (item.usable) {
+          if (isItemActionableForUse(item)) {
             tags.push('<span style="font-size:0.62rem; font-weight:700; color:#6ee7b7; background:rgba(16,185,129,0.15); border:1px solid rgba(16,185,129,0.3); padding:0.08rem 0.35rem; border-radius:4px;">Usável</span>');
           }
           if (isCombinable) {
             tags.push('<span style="font-size:0.62rem; font-weight:700; color:#fde68a; background:rgba(245,158,11,0.14); border:1px solid rgba(245,158,11,0.3); padding:0.08rem 0.35rem; border-radius:4px;">Combinável</span>');
           }
-          card.innerHTML = graphicEl + '<div style="min-width:0; flex:1;"><div style="font-weight: 700; color: #fff; font-size: 0.85rem;">' + escapeHtml(item.name) + '</div><div style="font-size: 0.72rem; color: #94a3b8;">' + escapeHtml(item.category || 'Geral') + '</div><div style="display:flex; flex-wrap:wrap; gap:0.25rem; margin-top:0.3rem;">' + tags.join('') + '</div></div>';
+          const infoWrap = document.createElement('div');
+          infoWrap.style.minWidth = '0';
+          infoWrap.style.flex = '1';
+          infoWrap.innerHTML = '<div style="font-weight: 700; color: #fff; font-size: 0.85rem;">' + escapeHtml(item.name) + '</div><div style="font-size: 0.72rem; color: #94a3b8;">' + escapeHtml(item.category || 'Geral') + '</div><div style="display:flex; flex-wrap:wrap; gap:0.25rem; margin-top:0.3rem;">' + tags.join('') + '</div>';
+          card.appendChild(infoWrap);
 
           card.ondragstart = (e) => {
             e.dataTransfer.setData('text/plain', item.id);
@@ -4724,17 +4919,43 @@ export function generateStandaloneGameHtml(
         .replace(/'/g, '&#039;');
     }
 
+    function normalizeSvgDataUri(rawUrl) {
+      if (!rawUrl || typeof rawUrl !== 'string') return '';
+      const trimmed = rawUrl.trim();
+      if (!/^data:image\\/svg\\+xml/i.test(trimmed)) return trimmed;
+      const commaIdx = trimmed.indexOf(',');
+      if (commaIdx === -1) return trimmed;
+      const header = trimmed.slice(0, commaIdx);
+      if (/;base64$/i.test(header)) return trimmed;
+      const payload = trimmed.slice(commaIdx + 1)
+        .replace(/%(?![0-9a-fA-F]{2})/g, '%25')
+        .replace(/#/g, '%23')
+        .replace(/"/g, '%22')
+        .replace(/</g, '%3C')
+        .replace(/>/g, '%3E')
+        .replace(/[\\r\\n]+/g, '%0A')
+        .replace(/\\t/g, '%20');
+      return header + ',' + payload;
+    }
+
     function resolveAssetUrl(url) {
-      if (!url) return DEFAULT_BG_FALLBACK || '';
+      if (!url) {
+        const fb = DEFAULT_BG_FALLBACK || '';
+        return fb.startsWith('/') ? fb.substring(1) : normalizeSvgDataUri(fb);
+      }
       if (PRESET_ASSET_URLS[url]) {
         const mapped = PRESET_ASSET_URLS[url];
-        return mapped.startsWith('/') ? mapped.substring(1) : mapped;
+        return mapped.startsWith('/') ? mapped.substring(1) : normalizeSvgDataUri(mapped);
       }
-      if (url.startsWith('data:') || url.startsWith('http://') || url.startsWith('https://')) return url;
-      if (url.startsWith('/')) {
-        return url.substring(1);
+      const trimmed = String(url).trim();
+      if (/^data:image\\/svg\\+xml/i.test(trimmed)) {
+        return normalizeSvgDataUri(trimmed);
       }
-      return url;
+      if (trimmed.startsWith('data:') || trimmed.startsWith('http://') || trimmed.startsWith('https://')) return trimmed;
+      if (trimmed.startsWith('/')) {
+        return trimmed.substring(1);
+      }
+      return trimmed;
     }
 
     // Studio Intro Presentation Engine
@@ -4862,7 +5083,8 @@ export function generateStandaloneGameHtml(
       // Apply initial title background
       const titleScreen = document.getElementById('title-screen');
       if (PROJECT.titleScreen?.background) {
-        titleScreen.style.backgroundImage = 'url("' + resolveAssetUrl(PROJECT.titleScreen.background) + '")';
+        const resolvedTitleBg = resolveAssetUrl(PROJECT.titleScreen.background);
+        titleScreen.style.backgroundImage = 'url("' + resolvedTitleBg.replace(/"/g, '%22') + '")';
       }
 
       // Show Continue button only if at least one save (manual or autosave/legacy) exists
@@ -5009,10 +5231,13 @@ export async function exportForLocalPc(project: VNProject): Promise<Blob> {
   const zip = new JSZip();
   const slug = sanitizeProjectSlug(project.title);
   const safeBatchTitle = sanitizeBatchTitle(project.title);
-  const standaloneHtml = generateStandaloneGameHtml(project, 'desktop');
+  const materialized = await materializeProjectMediaAsDataUris(project);
+  const standaloneHtml = generateStandaloneGameHtml(materialized.project, 'desktop', {
+    characterExpressions: materialized.characterExpressions,
+  });
 
-  // Bundle all local media dependencies (images, character expressions, audio, intro video)
-  await bundleMediaAssets(zip, project, 'scaffold-electron/src/');
+  // Bundle any remaining local relative media dependencies (cleanPath already includes src/ or assets/)
+  await bundleMediaAssets(zip, materialized.project, 'scaffold-electron/');
 
   // Main standalone offline playable file
   zip.file(`${slug}_offline.html`, standaloneHtml);
@@ -5144,6 +5369,7 @@ ESPECIFICAÇÕES TÉCNICAS:
     build: {
       appId: `com.vnstudio.${slug}`,
       productName: project.title,
+      files: ['**/*'],
       directories: {
         output: 'dist_electron'
       },
@@ -5172,7 +5398,8 @@ function createWindow() {
     autoHideMenuBar: true,
     webPreferences: {
       nodeIntegration: false,
-      contextIsolation: true
+      contextIsolation: true,
+      webSecurity: true
     }
   });
 
@@ -5350,11 +5577,14 @@ COMO SUBIR NO YOUTUBE STUDIO / PLAYABLES PARTNER:
 export async function exportForSteamDesktop(project: VNProject): Promise<Blob> {
   const zip = new JSZip();
   const slug = sanitizeProjectSlug(project.title);
-  const standaloneHtml = generateStandaloneGameHtml(project, 'desktop');
+  const materialized = await materializeProjectMediaAsDataUris(project);
+  const standaloneHtml = generateStandaloneGameHtml(materialized.project, 'desktop', {
+    characterExpressions: materialized.characterExpressions,
+  });
 
   zip.file('src/index.html', standaloneHtml);
-  // Materialize and bundle all local media dependencies into src/
-  await bundleMediaAssets(zip, project, 'src/');
+  // Bundle any remaining local relative media dependencies into src/
+  await bundleMediaAssets(zip, materialized.project, 'src/');
 
   // Root package.json for Steam build
   const steamPkg = {
@@ -5376,6 +5606,7 @@ export async function exportForSteamDesktop(project: VNProject): Promise<Blob> {
       appId: `com.steampowered.${slug}`,
       productName: project.title,
       copyright: `Copyright © ${new Date().getFullYear()} ${project.author || 'VN Studio'}`,
+      files: ['**/*'],
       directories: {
         output: 'steam_dist'
       },
@@ -5418,7 +5649,8 @@ function createWindow() {
     show: false,
     webPreferences: {
       nodeIntegration: false,
-      contextIsolation: true
+      contextIsolation: true,
+      webSecurity: true
     }
   });
 

@@ -63,6 +63,31 @@ export const ITEM_ARTWORKS: ItemArtworkPreset[] = [
 ];
 
 /**
+ * Normalizes non-base64 SVG data URIs so unencoded '#', '<', '>', '"', newlines,
+ * and stray '%' characters never break <img> or CSS url(...) rendering in Electron/Chromium,
+ * while preserving already percent-encoded sequences (like %23 or %3C).
+ */
+export function normalizeSvgDataUri(url?: string): string {
+  if (!url) return '';
+  const trimmed = url.trim();
+  if (!/^data:image\/svg\+xml/i.test(trimmed)) return trimmed;
+  const commaIdx = trimmed.indexOf(',');
+  if (commaIdx === -1) return trimmed;
+  const header = trimmed.slice(0, commaIdx);
+  if (/;base64$/i.test(header)) return trimmed;
+  const payload = trimmed.slice(commaIdx + 1);
+  const safePayload = payload
+    .replace(/%(?![0-9a-fA-F]{2})/g, '%25')
+    .replace(/#/g, '%23')
+    .replace(/"/g, '%22')
+    .replace(/</g, '%3C')
+    .replace(/>/g, '%3E')
+    .replace(/[\r\n]+/g, '%0A')
+    .replace(/\t/g, '%20');
+  return `${header},${safePayload}`;
+}
+
+/**
  * Returns the best visual graphic image URL for an item:
  * 1. item.imageUrl if provided
  * 2. Pre-matched artwork from ITEM_ARTWORKS
@@ -71,7 +96,7 @@ export const ITEM_ARTWORKS: ItemArtworkPreset[] = [
 export function resolveItemGraphicUrl(item?: { imageUrl?: string; icon?: string; id?: string; category?: string }): string | undefined {
   if (!item) return undefined;
   if (item.imageUrl && item.imageUrl.trim()) {
-    return item.imageUrl;
+    return normalizeSvgDataUri(item.imageUrl);
   }
 
   // Check matching preset artwork by id substring or name
